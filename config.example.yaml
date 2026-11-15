@@ -1,0 +1,90 @@
+# transNote 配置
+# 复制为 config.yaml 后修改。敏感信息不要写在这里，用环境变量。
+
+app:
+  data_dir: ./data
+  host: 127.0.0.1          # 只监听本机；改 0.0.0.0 必须同时设 allow_lan
+  allow_lan: false
+  port: 8765
+  log_level: INFO
+  debug_dump: false        # true 时把原始响应落到 data/_debug/
+
+# 质量档位：决定"愿意为这份笔记花多少时间"
+#   fast      速览 — 只取现成字幕，缺口不补，粗切分，ASR tiny
+#   balanced  标准 — 缺口补齐，正常切分，ASR small（默认）
+#   thorough  精读 — 全量校验、更细切分、ASR medium、更多取证
+# 单点微调示例：
+#   overrides: { asr_model: medium, window_ms: 300000, frames_per_episode: 20 }
+quality:
+  profile: balanced
+  overrides: {}
+
+source:
+  provider: ytdlp
+  prefer_lang: ["zh-CN", "zh-Hans", "zh", "ai-zh"]   # 按优先级取字幕
+  asr_fallback: true       # 无字幕时是否自动转写
+  proxy: null              # 媒体下载代理；null = 直连（会忽略系统全局代理）
+  cookie:
+    mode: file             # file | none（browser 未实现，会报错提示）
+    file: ./secrets/cookies.txt
+    browser: chrome
+  rate_limit:
+    max_concurrency: 2
+    min_interval_ms: 1500
+    bucket_size: 3
+  retry:
+    max_attempts: 3
+    backoff_ms: [5000, 15000, 60000]
+
+asr:
+  provider: faster-whisper # 模型由 quality 档位决定
+  device: auto             # auto | cpu | cuda；auto 会在缺 CUDA 库时自动退回 cpu
+  language: zh
+  initial_prompt: null     # 实测会把 tiny 带偏，繁简交给 opencc 兜底
+  keep_audio: true         # 转写后保留 wav。200P 约 8GB；关掉后重跑会自动重采
+  vad:
+    enabled: true
+    max_segment_ms: 30000
+
+normalize:
+  rule_version: 4          # 改动清洗规则时递增，下游会自动失效重跑
+  drop_noise: true         # 标记噪声段并跳过渲染，但保留时间轴
+  t2s: true                # 繁转简（Whisper 中途可能切成繁体，全量转换最稳）
+
+segment:
+  window_ms: 600000        # 仅作为 quality 未覆盖时的兜底
+  min_sections: 2          # view_points 少于这个数就不用
+
+render:
+  export_dir: ./notes      # 额外导出一份到 notes/<课程>/<序号>-<标题>.md
+  timestamps: false        # 正文不标视频时间
+  include_raw_subtitle: false  # 末尾是否附折叠的原始转写
+  link_style: markdown         # markdown | wiki（Obsidian 双链）
+  template: note.md.j2
+
+llm:
+  enabled: true            # 关掉则全部走抽取式摘要
+  provider: openai-compatible
+  base_url: https://api.deepseek.com/v1
+  model: deepseek-flash         # 开思考；想省可换 deepseek-chat（同一模型，不开思考）
+  api_key_env: TRANSNOTE_LLM_KEY          # 优先读环境变量
+  api_key_file: ./secrets/llm_key.txt     # 其次读这个文件（已 gitignore）
+  vision_model: deepseek-flash     # 需支持图片输入；复用同一 Key
+  max_concurrency: 4
+  temperature: 0.3
+  timeout_s: 120
+  max_transcript_chars: 40000  # 转写超过这个长度才分段撰写（约 3 小时课程）
+  prompt_version: 22           # 改提示词时递增，会自动重跑笔记
+
+# 按需截图（P1）。默认关闭，网页高级选项或 --frames 可临时开启。
+# max_per_episode 是单集上限；视觉模型是思考型，预算给小了会只返回空正文。
+frames:
+  enabled: false
+  vision_max_tokens: 5000
+  max_per_episode: 12
+  min_gap_ms: 8000
+  width: 800
+  jpeg_quality: 3
+  triggers:
+    low_confidence: 0.55
+    semantic_self_sufficiency: true

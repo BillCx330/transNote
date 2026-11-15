@@ -1,0 +1,693 @@
+"""七个阶段的实现。
+
+每个阶段只做一件事，输入来自上一个阶段的文件，输出写成文件。
+阶段之间不共享内存状态——这是断点续传能成立的前提。
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from ..asr.base import build_engine
+from ..config import Config
+from ..domain.models import Cue, Episode, Section, Segment, SubtitleDoc
+from ..enrich.frames import pick_frame_requests
+from ..enrich.normalize import normalize as normalize_segments
+from ..enrich.segment import build_sections
+from ..errors import ErrorCode, FatalError, RetryableError, TransNoteError
+from ..quality import QualityTier
+from ..render.markdown import render_note
+from ..source.bili_api import BiliClient
+from ..source.media import extract_audio, grab_frame
+from ..source.resolve import page_url
+from ..source.subtitle import evaluate, is_usable, load_subtitle_file, parse_bili_json, pick_subtitle
+from ..source.ytdlp_adapter import get_streams
+from ..llm.client import build_client
+from ..summarize import NoteSummary, summarize
+from ..util.timefmt import ms_to_ts
+from ..store.artifacts import ArtifactStore
+from ..store.db import Database
+
+STAGES = ["acquire", "transcribe", "normalize", "segment", "summarize", "frames", "render"]
+
+FILE_OF_STAGE = {
+    "acquire": "acquire.json",
+    "transcribe": "segments.raw.jsonl",
+    "normalize": "segments.jsonl",
+    "segment": "sections.json",
+    "summarize": "summary.json",
+    "frames": "frames.json",
+    "render": "note.md",
+}
+
+GAP_THRESHOLD_MS = 90_000
+MAX_GAPS = 40
+
+
+@dataclass
+class Ctx:
+    cfg: Config
+    db: Database
+    store: ArtifactStore
+    client: BiliClient
+    course: object
+    episode: Episode
+    spec: QualityTier
+    subtitle_file: Path | None = None
+    force_extractive: bool = False
+    warned_no_subtitle: bool = False   # 字幕提示只打一次，避免重试时刷屏
+    log: Callable[[str], None] = lambda _msg: None
+    progress: Callable[[float, str], None] = lambda _f, _m: None
+
+
+def _cues_to_segments(cues: list[Cue], source: str) -> list[Segment]:
+    return [
+        Segment(
+            id=f"raw_{i:06d}",
+            start_ms=c.start_ms,
+            end_ms=c.end_ms,
+            text=c.text,
+            source=source,
+        )
+        for i, c in enumerate(cues, start=1)
+    ]
+
+
+# ---------------------------------------------------------------- acquire
+
+
+def stage_acquire(ctx: Ctx) -> None:
+    """拿字幕；拿不到就准备音频（全量或仅缺口）。"""
+    ep = ctx.episode
+    store = ctx.store
+    cid_dir = store.episode_dir(ctx.course.id, ep.idx, create=True)
+
+    chapters: list[dict] = []
+    doc: SubtitleDoc | None = None
+
+    if ctx.subtitle_file:
+        ctx.log(f"使用手动导入字幕：{ctx.subtitle_file.name}")
+        cues = load_subtitle_file(ctx.subtitle_file)
+        doc = evaluate(
+            cues, ep.duration_ms, source="manual", lan="manual", is_machine=False
+        )
+    else:
+        try:
+            player = ctx.client.player(ep.bvid, ep.cid)
+        except TransNoteError:
+            raise
+        chapters = player.get("view_points") or []
+        subs = (player.get("subtitle") or {}).get("subtitles") or []
+        picked = pick_subtitle(subs, ctx.cfg.source.prefer_lang)
+        if picked:
+            try:
+                body = ctx.client.subtitle_body(picked["subtitle_url"])
+                cues = parse_bili_json(body)
+                lan = picked.get("lan") or ""
+                doc = evaluate(
+                    cues,
+                    ep.duration_ms,
+                    source=lan,
+                    lan=lan,
+                    is_machine=lan.startswith("ai"),
+                )
+            except TransNoteError as e:
+                ctx.log(f"字幕下载失败，将回退转写：{e.message}")
+
+    if doc is None and not ctx.subtitle_file and not ctx.warned_no_subtitle:
+        ctx.warned_no_subtitle = True
+        if not ctx.client.has_cookie:
+            ctx.log("  未取到字幕：未配置 Cookie，B 站的 AI 字幕接口需要登录态")
+            ctx.log("  → 将走音频转写；配 secrets/cookies.txt 后可直接取 AI 字幕（快很多、准确得多）")
+        else:
+            ctx.log("  未取到字幕：接口返回为空（该视频可能没有字幕），将走音频转写")
+
+    usable = bool(doc and is_usable(doc))
+    if usable and doc is not None and doc.coverage >= 0.90:
+        mode = "subtitle"
+    elif usable and doc is not None and ctx.spec.fill_gaps:
+        mode = "asr_gap"
+    elif usable:
+        mode = "subtitle"
+    elif ctx.cfg.source.asr_fallback:
+        mode = "asr_full"
+    else:
+        raise FatalError(
+            ErrorCode.NO_SUBTITLE,
+            "没有可用字幕，且未开启 asr_fallback",
+        )
+
+    manifest: dict = {
+        "mode": mode,
+        "chapters": chapters,
+        "subtitle": doc.to_dict() if doc else None,
+        "audio": {"full": None, "gaps": []},
+        "gaps": [],
+    }
+
+    if mode in ("asr_full", "asr_gap"):
+        from ..source.resolve import page_url as build_page_url
+
+        url = build_page_url(ctx.course, ep.idx)
+        proxy = ctx.cfg.source.proxy
+
+        def _extract(out: Path, expected_ms: int, **kw) -> None:
+            """按可靠性依次尝试多个音源。
+
+            mcdn（PCDN）节点会"干净地"中途断流：ffmpeg 返回 0，文件却只有几分钟。
+            所以每次都校验时长，不合格就换下一个源——只重试同一个 URL 没有意义。
+
+            注意时长口径：`x/web-interface/view` 的 `arc.duration` 可能与实际流不符
+            （实测遇到元数据报 231s、实际流只有 93s 的合集单集）。以流为准，
+            否则会把完整音频判成"被截断"。
+            """
+            streams = get_streams(url, ctx.cfg.source.cookie.file)
+            real = streams.duration_ms or 0
+            want = expected_ms
+            if real > 0:
+                if expected_ms:
+                    want = min(expected_ms, real)
+                else:
+                    want = real
+                if expected_ms and abs(real - expected_ms) > 5000:
+                    ctx.log(
+                        f"  元数据时长 {expected_ms / 1000:.0f}s 与实际音频 {real / 1000:.0f}s 不一致，以实际为准"
+                    )
+                    ep.duration_ms = real
+                    ctx.db.set_duration(ep.id, real)
+
+            candidates = streams.audio_candidates
+            last: TransNoteError | None = None
+            for i, src in enumerate(candidates[:4], start=1):
+                try:
+                    extract_audio(src, out, expected_ms=want, proxy=proxy, **kw)
+                    if i > 1:
+                        ctx.log(f"  第 {i} 个音源成功")
+                    return
+                except TransNoteError as e:
+                    last = e
+                    if not e.retryable:
+                        raise
+                    ctx.log(f"  音源 {i} 失败：{e.message}")
+                    out.unlink(missing_ok=True)
+            if last:
+                raise last
+
+        if mode == "asr_full":
+            out = cid_dir / "audio" / "full.wav"
+            ctx.log(f"抽取全量音频…（{url}）")
+            _extract(out, ep.duration_ms, timeout_s=max(120, ep.duration_ms / 1000 / 8))
+            manifest["audio"]["full"] = store.rel(out)
+        else:
+            assert doc is not None
+            gaps = doc.gap_ranges(GAP_THRESHOLD_MS)[:MAX_GAPS]
+            manifest["gaps"] = [[s, e] for s, e in gaps]
+            for i, (start, end) in enumerate(gaps):
+                out = cid_dir / "audio" / f"gap_{i:02d}.wav"
+                ctx.log(f"抽取缺口音频 {i + 1}/{len(gaps)}：{start / 1000:.0f}s–{end / 1000:.0f}s")
+                _extract(
+                    out, end - start, start_ms=start, duration_ms=end - start,
+                    timeout_s=max(90, (end - start) / 1000 / 8),
+                )
+                manifest["audio"]["gaps"].append(
+                    {"start_ms": start, "end_ms": end, "path": store.rel(out)}
+                )
+
+    store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["acquire"], manifest)
+
+
+# ------------------------------------------------------------- transcribe
+
+
+_ENGINE_CACHE: dict[tuple, object] = {}
+
+
+def _engine(ctx: Ctx):
+    """按配置缓存引擎实例。
+
+    每个分集都重建 WhisperModel 会反复加载权重（GPU 上几秒，CPU 上十几秒），
+    200P 的合集就是白白多花十几分钟。同一个进程里复用同一个实例。
+    """
+    key = (
+        ctx.cfg.asr.provider,
+        ctx.spec.asr_model,
+        ctx.cfg.asr.device,
+        "int8",
+        ctx.cfg.asr.language,
+        ctx.cfg.asr.initial_prompt,
+    )
+    if key not in _ENGINE_CACHE:
+        _ENGINE_CACHE[key] = build_engine(
+            provider=ctx.cfg.asr.provider,
+            model=ctx.spec.asr_model,
+            device=ctx.cfg.asr.device,
+            compute_type="int8",
+            language=ctx.cfg.asr.language,
+            initial_prompt=ctx.cfg.asr.initial_prompt,
+        )
+    return _ENGINE_CACHE[key]
+
+
+def _audio_present(store, manifest: dict) -> bool:
+    audio = manifest.get("audio") or {}
+    if audio.get("full"):
+        return (store.root / audio["full"]).is_file()
+    gaps = audio.get("gaps") or []
+    return bool(gaps) and all((store.root / g["path"]).is_file() for g in gaps)
+
+
+def _cleanup_audio(ctx: Ctx) -> None:
+    if ctx.cfg.asr.keep_audio:
+        return
+    audio_dir = ctx.store.episode_dir(ctx.course.id, ctx.episode.idx) / "audio"
+    if not audio_dir.is_dir():
+        return
+    for f in audio_dir.glob("*.wav"):
+        f.unlink(missing_ok=True)
+    try:
+        audio_dir.rmdir()
+    except OSError:
+        pass
+
+
+def stage_transcribe(ctx: Ctx) -> None:
+    ep = ctx.episode
+    store = ctx.store
+    manifest = store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["acquire"])
+    if not manifest:
+        raise FatalError(ErrorCode.INTERNAL, "缺少 acquire 产物")
+
+    mode = manifest["mode"]
+    doc = SubtitleDoc.from_dict(manifest["subtitle"]) if manifest.get("subtitle") else None
+
+    if mode == "subtitle":
+        if doc is None:
+            raise FatalError(ErrorCode.INTERNAL, "mode=subtitle 但没有字幕数据")
+        segs = _cues_to_segments(doc.cues, doc.source)
+        store.write_segments(ctx.course.id, ep.idx, segs, "segments.raw.jsonl")
+        return
+    engine = _engine(ctx)
+    segments: list[Segment] = []
+    asr_audio_s = 0.0
+    asr_elapsed_s = 0.0
+
+    # 音频可能被清理过（asr.keep_audio: false）。这时重新采集一次，
+    # 而不是报"文件缺失"——用户不该知道产物目录里有什么。
+    if not _audio_present(store, manifest):
+        ctx.log("音频已被清理，重新采集…")
+        stage_acquire(ctx)
+        manifest = store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["acquire"]) or manifest
+        mode = manifest["mode"]
+        if mode == "subtitle":
+            doc = SubtitleDoc.from_dict(manifest["subtitle"]) if manifest.get("subtitle") else None
+            if doc is not None:
+                segs = _cues_to_segments(doc.cues, doc.source)
+                store.write_segments(ctx.course.id, ep.idx, segs, "segments.raw.jsonl")
+                return
+
+    if mode == "asr_full":
+        rel = manifest["audio"]["full"]
+        audio = store.root / rel
+        if not audio.is_file():
+            raise RetryableError(ErrorCode.INTERNAL, "音频文件缺失，需要重跑 acquire")
+        # 阶段内断点：每转出一段就追加写盘。
+        # 没有它，Ctrl+C 会把整集已经转好的部分全部丢掉——20 分钟的课等于白跑 5 分钟。
+        partial = store.episode_dir(ctx.course.id, ep.idx, create=True) / "segments.raw.partial.jsonl"
+        resumed: list[dict] = []
+        start_ms = 0
+        if partial.is_file():
+            for line in partial.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    resumed.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+            if resumed:
+                start_ms = int(resumed[-1]["end_ms"])
+                ctx.log(f"  续写：已有 {len(resumed)} 段，从 {start_ms / 1000:.0f}s 继续")
+
+        ctx.log(f"转写开始（{ctx.spec.asr_model}）…")
+        _t0 = time.monotonic()
+        with partial.open("a", encoding="utf-8") as fh:
+            def _sink(chunk) -> None:
+                fh.write(
+                    json.dumps(
+                        {
+                            "start_ms": chunk.start_ms,
+                            "end_ms": chunk.end_ms,
+                            "text": chunk.text,
+                            "confidence": chunk.confidence,
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+                fh.flush()
+
+            try:
+                chunks = engine.transcribe(
+                    audio, ep.duration_ms, ctx.progress, start_ms=start_ms, on_chunk=_sink
+                )
+            except Exception:
+                # 已写入的部分保留，下次接着写；不在这里删，否则断点白做
+                raise
+        asr_elapsed_s += time.monotonic() - _t0
+        asr_audio_s += max(0, ep.duration_ms - start_ms) / 1000
+
+        merged = resumed + [
+            {"start_ms": c.start_ms, "end_ms": c.end_ms, "text": c.text, "confidence": c.confidence}
+            for c in chunks
+        ]
+        merged.sort(key=lambda x: x["start_ms"])
+        segments = [
+            Segment(
+                id=f"raw_{i:06d}", start_ms=int(m["start_ms"]), end_ms=int(m["end_ms"]),
+                text=str(m["text"]), source="asr", confidence=m.get("confidence"),
+            )
+            for i, m in enumerate(merged, start=1)
+            if str(m.get("text") or "").strip()
+        ]
+        partial.unlink(missing_ok=True)
+
+    elif mode == "asr_gap":
+        base = _cues_to_segments(doc.cues, doc.source) if doc else []
+        gaps = manifest["audio"]["gaps"]
+        all_chunks = []
+        for i, gap in enumerate(gaps):
+            audio = store.root / gap["path"]
+            if not audio.is_file():
+                raise RetryableError(ErrorCode.INTERNAL, f"缺口音频缺失：{gap['path']}")
+            ctx.log(f"补转缺口 {i + 1}/{len(gaps)}…")
+
+            def _cb(frac: float, msg: str, _i=i, _n=len(gaps)) -> None:
+                ctx.progress((_i + frac) / _n, msg)
+
+            _t0 = time.monotonic()
+            chunks = engine.transcribe(
+                audio, gap["end_ms"] - gap["start_ms"], _cb
+            )
+            asr_elapsed_s += time.monotonic() - _t0
+            asr_audio_s += (gap["end_ms"] - gap["start_ms"]) / 1000
+            offset = int(gap["start_ms"])
+            for c in chunks:
+                all_chunks.append(
+                    Segment(
+                        id="tmp",
+                        start_ms=c.start_ms + offset,
+                        end_ms=c.end_ms + offset,
+                        text=c.text,
+                        source="asr",
+                        confidence=c.confidence,
+                    )
+                )
+
+        merged = sorted(base + all_chunks, key=lambda s: s.start_ms)
+        segments = [
+            Segment(
+                id=f"raw_{i:06d}", start_ms=s.start_ms, end_ms=s.end_ms,
+                text=s.text, source=s.source, confidence=s.confidence,
+            )
+            for i, s in enumerate(merged, start=1)
+        ]
+    else:
+        raise FatalError(ErrorCode.INTERNAL, f"未知模式：{mode}")
+
+    if not segments:
+        # 纯音乐/画面类视频转写为空是正常的，不是失败——不重试，往下走空流程
+        ctx.log("  未检测到语音（可能是纯音乐 / 画面类视频），本集将生成信息型笔记")
+
+    if segments and ep.duration_ms and segments[-1].end_ms < ep.duration_ms * 0.85:
+        cover = segments[-1].end_ms / ep.duration_ms * 100
+        ctx.log(f"  ⚠ 转写只覆盖 {cover:.0f}% 的时长，请检查音频是否完整")
+
+    store.write_segments(ctx.course.id, ep.idx, segments, "segments.raw.jsonl")
+
+    # 记录实测速度，供 estimate 使用。取"音频秒数 / 耗时秒数"，
+    # 首次运行会含模型加载时间，所以估得偏保守——偏保守比偏乐观好。
+    if asr_elapsed_s > 0 and asr_audio_s > 0:
+        # 设备必须进键：同一模型在 GPU 和 CPU 上速度差好几倍，
+        # 混在一起会把估算带偏（强制 CPU 时却按 GPU 的实测值算）。
+        actual_device = str(getattr(engine, "device", ctx.cfg.asr.device) or ctx.cfg.asr.device)
+        key = f"asr_speed:{ctx.cfg.asr.provider}:{ctx.spec.asr_model}:{actual_device}"
+        cur = asr_audio_s / asr_elapsed_s
+        old = ctx.db.get_metric(key)
+        # 指数滑动平均：单次异常（CPU 被抢占、显存抖动）不该把估算带偏
+        ctx.db.set_metric(key, cur if old is None else 0.6 * old + 0.4 * cur)
+
+    _cleanup_audio(ctx)
+
+
+# ---------------------------------------------------------------- 后续阶段
+
+
+def stage_normalize(ctx: Ctx) -> None:
+    ep = ctx.episode
+    raw = ctx.store.read_segments(ctx.course.id, ep.idx, "segments.raw.jsonl")
+    if not raw:
+        ctx.store.write_segments(ctx.course.id, ep.idx, [], "segments.jsonl")
+        return
+    cleaned = normalize_segments(
+        raw,
+        drop_noise=ctx.cfg.normalize.drop_noise,
+        t2s=ctx.cfg.normalize.t2s,
+    )
+    ctx.store.write_segments(ctx.course.id, ep.idx, cleaned)
+
+
+def stage_segment(ctx: Ctx) -> None:
+    ep = ctx.episode
+    manifest = ctx.store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["acquire"]) or {}
+    segments = ctx.store.read_segments(ctx.course.id, ep.idx)
+    sections = build_sections(
+        segments,
+        manifest.get("chapters"),
+        ep.duration_ms,
+        window_ms=ctx.spec.window_ms,
+        min_sections=ctx.cfg.segment.min_sections,
+    )
+    ctx.store.write_json(
+        ctx.course.id, ep.idx, FILE_OF_STAGE["segment"],
+        {"schema_version": 1, "sections": [s.to_dict() for s in sections]},
+    )
+
+
+def low_content_reason(segments: list[Segment], duration_ms: int) -> str | None:
+    """判断这一集是否"没有可讲的内容"。返回原因，None 表示正常。
+
+    旧规则是「段数 < 3 或覆盖率 < 20%」，太死板：
+    一段 3 分钟的总结可能只有 2 段话，却完全能写出笔记；
+    反过来，纯音乐视频可能存在几十段歌词碎片，段数不少但没有知识内容。
+    现在以**有效文本量**为主判据，覆盖率只用来兜住"长时间几乎没说话"。
+    """
+    if not segments:
+        return "未检测到语音"
+    usable = [s for s in segments if "noise" not in s.flags]
+    chars = sum(len(s.text) for s in usable)
+    speech_ms = sum(max(0, s.end_ms - s.start_ms) for s in usable)
+    coverage = speech_ms / duration_ms if duration_ms else 0.0
+    if chars < 60:
+        return f"有效文本仅 {chars} 字"
+    if chars < 500 and coverage < 0.10:
+        return f"有效文本 {chars} 字、语音覆盖率 {coverage * 100:.0f}%"
+    return None
+
+
+def stage_summarize(ctx: Ctx) -> None:
+    """把逐章文本压成要点。失败一律降级，绝不让整集出不来。"""
+    ep = ctx.episode
+    segments = ctx.store.read_segments(ctx.course.id, ep.idx)
+    data = ctx.store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["segment"]) or {}
+    sections = [Section.from_dict(s) for s in data.get("sections", [])]
+    # 语音太少就别让模型硬编讲义——它会拿零星噪声编出几千字。
+    reason = low_content_reason(segments, ep.duration_ms)
+    if reason or not sections:
+        if reason:
+            ctx.log(f"  {reason}，判定为低内容，生成信息型笔记")
+        else:
+            ctx.log("  没有可用章节，生成信息型笔记")
+        # 纯音乐 / 画面类视频：没有可讲的知识点，别让模型硬编一份讲义
+        from ..util.timefmt import human_duration
+
+        lines = [
+            "> 本集未检测到语音内容，无法生成讲义笔记。",
+            "",
+            "可能属于纯音乐、画面展示、MV 或无声演示类视频。",
+            "",
+            f"- 时长：{human_duration(ep.duration_ms)}",
+        ]
+        if sections:
+            lines.append(f"- 官方章节：{len(sections)} 个")
+            lines.extend(f"  - {s.title}" for s in sections[:10])
+        summary = NoteSummary(
+            mode="empty",
+            model="",
+            note_title=ep.title,
+            content_type="other",
+            markdown="\n".join(lines),
+        )
+        ctx.store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["summarize"], summary.to_dict())
+        return
+
+    summary = summarize(
+        ctx.cfg,
+        ctx.course,
+        ep,
+        sections,
+        segments,
+        log=ctx.log,
+        on_progress=ctx.progress,
+        force_extractive=ctx.force_extractive,
+    )
+    ctx.store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["summarize"], summary.to_dict())
+
+
+VISION_SYSTEM = (
+    "你是课程视频截图的信息提取器。只提取画面中确实存在的信息，不要根据章节标题猜测。"
+)
+
+VISION_PROMPT = """这是课程视频在 {ts} 的截图，所属章节「{section}」，触发线索「{cue}」。
+
+请按画面实际内容输出：
+- 公式/推导：用 LaTeX（行内 $...$，独立成行 $$...$$）
+- 代码：保留缩进，放进 ``` 代码块
+- 图表：说明坐标轴、趋势、关键数值
+- 表格/文字：忠实转写要点
+
+如果画面没有有效信息（例如纯人脸、空白 PPT），只回答：无有效画面信息。"""
+
+
+def stage_frames(ctx: Ctx) -> None:
+    """按需截取画面并转成文字；失败不影响整集，最差只是没有截图。"""
+    ep = ctx.episode
+    store = ctx.store
+    data: dict = {"enabled": bool(ctx.cfg.frames.enabled), "frames": []}
+    if not ctx.cfg.frames.enabled:
+        store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"], data)
+        return
+
+    segments = store.read_segments(ctx.course.id, ep.idx)
+    sections_data = store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["segment"]) or {}
+    sections = [Section.from_dict(s) for s in sections_data.get("sections", [])]
+    requests = pick_frame_requests(
+        segments,
+        sections,
+        max_frames=ctx.cfg.frames.max_per_episode,
+        min_gap_ms=ctx.cfg.frames.min_gap_ms,
+    )
+    if not requests:
+        ctx.log("  未发现需要看画面的位置，跳过截图")
+        store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"], data)
+        return
+
+    url = page_url(ctx.course, ep.idx)
+    try:
+        streams = get_streams(url, ctx.cfg.source.cookie.file)
+    except TransNoteError as e:
+        ctx.log(f"  取视频流失败，跳过截图：{e.message}")
+        store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"], data)
+        return
+    if not streams.video_url:
+        ctx.log("  没有可用视频流，跳过截图")
+        store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"], data)
+        return
+
+    frame_dir = store.episode_dir(ctx.course.id, ep.idx, create=True) / "frames"
+    frame_dir.mkdir(parents=True, exist_ok=True)
+    client = build_client(ctx.cfg.llm)
+    vision_model = ctx.cfg.llm.vision_model
+
+    for i, req in enumerate(requests, start=1):
+        out = frame_dir / f"frame_{i:02d}.jpg"
+        try:
+            grab_frame(
+                streams.video_url,
+                req.at_ms,
+                out,
+                width=ctx.cfg.frames.width,
+                quality=ctx.cfg.frames.jpeg_quality,
+                proxy=ctx.cfg.source.proxy,
+                timeout_s=60,
+            )
+        except Exception as e:  # 单帧失败不影响其它帧
+            ctx.log(f"  取帧 {i}/{len(requests)} 失败（{type(e).__name__}），跳过")
+            continue
+        ctx.log(f"  取帧 {i}/{len(requests)}：{ms_to_ts(req.at_ms)}（{req.cue}）")
+
+        text = ""
+        if client is not None and vision_model:
+            try:
+                text = client.chat_vision(
+                    VISION_SYSTEM,
+                    VISION_PROMPT.format(
+                        ts=ms_to_ts(req.at_ms),
+                        section=req.section_title or "（无章节）",
+                        cue=req.cue,
+                    ),
+                    [out],
+                    max_tokens=ctx.cfg.frames.vision_max_tokens,
+                    model=vision_model,
+                ).strip()
+            except Exception as e:
+                ctx.log(f"  画面转文字失败（{type(e).__name__}: {str(e)[:100]}），只保留图片")
+        data["frames"].append(
+            {
+                "at_ms": req.at_ms,
+                "section_idx": req.section_idx,
+                "section_title": req.section_title,
+                "cue": req.cue,
+                "image": store.rel(out),
+                "text": text,
+            }
+        )
+
+    store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"], data)
+
+
+def stage_render(ctx: Ctx) -> None:
+    ep = ctx.episode
+    store = ctx.store
+    manifest = store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["acquire"]) or {}
+    doc_data = manifest.get("subtitle")
+    if doc_data:
+        doc = SubtitleDoc.from_dict(doc_data)
+    else:
+        # 全文 ASR：没有原始字幕，用清洗后的段落反推 coverage，避免 frontmatter 显示 0%
+        segs = store.read_segments(ctx.course.id, ep.idx)
+        doc = SubtitleDoc(
+            source="asr",
+            lan=ctx.cfg.asr.language,
+            is_machine=False,
+            cues=[Cue(s.start_ms, s.end_ms, s.text) for s in segs],
+            duration_ms=ep.duration_ms,
+        )
+    sections_data = store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["segment"]) or {}
+    sections = [Section.from_dict(s) for s in sections_data.get("sections", [])]
+    segments = store.read_segments(ctx.course.id, ep.idx)
+
+    summary_data = store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["summarize"])
+    summary = NoteSummary.from_dict(summary_data) if summary_data else None
+    frames_data = store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"]) or {}
+    frames = frames_data.get("frames") or []
+
+    md = render_note(
+        ctx.course, ep, doc, segments, sections, ctx.cfg,
+        summary=summary, frames=frames, log=ctx.log,
+    )
+    store.write_text(ctx.course.id, ep.idx, FILE_OF_STAGE["render"], md)
+
+
+HANDLERS = {
+    "acquire": stage_acquire,
+    "transcribe": stage_transcribe,
+    "normalize": stage_normalize,
+    "segment": stage_segment,
+    "summarize": stage_summarize,
+    "frames": stage_frames,
+    "render": stage_render,
+}

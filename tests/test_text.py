@@ -1,0 +1,137 @@
+"""解析与清洗的单元测试。全部离线，不依赖网络与模型。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from transnote.domain.models import Cue, Segment, SubtitleDoc
+from transnote.enrich.normalize import normalize
+from transnote.enrich.segment import build_sections
+from transnote.source.subtitle import evaluate, is_usable, parse_bili_json, parse_srt, pick_subtitle
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def test_parse_srt_basic():
+    text = (FIXTURES / "lecture.srt").read_text(encoding="utf-8")
+    cues = parse_srt(text)
+    assert len(cues) == 52
+    assert cues[0].start_ms == 500
+    assert cues[0].text == "这一讲我们来讨论进程调度。"
+    assert all(c.end_ms >= c.start_ms for c in cues)
+
+
+def test_parse_srt_tolerates_bom_crlf_and_multiline():
+    text = "\ufeff1\r\n00:00:01,000 --> 00:00:03,500\r\n第一行\r\n第二行\r\n\r\n2\r\n00:00:04,000 --> 00:00:05,000\r\n下一句\r\n"
+    cues = parse_srt(text)
+    assert len(cues) == 2
+    assert cues[0].start_ms == 1000
+    assert cues[0].text == "第一行 第二行"
+
+
+def test_parse_bili_json_skips_empty():
+    payload = {
+        "body": [
+            {"from": 0.12, "to": 3.08, "content": "你好"},
+            {"from": 3.1, "to": 4.0, "content": "  "},
+            {"from": 4.0, "to": 5.5, "content": "世界"},
+        ]
+    }
+    cues = parse_bili_json(payload)
+    assert [c.text for c in cues] == ["你好", "世界"]
+    assert cues[0].start_ms == 120
+
+
+def test_pick_subtitle_prefers_manual_and_skips_empty_url():
+    subs = [
+        {"lan": "ai-zh", "subtitle_url": "//a", "ai_status": 2},
+        {"lan": "zh-CN", "subtitle_url": "//b"},
+        {"lan": "en-US", "subtitle_url": ""},
+    ]
+    picked = pick_subtitle(subs, ["zh-CN", "ai-zh"])
+    assert picked is not None and picked["lan"] == "zh-CN"
+
+
+def test_evaluate_flags_placeholder_and_incomplete():
+    doc = evaluate(
+        [Cue(0, 1000, "嗯")] * 30, 3_600_000, source="ai-zh", lan="ai-zh", is_machine=True
+    )
+    assert not is_usable(doc)
+    assert any(i.startswith("coverage") for i in doc.issues)
+
+
+def test_normalize_dedupes_and_marks_noise():
+    segs = [
+        Segment("a", 0, 1000, "大家好", "subtitle"),
+        Segment("b", 1000, 2000, "大家好", "subtitle"),
+        Segment("c", 2000, 2400, "嗯", "subtitle"),
+        Segment("d", 2400, 5000, "今天我们讲进程调度这个非常重要的话题", "subtitle"),
+    ]
+    out = normalize(segs)
+    assert len(out) == 3
+    assert out[0].text == "大家好"
+    assert "noise" in out[1].flags
+    assert [s.id for s in out] == ["seg_000001", "seg_000002", "seg_000003"]
+
+
+def test_normalize_merges_short_fragments():
+    segs = [
+        Segment("a", 0, 300, "我们", "subtitle"),
+        Segment("b", 400, 3000, "来看调度算法", "subtitle"),
+    ]
+    out = normalize(segs)
+    assert len(out) == 1
+    assert out[0].text == "我们来看调度算法"
+
+
+def test_sections_from_chapters():
+    segs = [Segment(f"s{i}", i * 1000, (i + 1) * 1000, "内容", "subtitle") for i in range(10)]
+    chapters = [
+        {"title": "第一节", "start_time": 0, "end_time": 4},
+        {"title": "第二节", "start_time": 4, "end_time": 10},
+    ]
+    out = build_sections(segs, chapters, 10_000, window_ms=60_000, min_sections=2)
+    assert [s.title for s in out] == ["第一节", "第二节"]
+    assert all(s.source == "view_point" for s in out)
+    assert len(out[0].seg_ids) == 4
+
+
+def test_sections_fixed_window_snaps_to_sentence():
+    segs = [
+        Segment("s0", 0, 9_800, "这是一句话。", "subtitle"),
+        Segment("s1", 9_800, 12_000, "这是另一句，", "subtitle"),
+        Segment("s2", 12_000, 20_000, "结束。", "subtitle"),
+        Segment("s3", 20_000, 30_000, "第三段内容。", "subtitle"),
+    ]
+    out = build_sections(segs, None, 30_000, window_ms=10_000, min_sections=2)
+    # 10s 处的切点应吸附到 9.8s 的句末，而不是硬切在 12s 的句子中间
+    assert out[0].end_ms == 9_800
+
+
+def test_sections_single_when_short():
+    segs = [Segment("s0", 0, 5000, "短内容。", "subtitle")]
+    out = build_sections(segs, None, 5000, window_ms=600_000, min_sections=2)
+    assert len(out) == 1 and out[0].title == "全文"
+
+
+def test_subtitle_doc_roundtrip():
+    doc = SubtitleDoc(
+        source="ai-zh", lan="ai-zh", is_machine=True,
+        cues=[Cue(0, 1000, "你好"), Cue(1000, 2000, "世界")],
+        duration_ms=2000,
+    )
+    back = SubtitleDoc.from_dict(doc.to_dict())
+    assert back.source == doc.source
+    assert back.duration_ms == 2000
+    assert back.coverage == 1.0
+    assert [c.text for c in back.cues] == ["你好", "世界"]
+
+
+def test_gap_ranges():
+    doc = SubtitleDoc(
+        source="manual", lan="manual", is_machine=False,
+        cues=[Cue(0, 60_000, "a"), Cue(600_000, 660_000, "b")],
+        duration_ms=900_000,
+    )
+    gaps = doc.gap_ranges(90_000)
+    assert gaps == [(60_000, 600_000), (660_000, 900_000)]

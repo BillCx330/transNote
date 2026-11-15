@@ -1,0 +1,74 @@
+"""网页设置：Cookie 输入归一化与密钥文件格式。
+
+Cookie 有三种常见来源（请求头 / cookies.txt / 插件 JSON），
+统一成一个 dict 再写成 BiliClient 认的 Netscape 格式——
+这里锁住解析，避免"粘贴了却读不到 SESSDATA"。
+"""
+
+from __future__ import annotations
+
+from transnote.web.app import parse_cookie_input, to_netscape
+
+
+def test_parse_cookie_header() -> None:
+    c = parse_cookie_input("SESSDATA=abc123def; bili_jct=xyz; buvid3=uuu")
+    assert c["SESSDATA"] == "abc123def"
+    assert c["bili_jct"] == "xyz"
+    assert c["buvid3"] == "uuu"
+
+
+def test_parse_cookie_header_with_newlines_and_spaces() -> None:
+    c = parse_cookie_input("SESSDATA=a1b2c3d4\n  bili_jct = j1j2j3 ; DedeUserID=42")
+    assert c["SESSDATA"] == "a1b2c3d4"
+    assert c["bili_jct"] == "j1j2j3"
+    assert c["DedeUserID"] == "42"
+
+
+def test_parse_netscape_cookie_file() -> None:
+    text = (
+        "# Netscape HTTP Cookie File\n"
+        ".bilibili.com\tTRUE\t/\tTRUE\t1893456000\tSESSDATA\tabc\n"
+        ".bilibili.com\tTRUE\t/\tTRUE\t1893456000\tbili_jct\tjjj\n"
+    )
+    c = parse_cookie_input(text)
+    assert c == {"SESSDATA": "abc", "bili_jct": "jjj"}
+
+
+def test_parse_json_export_filters_domains() -> None:
+    text = (
+        '[{"name":"SESSDATA","value":"abc","domain":".bilibili.com"},'
+        '{"name":"other","value":"x","domain":".example.com"}]'
+    )
+    c = parse_cookie_input(text)
+    assert c == {"SESSDATA": "abc"}
+
+
+def test_to_netscape_roundtrip() -> None:
+    text = to_netscape({"SESSDATA": "abc", "bili_jct": "jjj"})
+    assert text.startswith("# Netscape HTTP Cookie File")
+    rows = [ln for ln in text.splitlines() if ln and not ln.startswith("#")]
+    assert len(rows) == 2
+    cols = rows[0].split("\t")
+    assert len(cols) == 7
+    assert cols[0] == ".bilibili.com"
+    assert cols[5] == "SESSDATA" and cols[6] == "abc"
+    # 再解析回来应完全一致
+    assert parse_cookie_input(text) == {"SESSDATA": "abc", "bili_jct": "jjj"}
+
+
+def test_browser_cookie_mode_is_rejected_with_clear_message() -> None:
+    """未实现的 browser 模式必须报错，不能静默变成"没有 Cookie"。"""
+    import pytest
+    from pydantic import ValidationError
+
+    from transnote.config import Config
+
+    with pytest.raises(ValidationError) as exc:
+        Config(source={"cookie": {"mode": "browser"}})
+    assert "尚未实现" in str(exc.value)
+
+
+def test_parse_cookie_header_with_prefix() -> None:
+    c = parse_cookie_input("Cookie: SESSDATA=abc12345; bili_jct=jj")
+    assert c["SESSDATA"] == "abc12345"
+    assert c["bili_jct"] == "jj"

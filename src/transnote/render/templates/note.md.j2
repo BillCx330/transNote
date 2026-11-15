@@ -1,0 +1,36 @@
+---
+title: "{{ episode.title }}"
+source: "{{ episode.page_url }}"
+course: "{{ course.title }}"
+up: "{{ course.up_name }}"
+duration: "{{ duration_h }}"
+subtitle_source: "{{ doc.source }}"
+coverage: {{ "%.3f"|format(doc.coverage) }}
+summary_mode: "{{ summary.mode }}"
+summary_model: "{{ summary.model or '-' }}"
+note_title: "{{ summary.note_title }}"
+content_type: "{{ summary.content_type }}"
+heading_count: {{ total_bullets }}
+generated_at: "{{ generated_at }}"
+---
+
+# {{ summary.note_title or episode.title }}
+
+{% if summary.learner_goal %}
+> {{ summary.learner_goal }}
+> {{ duration_h }}{% if type_label %} ｜ {{ type_label }}{% endif %}{% if summary.mode == "extractive" %} ｜ 抽取式{% endif %}
+{% else %}
+> {{ duration_h }}{% if type_label %} ｜ {{ type_label }}{% endif %}{% if summary.mode == "extractive" %} ｜ 抽取式{% endif %}
+{% endif %}
+
+{{ body }}
+{% if include_raw and raw_segments %}
+<details>
+<summary>原始转写（{{ raw_segments|length }} 段）</summary>
+
+{% for seg in raw_segments %}
+{{ seg.text }}
+{% endfor %}
+
+</details>
+{% endif %}

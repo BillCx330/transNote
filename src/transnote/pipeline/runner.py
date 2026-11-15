@@ -1,0 +1,488 @@
+"""流水线执行器：阶段编排、幂等、重试、断点恢复。
+
+「恢复」不是重跑，而是**重新判断哪些已经做完了**。
+启动时先 reset 掉租约过期的 job，再让每个阶段自己去看产物在不在。
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from ..config import Config
+from ..domain.models import Course, Episode
+from ..errors import ErrorCode, TransNoteError
+from ..source.bili_api import BiliClient
+from ..source.resolve import build_course, page_url, parse_target, resolve_cid_from_web
+from ..store.artifacts import ArtifactStore, artifact_key
+from ..store.db import Database
+from ..util.ratelimit import Backoff, RateLimiter
+from .stages import FILE_OF_STAGE, HANDLERS, STAGES, Ctx
+
+LogFn = Callable[[str], None]
+ProgressFn = Callable[[float, str], None]
+
+
+@dataclass
+class EpisodeResult:
+    idx: int
+    title: str
+    status: str  # done | failed | skipped
+    stages_done: list[str] = field(default_factory=list)
+    error: str | None = None
+
+
+@dataclass
+class RunReport:
+    course: Course
+    results: list[EpisodeResult] = field(default_factory=list)
+
+    @property
+    def done(self) -> int:
+        return sum(1 for r in self.results if r.status == "done")
+
+    @property
+    def failed(self) -> list[EpisodeResult]:
+        return [r for r in self.results if r.status == "failed"]
+
+
+def _fp(cfg: Config, stage: str) -> str:
+    payload = cfg.stage_fingerprint().get(stage, {})
+    return json.dumps(payload, sort_keys=True, ensure_ascii=False)
+
+
+def _make_episodes(course: Course) -> list[Episode]:
+    eps: list[Episode] = []
+    for p in course.pages:
+        bvid = p.bvid or course.bvid
+        eps.append(
+            Episode(
+                id=f"{course.id}_p{p.page:03d}",
+                course_id=course.id,
+                idx=p.page,
+                bvid=bvid,
+                cid=p.cid,
+                title=p.title,
+                duration_ms=p.duration_ms,
+                page_url=page_url(course, p.page),
+            )
+        )
+    return eps
+
+
+def stage_plan(ctx: Ctx) -> list[tuple[str, str]]:
+    """按依赖顺序串出每个阶段的幂等键。
+
+    下游的键包含上游的键，所以上游一变（配置或产物），下游自动失效。
+    这样不需要"清缓存"这种手动操作，也不会出现"用了旧字幕的新笔记"。
+    """
+    ep = ctx.episode
+    plan: list[tuple[str, str]] = []
+    prev = ""
+    for stage in STAGES:
+        fp = _fp(ctx.cfg, stage)
+        # 手动导入的字幕必须参与指纹：否则先用 --subtitle-file 跑过一遍，
+        # 之后直接抓取时会误判"已存在"而复用旧产物。
+        if stage == "acquire" and ctx.subtitle_file:
+            p = ctx.subtitle_file
+            try:
+                stamp = p.stat().st_mtime_ns
+            except OSError:
+                stamp = 0
+            fp += f"|manual:{p.name}:{stamp}"
+        # 抽取式摘要是"降级产物"，不能冒充大模型结果被长期缓存
+        if stage == "summarize":
+            fp += f"|extractive={ctx.force_extractive}"
+        key = artifact_key(ep.bvid, ep.cid, stage, f"{fp}|{prev}")
+        plan.append((stage, key))
+        prev = key
+    return plan
+
+
+def _run_stage(ctx: Ctx, stage: str, key: str, *, force: bool) -> bool:
+    """返回 True 表示真的执行了，False 表示命中缓存跳过。"""
+    ep = ctx.episode
+    path = ctx.store.path(ctx.course.id, ep.idx, FILE_OF_STAGE[stage])
+
+    if not force and ctx.store.is_fresh(ctx.db, key, path):
+        job = ctx.db.get_job(ep.id, stage)
+        if job is None or job["status"] != "done":
+            ctx.db.ensure_jobs(ep.id, [stage])
+            ctx.db.finish_job(ep.id, stage, "done")
+        return False
+
+    ctx.db.ensure_jobs(ep.id, [stage])
+    ctx.db.start_job(ep.id, stage)
+    try:
+        HANDLERS[stage](ctx)
+    except TransNoteError as e:
+        ctx.db.finish_job(ep.id, stage, "failed", e.code, e.message)
+        raise
+    except Exception as e:  # 未预期异常也要落库，否则排查时一片空白
+        ctx.db.finish_job(ep.id, stage, "failed", ErrorCode.INTERNAL, f"{type(e).__name__}: {e}")
+        raise
+    ctx.store.record(ctx.db, key, ep.id, stage, path, _fp(ctx.cfg, stage))
+    ctx.db.finish_job(ep.id, stage, "done")
+    return True
+
+
+def run_episode(
+    ctx: Ctx, *, force: bool = False, from_stage: str | None = None,
+    max_attempts: int = 3, timeout_s: float = 0,
+    should_stop: Callable[[], bool] | None = None,
+) -> EpisodeResult:
+    """timeout_s=0 表示自动：按视频时长给每个阶段留足余量（防 hang 是兜底，不是限制作业）。"""
+    ep = ctx.episode
+    ctx.db.ensure_jobs(ep.id, STAGES)
+    backoff = Backoff(ctx.cfg.source.retry.backoff_ms)
+    done: list[str] = []
+
+    if from_stage and from_stage not in STAGES:
+        raise TransNoteError(ErrorCode.CONFIG_INVALID, f"未知阶段：{from_stage}，可选 {', '.join(STAGES)}")
+    start_idx = STAGES.index(from_stage) if from_stage else 0
+
+    if timeout_s <= 0:
+        timeout_s = max(1200.0, (ep.duration_ms or 0) / 1000 * 1.5)
+    # 超时按**阶段**计时，不是按整集累计。
+    # 整集累计会误杀：83 分钟的课转写+两轮审校就要十几分钟，正常跑完后
+    # 只剩秒级的 render，却因为"整集超 900s"被判失败——成果差一步渲染就丢了。
+    for i, (stage, key) in enumerate(stage_plan(ctx)):
+        stage_deadline = time.monotonic() + timeout_s if timeout_s > 0 else None
+        # 用户点了「停止」：在当前阶段间隙退出。已有成品的单集保持 done，
+        # 避免"停止一次，合集进度从 100% 掉到 0%"这种吓人的假象。
+        if should_stop and should_stop():
+            has_note = ctx.store.path(ctx.course.id, ep.idx, FILE_OF_STAGE["render"]).is_file()
+            ctx.log(f"  收到停止请求，本集停止（{'旧笔记保留' if has_note else '进度保留，可续跑'}）")
+            ctx.db.set_episode_status(ep.id, "done" if has_note else "pending")
+            return EpisodeResult(ep.idx, ep.title, "cancelled", done)
+        # ffmpeg / httpx / yt-dlp 各自有超时，这里是兜底：防某一阶段 hang 死队列。
+        if stage_deadline and time.monotonic() >= stage_deadline:
+            ctx.db.set_episode_status(ep.id, "failed")
+            return EpisodeResult(
+                ep.idx, ep.title, "failed", done,
+                f"[{ErrorCode.TIMEOUT}] {stage} 阶段超过 {timeout_s:.0f}s，已跳过",
+            )
+        # --from-stage：该阶段及其下游强制重跑，上游仍然吃缓存。
+        # 注意 to 的短路顺序：from_stage 为 None 时必须是 False，
+        # 否则 i >= 0 恒真，会把所有阶段都强制重跑。
+        force_this = force or (from_stage is not None and i >= start_idx)
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                if stage_deadline and time.monotonic() > stage_deadline:
+                    ctx.db.set_episode_status(ep.id, "failed")
+                    return EpisodeResult(
+                        ep.idx, ep.title, "failed", done,
+                        f"[{ErrorCode.TIMEOUT}] {stage} 阶段超过 {timeout_s:.0f}s，已跳过",
+                    )
+                ran = _run_stage(ctx, stage, key, force=force_this)
+                if ran:
+                    ctx.log(f"  [{stage}] 完成")
+                done.append(stage)
+                break
+            except TransNoteError as e:
+                if not e.retryable or attempt >= max_attempts:
+                    ctx.db.set_episode_status(ep.id, "failed")
+                    return EpisodeResult(ep.idx, ep.title, "failed", done, str(e))
+                wait = backoff.sleep(attempt)
+                ctx.log(f"  [{stage}] 失败可重试（{e.code}），{wait:.0f}s 后重试 {attempt}/{max_attempts}")
+
+    # 导出到 notes/：即使所有阶段都命中缓存也要执行，否则换了机器或清了目录就没有成品
+    try:
+        from ..render.markdown import export_note
+
+        note_path = ctx.store.path(ctx.course.id, ep.idx, FILE_OF_STAGE["render"])
+        if note_path.is_file():
+            frames_data = ctx.store.read_json(ctx.course.id, ep.idx, "frames.json") or {}
+            out = export_note(
+                note_path.read_text(encoding="utf-8"), ctx.cfg, ctx.course, ep,
+                frames=frames_data.get("frames") or [], frames_root=ctx.store.root,
+            )
+            if out:
+                ctx.log(f"  已导出：{out}")
+    except Exception as e:  # 导出失败不该让整集算失败
+        ctx.log(f"  导出失败（{type(e).__name__}: {e}），产物仍在 data/ 下")
+
+    manifest = ctx.store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["acquire"]) or {}
+    doc = manifest.get("subtitle") or {}
+    ctx.db.set_episode_status(
+        ep.id,
+        "done",
+        subtitle_source=manifest.get("mode", "unknown"),
+        coverage=float(doc.get("coverage") or 0.0),
+    )
+    return EpisodeResult(ep.idx, ep.title, "done", done)
+
+
+def run_course(
+    cfg: Config,
+    url: str,
+    *,
+    only: list[int] | None = None,
+    limit: int | None = None,
+    subtitle_file: Path | None = None,
+    force: bool = False,
+    from_stage: str | None = None,
+    no_llm: bool = False,
+    all_pages: bool = False,
+    jobs: int = 1,
+    timeout_s: float = 0,
+    should_stop: Callable[[], bool] | None = None,
+    log: LogFn = lambda _m: None,
+    progress: ProgressFn = lambda _f, _m: None,
+) -> RunReport:
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    db = Database(cfg.data_dir / "transnote.db")
+    store = ArtifactStore(cfg.data_dir)
+    client = BiliClient(
+        cookie_file=cfg.source.cookie.file if cfg.source.cookie.mode == "file" else None,
+        rate=RateLimiter(cfg.source.rate_limit.min_interval_ms, cfg.source.rate_limit.bucket_size),
+    )
+
+    log(f"解析：{url}")
+    target = parse_target(url)
+    course = build_course(client, url, target)
+    if subtitle_file:
+        log(f"手动字幕：{subtitle_file}（只用于第 1 个处理的分集）")
+    log(f"课程：{course.title} ｜ {course.up_name} ｜ {len(course.pages)} 个分集 ｜ 结构 {course.structure}")
+
+    db.upsert_course(course)
+    episodes = _make_episodes(course)
+    for ep in episodes:
+        db.upsert_episode(ep)
+    stale = db.reset_stale_jobs()
+    if stale:
+        log(f"恢复：{stale} 个中断的任务已重置")
+
+    # URL 里带 ?p=N / ?cid=N 时默认只处理那一集。
+    # 否则用户粘贴 ?p=46 却触发 185 集全量，是灾难性的默认值。
+    if only is None and not all_pages:
+        if target.page:
+            only = [target.page]
+            log(f"链接指定了第 {target.page} 集，只处理这一集（要全量请加 --all）")
+        elif target.cid:
+            hit = [p.page for p in course.pages if p.cid == target.cid]
+            if hit:
+                only = [hit[0]]
+                log(f"链接的 cid={target.cid} 对应第 {hit[0]} 集，只处理这一集（要全量请加 --all）")
+            else:
+                log(f"⚠ 链接里的 cid={target.cid} 不在本合集分集列表中，将处理全部 {len(course.pages)} 集")
+        else:
+            # 链接没带集数：先看网页服务端渲染的当前集（无需登录，
+            # 分享链接的 share_session_id 等参数会让 B 站把分享时所在集写进 HTML）
+            cid, _title = resolve_cid_from_web(url)
+            hit = [p.page for p in course.pages if cid and p.cid == cid]
+            if hit:
+                only = [hit[0]]
+                log(f"链接未带分集参数，从网页定位到第 {hit[0]} 集（cid={cid}）")
+                log("  要处理全部：加 --all")
+            else:
+                # 退回观看历史（需 Cookie）
+                hist = client.history_for_bvid(course.bvid) if client.has_cookie else None
+                hit2 = [p.page for p in course.pages if hist and p.cid == hist.get("cid")]
+                if hit2:
+                    only = [hit2[0]]
+                    prog = hist.get("progress")
+                    where = f"（已看到 {int(prog or 0) // 60} 分）" if prog and prog > 0 else ""
+                    log(f"链接未带分集参数，按你的观看历史定位到第 {hit2[0]} 集{where}")
+                    log("  要处理全部：加 --all")
+                elif len(course.pages) > 1:
+                    log(
+                        f"⚠ 链接未带分集参数（?p= / ?cid=），将处理全部 {len(course.pages)} 集。"
+                        " 只想跑某一集：用 --p N"
+                    )
+
+    selected = episodes
+    if only:
+        wanted = set(only)
+        selected = [e for e in selected if e.idx in wanted]
+        if not selected:
+            raise TransNoteError(ErrorCode.CONFIG_INVALID, f"指定的分集不存在：{sorted(wanted)}")
+    if limit:
+        selected = selected[:limit]
+
+    spec = cfg.quality_spec
+    log(f"质量档位：{spec.label}（{spec.tagline}）")
+    log(f"开始处理 {len(selected)} 个分集\n")
+
+    report = RunReport(course=course)
+    total = len(selected)
+    log_lock = threading.Lock()
+    stop = threading.Event()
+
+    def safe_log(msg: str) -> None:
+        with log_lock:
+            log(msg)
+
+    def process(i: int, ep: Episode) -> EpisodeResult | None:
+        if stop.is_set():
+            return None
+        if should_stop and should_stop():
+            return None
+        safe_log(f"[{i}/{total}] P{ep.idx} {ep.title}")
+        ctx = Ctx(
+            cfg=cfg, db=db, store=store, client=client, course=course,
+            episode=ep, spec=spec,
+            subtitle_file=subtitle_file if (subtitle_file and i == 1) else None,
+            force_extractive=no_llm,
+            log=safe_log,
+            progress=lambda f, m, _i=i: progress((_i - 1 + f) / total, m),
+        )
+        try:
+            res = run_episode(
+                ctx, force=force, from_stage=from_stage, timeout_s=timeout_s,
+                should_stop=should_stop,
+            )
+        except TransNoteError as e:
+            res = EpisodeResult(ep.idx, ep.title, "failed", [], str(e))
+        except Exception as e:  # 单集异常不能拖垮整条队列
+            res = EpisodeResult(ep.idx, ep.title, "failed", [], f"[INTERNAL] {type(e).__name__}: {e}")
+
+        if res.error and any(c in res.error for c in ("AUTH_REQUIRED", "COOKIE_MISSING")):
+            stop.set()
+            safe_log("  ⚠ 登录态失效，暂停队列；更新 Cookie 后用 retry 继续，避免整批失败")
+        if res.status == "cancelled":
+            safe_log("  ‖ 已停止，本集产物保留，下次接着跑")
+        elif res.status == "failed":
+            safe_log("  ✗ 失败：" + res.error)
+        else:
+            safe_log("  ✓ 完成")
+        progress(i / total, f"完成 {i}/{total}")
+        return res
+
+    results: list[EpisodeResult] = []
+    if jobs > 1:
+        safe_log(f"并发 {min(jobs, total)} 个 worker，单集超时 {timeout_s:.0f}s")
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            # 滚动窗口：一次只放 jobs 个任务在飞。
+            # 不能一次性 submit 全部——那样 AUTH 熔断时，已经入队的 180 集照样会跑废。
+            iterator = iter(enumerate(selected, start=1))
+            pending: set = set()
+            cancelled_logged = False
+
+            def submit_next() -> bool:
+                nonlocal cancelled_logged
+                if stop.is_set():
+                    return False
+                if should_stop and should_stop():
+                    if not cancelled_logged:
+                        safe_log("  已收到停止请求：不再提交新分集，等在跑的单集收尾")
+                        cancelled_logged = True
+                    return False
+                try:
+                    i, ep = next(iterator)
+                except StopIteration:
+                    return False
+                pending.add(pool.submit(process, i, ep))
+                return True
+
+            for _ in range(min(jobs, total)):
+                submit_next()
+            while pending:
+                done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                for fut in done:
+                    r = fut.result()
+                    if r is not None:
+                        results.append(r)
+                while len(pending) < jobs and submit_next():
+                    pass
+    else:
+        for i, ep in enumerate(selected, start=1):
+            if should_stop and should_stop():
+                safe_log("  已收到停止请求：停止后续分集")
+                break
+            r = process(i, ep)
+            if r is not None:
+                results.append(r)
+    report.results = sorted(results, key=lambda r: r.idx)
+
+    # 课程目录：200P 跑完后没有目录等于没有索引
+    try:
+        from ..render.markdown import export_course_index, note_basename
+
+        rows = []
+        for ep in episodes:
+            note_md = store.path(course.id, ep.idx, "note.md")
+            if not note_md.is_file():
+                rows.append(
+                    {"idx": ep.idx, "title": ep.title, "done": False, "filename": note_basename(ep)}
+                )
+                continue
+            summ = store.read_json(course.id, ep.idx, "summary.json") or {}
+            rows.append(
+                {
+                    "idx": ep.idx,
+                    "title": ep.title,
+                    "done": True,
+                    "note_title": summ.get("note_title"),
+                    "learner_goal": summ.get("learner_goal"),
+                    "filename": note_basename(ep),
+                }
+            )
+        index_path = export_course_index(cfg, course, rows)
+        if index_path:
+            log(f"目录：{index_path}")
+    except Exception as e:
+        log(f"目录生成失败（{type(e).__name__}: {e}）")
+
+    db.close()
+    return report
+
+
+def status(cfg: Config) -> list[dict]:
+    """课程进度。按**时长**加权，不按 P 数——长短不一的合集按 P 计数会误导。"""
+    db = Database(cfg.data_dir / "transnote.db")
+    out = []
+    for c in db.list_courses():
+        eps = db.list_episodes(c["id"])
+        total_ms = sum(int(e["duration_ms"] or 0) for e in eps)
+        done_ms = sum(int(e["duration_ms"] or 0) for e in eps if e["status"] == "done")
+        failed = []
+        for e in eps:
+            if e["status"] != "failed":
+                continue
+            rows = db.conn.execute(
+                "SELECT stage, error_code, error_msg FROM jobs WHERE episode_id = ? AND status = 'failed'",
+                (e["id"],),
+            ).fetchall()
+            code = rows[0]["error_code"] if rows else None
+            stage = rows[0]["stage"] if rows else None
+            msg = (rows[0]["error_msg"] if rows else "") or ""
+            failed.append(
+                {
+                    "idx": e["idx"],
+                    "title": e["title"],
+                    "stage": stage,
+                    "code": code,
+                    "msg": msg[:120],
+                }
+            )
+        out.append(
+            {
+                "course_id": c["id"],
+                "source_url": c["source_url"],
+                "title": c["title"],
+                "total": len(eps),
+                "done": sum(1 for e in eps if e["status"] == "done"),
+                # 时长未知（元数据缺失）时退回按集数算，避免整表恒为 0%
+                "percent": (
+                    (done_ms / total_ms * 100)
+                    if total_ms
+                    else (
+                        sum(1 for e in eps if e["status"] == "done") / len(eps) * 100
+                        if eps
+                        else 0.0
+                    )
+                ),
+                "failed": failed,
+                "updated_at": c["updated_at"],
+            }
+        )
+    db.close()
+    return out

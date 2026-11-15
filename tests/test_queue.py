@@ -1,0 +1,55 @@
+"""M2 队列稳定性测试：并发写、错误分类、超时。"""
+
+from __future__ import annotations
+
+import inspect
+import threading
+from pathlib import Path
+
+from transnote.errors import AUTH_ERRORS, ErrorCode, FatalError
+from transnote.pipeline.runner import run_course
+from transnote.store.db import Database
+
+
+def test_db_concurrent_writes(tmp_path: Path):
+    """并发 worker 共享同一个连接时，不能出现 database is locked。"""
+    db = Database(tmp_path / "t.db")
+    errors: list[Exception] = []
+
+    def worker(i: int) -> None:
+        try:
+            for j in range(20):
+                db.set_metric(f"k{i}-{j}", i * 100 + j)
+        except Exception as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert errors == []
+    rows = db.conn.execute("SELECT count(*) AS n FROM metrics").fetchone()
+    assert rows["n"] == 120
+    db.close()
+
+
+def test_auth_errors_are_fatal_and_classified():
+    assert ErrorCode.AUTH_REQUIRED in AUTH_ERRORS
+    assert ErrorCode.COOKIE_MISSING in AUTH_ERRORS
+    e = FatalError(ErrorCode.AUTH_REQUIRED)
+    assert not e.retryable
+    assert "cookies" in e.hint.lower()
+
+
+def test_timeout_is_not_retryable():
+    e = FatalError(ErrorCode.TIMEOUT)
+    assert not e.retryable
+
+
+def test_run_course_exposes_concurrency_controls():
+    sig = inspect.signature(run_course)
+    assert "jobs" in sig.parameters
+    assert "timeout_s" in sig.parameters
+    assert sig.parameters["jobs"].default == 1

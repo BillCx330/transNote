@@ -1,0 +1,46 @@
+---
+title: "{{ episode.title }}"
+source: "{{ episode.page_url }}"
+course: "{{ course.title }}"
+up: "{{ course.up_name }}"
+duration: "{{ duration_h }}"
+subtitle_source: "{{ doc.source }}"
+subtitle_lan: "{{ doc.lan }}"
+coverage: {{ "%.3f"|format(doc.coverage) }}
+section_source: "{{ section_source }}"
+segment_count: {{ segments|length }}
+generated_at: "{{ generated_at }}"
+---
+
+# {{ episode.title }}
+
+> {{ duration_h }} ｜ {{ visible_segments|length }} 条正文 ｜ 字幕覆盖 {{ "%.1f"|format(doc.coverage * 100) }}%{% if doc.is_machine %}（AI 字幕）{% endif %}{% if issues %} ｜ 注意：{{ issues|join("、") }}{% endif %}
+
+{% if sections|length > 1 %}
+## 目录
+
+{% for s in sections %}- {{ "%02d"|format(s.idx) }} {{ s.title }}
+{% endfor %}
+{% endif %}
+{% for s in sections %}
+## {{ "%02d"|format(s.idx) }} {{ s.title }}
+
+{% for seg in by_section[s.id] %}
+{% if "noise" in seg.flags %}{% else %}**[{{ ts(seg.start_ms) }}]** {{ seg.text }}
+
+{% endif %}{% endfor %}
+{% if not by_section[s.id] %}_（本章无可展示文本）_
+
+{% endif %}{% endfor %}
+{% if include_raw and raw_segments %}
+---
+
+<details>
+<summary>原始文本（{{ raw_segments|length }} 段，点击展开）</summary>
+
+{% for seg in raw_segments %}
+`{{ ts(seg.start_ms) }}` {{ seg.text }}
+{% endfor %}
+
+</details>
+{% endif %}

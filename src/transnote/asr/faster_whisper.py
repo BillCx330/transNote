@@ -1,0 +1,319 @@
+"""faster-whisper 引擎。
+
+两个刻意的参数选择：
+- `condition_on_previous_text=False`：长音频上开启它极易陷入"复读"循环，
+  输出一大段重复文本。关掉后用 VAD 分段保证连贯性，代价小得多。
+- `vad_filter=True` + `max_speech_duration_s=30`：静音段直接跳过，速度提升明显，
+  且天然给出段落级时间戳（笔记锚点只需要这个粒度）。
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import sys
+import time
+from pathlib import Path
+
+from ..errors import ErrorCode, FatalError
+from .base import AsrChunk, ProgressFn
+
+
+_SAMPLE_RATE = 16000
+_CUDA_DLL_DIRS: list[str] = []
+
+
+def _cuda_dll_dirs() -> list[str]:
+    """找出 pip 安装的 CUDA 运行库目录（nvidia-*-cu12 系列）。
+
+    ctranslate2 在 Windows 上不会自动找到这些 DLL，需要显式 add_dll_directory。
+    没装这些包但系统装了 CUDA Toolkit 的话，这里返回空，交给系统 PATH 处理。
+    """
+    import site
+
+    roots: list[str] = []
+    try:
+        roots.extend(site.getsitepackages())
+    except Exception:
+        pass
+    roots.append(str(Path(sys.prefix) / "Lib" / "site-packages"))
+    roots.append(str(Path(sys.prefix) / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "site-packages"))
+
+    found: list[str] = []
+    for root in dict.fromkeys(roots):
+        nv = Path(root) / "nvidia"
+        if not nv.is_dir():
+            continue
+        for pkg in nv.iterdir():
+            for sub in ("bin", "lib"):
+                d = pkg / sub
+                if d.is_dir() and (any(d.glob("*.dll")) or any(d.glob("*.so*"))):
+                    found.append(str(d))
+    return found
+
+
+def enable_cuda_dlls() -> list[str]:
+    """把 CUDA 运行库加进 DLL 搜索路径。返回加入的目录。"""
+    global _CUDA_DLL_DIRS
+    if _CUDA_DLL_DIRS:
+        return _CUDA_DLL_DIRS
+    for d in _cuda_dll_dirs():
+        try:
+            if hasattr(os, "add_dll_directory"):
+                os.add_dll_directory(d)
+        except OSError:
+            pass
+        if d not in os.environ.get("PATH", ""):
+            os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+        _CUDA_DLL_DIRS.append(d)
+    return _CUDA_DLL_DIRS
+
+
+def cuda_status() -> tuple[bool, str]:
+    """报告 GPU 能不能真的用起来。给 doctor 用。"""
+    try:
+        import ctranslate2
+
+        n = ctranslate2.get_cuda_device_count()
+    except Exception as e:
+        return False, f"检测失败：{type(e).__name__}: {e}"
+    if n == 0:
+        return False, "未检测到 NVIDIA 显卡"
+    dirs = _cuda_dll_dirs()
+    if not dirs:
+        return False, f"检测到 {n} 张显卡，但缺少 cuBLAS/cuDNN 9（pip install -e '.[cuda]'）"
+    return True, f"{n} 张显卡，CUDA 库已就绪（{len(dirs)} 个目录）"
+
+
+def _read_wav(path: Path):
+    """自己解 16k 单声道 wav，绕开 PyAV。
+
+    原因很实际：faster-whisper 会调 `av.open(..., metadata_errors=...)`，
+    而 PyAV 的版本一旦对不上就直接 TypeError。我们抽取音频时已经固定成
+    16k/mono/s16le，用标准库 wave 解码既稳定又快，还少一层依赖行为差异。
+    返回 None 时回退给 faster-whisper 自己处理。
+    """
+    try:
+        import wave
+
+        import numpy as np
+    except ImportError:
+        return None
+    try:
+        with wave.open(str(path), "rb") as w:
+            if w.getnchannels() != 1 or w.getsampwidth() != 2 or w.getframerate() != _SAMPLE_RATE:
+                return None
+            frames = w.readframes(w.getnframes())
+    except (wave.Error, OSError):
+        return None
+    if not frames:
+        return None
+    return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def _set_hf_endpoint(url: str | None) -> None:
+    """运行时切换 HF 端点。
+
+    只改 os.environ 没用：huggingface_hub 在 import 时就把 ENDPOINT 和
+    **URL 模板**都固化成了常量，而真正的下载地址是模板拼出来的。
+    所以必须同时改模板，否则"换镜像重试"是个假的。
+    """
+    import os as _os
+
+    if url:
+        _os.environ["HF_ENDPOINT"] = url
+    else:
+        _os.environ.pop("HF_ENDPOINT", None)
+
+    try:
+        import huggingface_hub.constants as hc
+
+        endpoint = url or "https://huggingface.co"
+        template = endpoint + "/{repo_id}/resolve/{revision}/{filename}"
+        hc.ENDPOINT = endpoint
+        hc.HUGGINGFACE_CO_URL_TEMPLATE = template
+
+        for name in (
+            "huggingface_hub.file_download",
+            "huggingface_hub._snapshot_download",
+            "huggingface_hub.hf_api",
+        ):
+            mod = sys.modules.get(name)
+            if mod is None:
+                continue
+            if hasattr(mod, "ENDPOINT"):
+                mod.ENDPOINT = endpoint
+            if hasattr(mod, "HUGGINGFACE_CO_URL_TEMPLATE"):
+                mod.HUGGINGFACE_CO_URL_TEMPLATE = template
+    except Exception:
+        pass
+
+
+class FasterWhisperEngine:
+    name = "faster-whisper"
+
+    def __init__(
+        self,
+        model: str = "small",
+        device: str = "auto",
+        compute_type: str = "int8",
+        language: str = "zh",
+        download_root: Path | None = None,
+        initial_prompt: str | None = None,
+    ) -> None:
+        self.model_name = model
+        self.device = device
+        self.compute_type = compute_type
+        self.language = language
+        self.download_root = download_root
+        self.initial_prompt = initial_prompt
+        self._model = None
+
+    def _load(self):
+        if self._model is not None:
+            return self._model
+        try:
+            from faster_whisper import WhisperModel
+        except ImportError as e:
+            raise FatalError(ErrorCode.ASR_UNAVAILABLE, "未安装 faster-whisper") from e
+
+        if self.device in ("auto", "cuda"):
+            enable_cuda_dlls()
+
+        kwargs = {"device": self.device, "compute_type": self.compute_type}
+        if self.download_root:
+            kwargs["download_root"] = str(self.download_root)
+
+        # 三段式加载：缓存 → 在线 → 镜像。
+        # 先试 local_files_only 是因为：只要模型下过一次，就完全不该再碰网络，
+        # 否则每次转写都要等一次 etag 请求，弱网下直接失败。
+        attempts: list[tuple[str, dict]] = [
+            ("缓存", {"local_files_only": True}),
+            ("在线", {}),
+        ]
+        if not os.environ.get("HF_ENDPOINT"):
+            attempts.append(("镜像", {"_mirror": True}))
+
+        last: Exception | None = None
+        for _label, extra in attempts:
+            use_mirror = extra.pop("_mirror", False)
+            if use_mirror:
+                _set_hf_endpoint("https://hf-mirror.com")
+            try:
+                self._model = WhisperModel(self.model_name, **kwargs, **extra)
+                return self._model
+            except Exception as e:
+                last = e
+            finally:
+                if use_mirror:
+                    _set_hf_endpoint(None)
+
+        raise FatalError(
+            ErrorCode.ASR_UNAVAILABLE,
+            f"加载模型 {self.model_name} 失败：{type(last).__name__}: {last}\n"
+            "  已尝试本地缓存、huggingface.co 与 hf-mirror.com。\n"
+            "  也可手动下载模型目录，然后用 quality.overrides.asr_model 指向本地路径。",
+        ) from last
+
+    def _run(self, audio_input, model, total_ms: int = 0, on_progress: ProgressFn | None = None,
+             on_seg=None):
+        segments, info = model.transcribe(
+            audio_input,
+            language=self.language or None,
+            beam_size=5,
+            vad_filter=True,
+            vad_parameters={"max_speech_duration_s": 30, "min_silence_duration_ms": 500},
+            condition_on_previous_text=False,
+            initial_prompt=self.initial_prompt or None,
+        )
+        # 必须立刻消费生成器：CUDA 相关错误是在迭代时抛出的，不是调用时。
+        # 同时在这里报进度，否则用户在长音频上会看到进度条一直停在 0%。
+        out = []
+        # 进度回调节流：日志刷屏比看不到进度更难受。
+        # 只在跨过 10% 边界、或距上次 >= 8 秒时上报。
+        last_emit = 0.0
+        last_pct = -1
+        for seg in segments:
+            out.append(seg)
+            if on_seg:
+                on_seg(seg)
+            if on_progress and total_ms:
+                now = time.monotonic()
+                pct = int(seg.end * 1000 / total_ms * 10)
+                if pct > last_pct or now - last_emit >= 8.0:
+                    last_pct, last_emit = pct, now
+                    on_progress(
+                        min(0.99, seg.end * 1000 / total_ms),
+                        f"已转写 {seg.end:.0f}s / {total_ms / 1000:.0f}s",
+                    )
+        return out, info
+
+    def transcribe(
+        self,
+        audio: Path,
+        duration_ms: int,
+        on_progress: ProgressFn | None = None,
+        *,
+        start_ms: int = 0,
+        on_chunk=None,
+    ) -> list[AsrChunk]:
+        """start_ms > 0 时从音频中间续写（配合阶段内断点）。
+
+        on_chunk 会在每段产出时立刻回调，调用方可以据此增量落盘——
+        这样半路 Ctrl+C 不会把整集已经转好的部分丢掉。
+        """
+        model = self._load()
+        arr = _read_wav(audio)
+        if arr is not None and start_ms > 0:
+            arr = arr[int(start_ms * _SAMPLE_RATE / 1000) :]
+        audio_input = arr if arr is not None else str(audio)
+        done: list[AsrChunk] = []
+
+        def _emit(seg) -> None:
+            text = (seg.text or "").strip()
+            if not text:
+                return
+            conf = None
+            if getattr(seg, "avg_logprob", None) is not None:
+                conf = round(min(1.0, math.exp(max(-3.0, min(0.0, seg.avg_logprob)))), 3)
+            chunk = AsrChunk(
+                start_ms=int(seg.start * 1000) + start_ms,
+                end_ms=int(seg.end * 1000) + start_ms,
+                text=text,
+                confidence=conf,
+            )
+            done.append(chunk)
+            if on_chunk:
+                on_chunk(chunk)
+
+        try:
+            segs, info = self._run(audio_input, model, duration_ms - start_ms, on_progress, _emit)
+        except RuntimeError as e:
+            # 有 NVIDIA 显卡但没装 CUDA 运行库时，ctranslate2 会在推理阶段才炸，
+            # 报 "cublas64_12.dll is not found"。这时候自动退回 CPU，比让用户
+            # 去配环境变量友善得多。
+            msg = str(e).lower()
+            if not (any(k in msg for k in ("cublas", "cudnn", "cuda")) and self.device != "cpu"):
+                raise FatalError(ErrorCode.ASR_FAILED, f"{type(e).__name__}: {e}") from e
+            if on_progress:
+                on_progress(0.0, "GPU 不可用（缺少 CUDA 运行库），已切换 CPU")
+            self.device = "cpu"
+            self._model = None
+            model = self._load()
+            try:
+                segs, info = self._run(audio_input, model, duration_ms - start_ms, on_progress, _emit)
+            except Exception as e2:
+                raise FatalError(ErrorCode.ASR_FAILED, f"{type(e2).__name__}: {e2}") from e2
+        except Exception as e:
+            raise FatalError(ErrorCode.ASR_FAILED, f"{type(e).__name__}: {e}") from e
+
+        chunks = done
+
+        if on_progress:
+            on_progress(1.0, f"转写完成，共 {len(chunks)} 段")
+        # 不在这里抛错：纯音乐/画面类视频转写为空是正常的，由上层判定
+        return chunks
+
+
+def default_download_root() -> Path:
+    return Path(os.environ.get("TRANSNOTE_MODEL_DIR", "./data/models")).resolve()

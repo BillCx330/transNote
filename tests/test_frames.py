@@ -1,0 +1,87 @@
+"""按需截图：线索挑选、笔记插图、资源随笔记导出、视觉请求结构。"""
+
+from __future__ import annotations
+
+import base64
+from pathlib import Path
+
+from transnote.config import Config
+from transnote.domain.models import Section, Segment
+from transnote.enrich.frames import pick_frame_requests
+from transnote.llm.client import LlmClient
+from transnote.render.markdown import export_note, render_note
+from tests.test_render import _build
+
+
+def _seg(i: int, text: str, start: int, flags: list[str] | None = None) -> Segment:
+    return Segment(
+        id=f"s{i}", start_ms=start, end_ms=start + 5000, text=text,
+        source="asr", flags=flags or [],
+    )
+
+
+def test_pick_frame_requests_dedupes_and_caps() -> None:
+    segs = [
+        _seg(1, "大家看这张图", 1_000),
+        _seg(2, "如图所示的流程", 3_000),       # 8 秒内，去重
+        _seg(3, "这段代码要注意", 20_000),
+        _seg(4, "普通的一句话", 30_000),
+        _seg(5, "我们看公式", 40_000),
+        _seg(6, "（音乐）看图", 50_000, ["noise"]),
+    ]
+    secs = [Section(id="s1", idx=1, title="第一章", start_ms=0, end_ms=60_000)]
+    out = pick_frame_requests(segs, secs, max_frames=2, min_gap_ms=8000)
+    assert len(out) == 2
+    assert all(x.section_title == "第一章" for x in out)
+    assert out[0].at_ms < out[1].at_ms
+
+
+def test_render_includes_frame_section() -> None:
+    course, ep, doc, segs, secs, cfg, summary = _build(timestamps=False)
+    md = render_note(
+        course, ep, doc, segs, secs, cfg, summary=summary,
+        frames=[{"at_ms": 50_000, "section_title": "概念", "image": "x/frames/frame_01.jpg",
+                 "text": "公式：$a^2+b^2=c^2$"}],
+    )
+    assert "🖼 画面摘录" in md
+    assert "### [画面 00:50]" in md
+    assert "![画面 00:50](frames/frame_01.jpg)" in md
+    assert "$a^2+b^2=c^2$" in md
+
+
+def test_export_note_copies_frame_assets(tmp_path: Path) -> None:
+    course, ep, doc, _segs, _secs, _cfg, _summary = _build(timestamps=False)
+    cfg = Config(render={"export_dir": tmp_path})
+    src = tmp_path / "ep" / "frames" / "frame_01.jpg"
+    src.parent.mkdir(parents=True)
+    src.write_bytes(b"\xff\xd8\xff\xd9")
+    out = export_note(
+        "![画面 00:01](frames/frame_01.jpg)", cfg, course, ep,
+        frames=[{"image": "ep/frames/frame_01.jpg"}], frames_root=tmp_path,
+    )
+    assert out is not None
+    assert (out.parent / "assets" / ep.id / "frame_01.jpg").is_file()
+    assert f"assets/{ep.id}/frame_01.jpg" in out.read_text(encoding="utf-8")
+
+
+def test_chat_vision_payload(tmp_path: Path) -> None:
+    img = tmp_path / "x.jpg"
+    img.write_bytes(b"\xff\xd8\xff\xd9")
+    client = LlmClient("https://example.com/v1", "deepseek-flash", "sk-test")
+    seen: dict = {}
+
+    def fake_post(payload: dict) -> dict:
+        seen.update(payload)
+        return {
+            "choices": [{"message": {"content": "42"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 2},
+        }
+
+    client._post = fake_post  # type: ignore[method-assign]
+    assert client.chat_vision("sys", "图里是什么", [img]) == "42"
+    content = seen["messages"][1]["content"]
+    assert content[0] == {"type": "text", "text": "图里是什么"}
+    assert content[1]["type"] == "image_url"
+    url = content[1]["image_url"]["url"]
+    assert url.startswith("data:image/jpeg;base64,")
+    assert base64.b64decode(url.split(",", 1)[1]) == b"\xff\xd8\xff\xd9"

@@ -1,0 +1,132 @@
+"""离线全链路测试：不联网、不加载模型，验证阶段编排与断点语义。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from transnote.config import Config
+from transnote.domain.models import Course, Episode, Page
+from transnote.pipeline.runner import _fp, _run_stage, stage_plan
+from transnote.pipeline.stages import FILE_OF_STAGE, STAGES, Ctx
+from transnote.store.artifacts import ArtifactStore
+from transnote.store.db import Database
+
+FIXTURE_SRT = Path(__file__).parent / "fixtures" / "lecture.srt"
+
+
+@pytest.fixture()
+def env(tmp_path: Path):
+    cfg = Config(app={"data_dir": tmp_path}, llm={"enabled": False}, base_dir=tmp_path)
+    db = Database(tmp_path / "t.db")
+    store = ArtifactStore(tmp_path)
+    course = Course(
+        id="BVtest",
+        source_url="https://www.bilibili.com/video/BVtest",
+        bvid="BVtest",
+        title="测试课程",
+        up_name="测试 UP",
+        cover_url="",
+        structure="pages",
+        pages=[Page(cid=111, page=1, title="第一讲", duration_ms=1_139_000, bvid="BVtest", url_page=1)],
+    )
+    ep = Episode(
+        id="BVtest_p001", course_id="BVtest", idx=1, bvid="BVtest", cid=111,
+        title="第一讲", duration_ms=1_139_000,
+        page_url="https://www.bilibili.com/video/BVtest?p=1",
+    )
+    db.upsert_course(course)
+    db.upsert_episode(ep)
+    ctx = Ctx(
+        cfg=cfg, db=db, store=store, client=None,  # type: ignore[arg-type]
+        course=course, episode=ep, spec=cfg.quality_spec,
+        subtitle_file=FIXTURE_SRT,
+    )
+    yield ctx, cfg, db, store
+    db.close()
+
+
+def run_all(ctx, force: bool = False) -> list[bool]:
+    return [
+        _run_stage(ctx, stage, key, force=force)
+        for stage, key in stage_plan(ctx)
+    ]
+
+
+def test_full_pipeline_offline(env):
+    ctx, cfg, db, store = env
+    assert run_all(ctx) == [True] * len(STAGES)
+
+    note = store.path("BVtest", 1, FILE_OF_STAGE["render"])
+    assert note.is_file()
+    text = note.read_text(encoding="utf-8")
+
+    assert 'subtitle_source: "manual"' in text
+    assert 'summary_mode: "extractive"' in text
+    assert "## 1." in text
+    # 笔记正文不出现时间标记与 HTML 锚点（前者是噪音，后者在部分编辑器里显示成乱码）
+    assert "?t=" not in text
+    assert "<a id=" not in text
+    assert text.count("\n- ") >= 1
+    assert "\n\n\n" not in text
+
+    sections = json.loads(store.path("BVtest", 1, "sections.json").read_text(encoding="utf-8"))
+    assert sections["sections"]
+    assert sections["sections"][0]["seg_ids"]
+
+
+def test_stage_is_idempotent(env):
+    ctx, cfg, db, store = env
+    assert run_all(ctx) == [True] * len(STAGES)
+    # 第二遍应当全部命中产物，一个阶段都不执行
+    assert run_all(ctx) == [False] * len(STAGES)
+
+
+def test_missing_artifact_reruns_stage_but_not_downstream(env):
+    ctx, cfg, db, store = env
+    run_all(ctx)
+    store.path("BVtest", 1, "sections.json").unlink()
+
+    result = dict(zip([s for s, _ in stage_plan(ctx)], run_all(ctx)))
+    assert result["normalize"] is False   # 上游产物还在
+    assert result["segment"] is True      # 自己的产物没了，重跑
+    # 重跑结果与之前完全一致（确定性），所以下游键不变，渲染不需要重做
+    assert result["render"] is False
+
+
+def test_upstream_change_cascades_downstream(env):
+    ctx, cfg, db, store = env
+    run_all(ctx)
+
+    # 改清洗规则 → normalize 键变 → segment/render 的键也应跟着变
+    data = cfg.model_dump()
+    data["base_dir"] = str(cfg.base_dir)
+    data["normalize"] = {**data["normalize"], "rule_version": 99}
+    ctx.cfg = Config(**data)
+
+    result = dict(zip([s for s, _ in stage_plan(ctx)], run_all(ctx)))
+    assert result["acquire"] is False
+    assert result["normalize"] is True
+    assert result["segment"] is True
+    assert result["render"] is True
+
+
+def test_quality_change_invalidates_fingerprint(env):
+    ctx, cfg, db, store = env
+    before = _fp(cfg, "segment")
+
+    data = cfg.model_dump()
+    data["base_dir"] = str(cfg.base_dir)
+    data["quality"] = {"profile": "thorough", "overrides": {}}
+    cfg2 = Config(**data)
+
+    assert _fp(cfg2, "segment") != before
+    assert _fp(cfg2, "normalize") == _fp(cfg, "normalize")
+
+
+def test_atomic_write_leaves_no_tmp(env):
+    ctx, cfg, db, store = env
+    _run_stage(ctx, "acquire", stage_plan(ctx)[0][1], force=False)
+    assert list(store.episode_dir("BVtest", 1).rglob("*.tmp")) == []

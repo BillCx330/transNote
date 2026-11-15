@@ -1,0 +1,299 @@
+"""OpenAI 兼容的 LLM 客户端。
+
+只做一件事：给定 system + user，拿回一个**合法 JSON**。
+所有"不是 JSON 怎么办"的脏活都在这里处理掉，上层不用关心。
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import mimetypes
+import re
+import time
+from dataclasses import dataclass, field
+
+import httpx
+
+from ..errors import ErrorCode, FatalError
+
+_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
+# 实测服务端接受 64k；设 32k 留余量。max_tokens 只是上限，不写那么多就不花那份钱，
+# 所以宁可给宽——预算给窄导致的截断/重试，反而更贵。
+_MAX_TOKENS_CEILING = 32000
+
+
+@dataclass
+class Usage:
+    calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    retries: int = 0
+
+    def add(self, other: "Usage") -> None:
+        self.calls += other.calls
+        self.prompt_tokens += other.prompt_tokens
+        self.completion_tokens += other.completion_tokens
+        self.retries += other.retries
+
+    def to_dict(self) -> dict:
+        return {
+            "calls": self.calls,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "retries": self.retries,
+        }
+
+
+def _unwrap_outer_fence(text: str) -> str:
+    """只剥掉"整段被一层 ``` 包住"的情况。
+
+    注意不能像 JSON 那样无脑替换 ```：Markdown 正文里的代码块本身就含 ```，
+    误删会把代码全毁掉。所以只有内部再无围栏时才认为是外包。
+    """
+    t = text.strip()
+    if not (t.startswith("```") and t.endswith("```")):
+        return t
+    first_nl = t.find("\n")
+    if first_nl < 0:
+        return t
+    body = t[first_nl + 1 :].rstrip()
+    if body.endswith("```"):
+        body = body[:-3].rstrip()
+    return body if "```" not in body else t
+
+
+class LlmClient:
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        api_key: str,
+        *,
+        timeout_s: float = 120,
+        temperature: float = 0.3,
+        max_retries: int = 2,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.api_key = api_key
+        self.timeout_s = timeout_s
+        self.temperature = temperature
+        self.max_retries = max_retries
+        self.usage = Usage()
+
+    def _post(self, payload: dict) -> dict:
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        last: Exception | None = None
+        for attempt in range(self.max_retries + 1):
+            try:
+                with httpx.Client(timeout=self.timeout_s) as c:
+                    r = c.post(f"{self.base_url}/chat/completions", json=payload, headers=headers)
+                if r.status_code == 429 or r.status_code >= 500:
+                    raise httpx.HTTPStatusError(f"HTTP {r.status_code}", request=r.request, response=r)
+                if r.status_code >= 400:
+                    body = r.text[:300]
+                    # 有的供应商不认 response_format，去掉再试一次
+                    if r.status_code == 400 and "response_format" in payload:
+                        payload = {k: v for k, v in payload.items() if k != "response_format"}
+                        continue
+                    raise FatalError(
+                        ErrorCode.LLM_FAILED, f"HTTP {r.status_code}: {body}"
+                    )
+                return r.json()
+            except (httpx.HTTPError, httpx.TimeoutException) as e:
+                last = e
+                if attempt >= self.max_retries:
+                    break
+                self.usage.retries += 1
+                time.sleep(2 ** attempt)
+        raise FatalError(ErrorCode.LLM_FAILED, f"{type(last).__name__}: {last}") from last
+
+    @staticmethod
+    def _extract_json(text: str) -> dict:
+        t = _FENCE.sub("", text.strip()).strip()
+        start, end = t.find("{"), t.rfind("}")
+        if start < 0 or end <= start:
+            raise ValueError("输出里没有 JSON 对象")
+        return json.loads(t[start : end + 1])
+
+    def chat_json(
+        self,
+        system: str,
+        user: str,
+        *,
+        max_tokens: int = 3000,
+        model: str | None = None,
+    ) -> dict:
+        """返回解析后的 JSON。解析失败会自动请求模型"只输出 JSON"。"""
+        payload = {
+            "model": model or self.model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "temperature": self.temperature,
+            "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+        }
+
+        data = self._post(payload)
+        self._charge(data)
+        msg = (data.get("choices") or [{}])[0].get("message", {}) or {}
+        content = msg.get("content") or ""
+        if not content and msg.get("reasoning_content") and payload["max_tokens"] < _MAX_TOKENS_CEILING:
+            payload["max_tokens"] = min(_MAX_TOKENS_CEILING, payload["max_tokens"] * 3)
+            data = self._post(payload)
+            self._charge(data)
+            msg = (data.get("choices") or [{}])[0].get("message", {}) or {}
+            content = msg.get("content") or ""
+        try:
+            return self._extract_json(content)
+        except (ValueError, json.JSONDecodeError):
+            pass
+
+        # 输出被截断（或几乎为空）时，多半是思考占了预算：直接加预算重来一次，
+        # 比让模型"修 JSON"更有效——它压根没写完。
+        if (self._truncated(data) or len(content) < 120) and payload["max_tokens"] < _MAX_TOKENS_CEILING:
+            payload["max_tokens"] = min(_MAX_TOKENS_CEILING, payload["max_tokens"] * 3)
+            data = self._post(payload)
+            self._charge(data)
+            content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+            try:
+                return self._extract_json(content)
+            except (ValueError, json.JSONDecodeError):
+                pass
+
+        # 一次修复尝试：把上一次的原文丢回去，明确要求纯 JSON
+        payload["messages"] = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+            {"role": "assistant", "content": content[:2000]},
+            {"role": "user", "content": "上面的输出不是合法 JSON。请重新输出，只给 JSON 对象，不要任何解释和代码块标记。"},
+        ]
+        data = self._post(payload)
+        self._charge(data)
+        msg = (data.get("choices") or [{}])[0].get("message", {}) or {}
+        content = msg.get("content") or ""
+        try:
+            return self._extract_json(content)
+        except (ValueError, json.JSONDecodeError) as e:
+            hint = "（只有思考过程，没有正文）" if msg.get("reasoning_content") else ""
+            raise FatalError(
+                ErrorCode.LLM_SCHEMA_INVALID, f"模型两次都没给出合法 JSON{hint}：{content[:120]}"
+            ) from e
+
+    def chat_markdown(
+        self, system: str, user: str, *, max_tokens: int = 4000, model: str | None = None
+    ) -> str:
+        """要一段纯文本（Markdown）。不走 JSON 模式，也不做解析。"""
+        payload = {
+            "model": model or self.model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "temperature": self.temperature,
+            "max_tokens": max_tokens,
+        }
+        data = self._post(payload)
+        self._charge(data)
+        msg = (data.get("choices") or [{}])[0].get("message", {}) or {}
+        content = _unwrap_outer_fence(msg.get("content") or "")
+
+        # 思考型模型（如 deepseek-flash 直接调用）可能把预算全花在思维链上，
+        # 正文为空。这时自动放大预算重试一次，而不是让上层降级成抽取式。
+        need_more = (not content and msg.get("reasoning_content")) or (
+            content and self._truncated(data)
+        )
+        if need_more and payload["max_tokens"] < _MAX_TOKENS_CEILING:
+            payload["max_tokens"] = min(_MAX_TOKENS_CEILING, payload["max_tokens"] * 3)
+            data = self._post(payload)
+            self._charge(data)
+            msg = (data.get("choices") or [{}])[0].get("message", {}) or {}
+            content = _unwrap_outer_fence(msg.get("content") or "")
+
+        if not content:
+            raise FatalError(ErrorCode.LLM_FAILED, "模型返回空内容")
+        return content
+
+    def chat_vision(
+        self,
+        system: str,
+        user: str,
+        image_paths: list,
+        *,
+        max_tokens: int = 4000,
+        model: str | None = None,
+    ) -> str:
+        """图文输入：把本地图片转成 data URL，连同文字一起发给模型。
+
+        默认给 4000：思考型模型会先用掉约 2000 token 推理，给 1200 会只返回空正文。
+        """
+        from pathlib import Path
+
+        parts: list[dict] = [{"type": "text", "text": user}]
+        for raw in image_paths:
+            path = Path(raw)
+            if not path.is_file():
+                continue
+            b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+            mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+            parts.append(
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}
+            )
+        if len(parts) == 1:
+            raise FatalError(ErrorCode.LLM_FAILED, "没有可用的图片")
+        payload = {
+            "model": model or self.model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": parts},
+            ],
+            "temperature": self.temperature,
+            "max_tokens": max_tokens,
+        }
+        data = self._post(payload)
+        self._charge(data)
+        msg = (data.get("choices") or [{}])[0].get("message", {}) or {}
+        content = _unwrap_outer_fence(msg.get("content") or "")
+        if (not content and msg.get("reasoning_content")) or (
+            content and self._truncated(data)
+        ):
+            payload["max_tokens"] = min(_MAX_TOKENS_CEILING, max_tokens * 2)
+            data = self._post(payload)
+            self._charge(data)
+            msg = (data.get("choices") or [{}])[0].get("message", {}) or {}
+            content = _unwrap_outer_fence(msg.get("content") or "")
+        if not content:
+            raise FatalError(ErrorCode.LLM_FAILED, "视觉模型返回空内容")
+        return content
+
+    @staticmethod
+    def _truncated(data: dict) -> bool:
+        """输出是否被 max_tokens 截断。思考型模型很容易把预算烧在思维链上。"""
+        choice = (data.get("choices") or [{}])[0] or {}
+        return choice.get("finish_reason") == "length"
+
+    def _charge(self, data: dict) -> None:
+        u = data.get("usage") or {}
+        self.usage.calls += 1
+        self.usage.prompt_tokens += int(u.get("prompt_tokens") or 0)
+        self.usage.completion_tokens += int(u.get("completion_tokens") or 0)
+
+
+def build_client(cfg) -> LlmClient | None:
+    """有 key 就建客户端，没有就返回 None（上层走抽取式）。"""
+    key = cfg.api_key
+    if not key:
+        return None
+    return LlmClient(
+        base_url=cfg.base_url,
+        model=cfg.model,
+        api_key=key,
+        timeout_s=cfg.timeout_s,
+        temperature=cfg.temperature,
+    )

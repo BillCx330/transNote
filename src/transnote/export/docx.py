@@ -1,0 +1,249 @@
+"""Markdown → docx：把 notes/ 里的成品导成可直接分发的 Word。
+
+不追求 100% Markdown 兼容，只覆盖笔记实际会用到的语法：
+标题、段落、粗斜体、行内代码、围栏代码、列表、表格、引用、分隔线、图片。
+公式保持 LaTeX 原文（python-docx 没有原生公式支持），避免渲染成乱码。
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+_INLINE = re.compile(r"(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*|\[[^\]]+\]\([^)]+\)|!\[[^\]]*\]\([^)]+\))")
+_FENCE = re.compile(r"^\s*```(\w*)\s*$")
+_HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
+_TABLE_SEP = re.compile(r"^\s*\|?[\s:|-]+\|[\s:|-]*$")
+
+
+def _require_docx():
+    try:
+        import docx  # noqa: F401
+        from docx import Document
+        return Document
+    except ImportError as e:  # pragma: no cover - 环境相关
+        raise RuntimeError(
+            "缺少 python-docx：请运行 pip install -e '.[docx]' 或 pip install python-docx"
+        ) from e
+
+
+def _set_cell_text(cell, text: str, bold: bool = False) -> None:
+    cell.text = ""
+    p = cell.paragraphs[0]
+    run = p.add_run(text)
+    run.bold = bold
+
+
+def _add_inline(paragraph, text: str, base_dir: Path | None = None) -> None:
+    for part in _INLINE.split(text):
+        if not part:
+            continue
+        if part.startswith("**") and part.endswith("**") and len(part) > 4:
+            paragraph.add_run(part[2:-2]).bold = True
+        elif part.startswith("`") and part.endswith("`") and len(part) > 2:
+            run = paragraph.add_run(part[1:-1])
+            run.font.name = "Consolas"
+        elif part.startswith("*") and part.endswith("*") and len(part) > 2:
+            paragraph.add_run(part[1:-1]).italic = True
+        elif part.startswith("!["):
+            m = re.match(r"!\[([^\]]*)\]\(([^)]+)\)", part)
+            if m:
+                img = (base_dir / m.group(2)) if base_dir else None
+                if img and img.is_file():
+                    try:
+                        from docx.shared import Inches
+
+                        paragraph.add_run().add_picture(str(img), width=Inches(5.8))
+                    except Exception:
+                        paragraph.add_run(f"[图片：{m.group(1)}]").italic = True
+                else:
+                    paragraph.add_run(f"[图片：{m.group(1) or m.group(2)}]").italic = True
+        elif part.startswith("["):
+            m = re.match(r"\[([^\]]+)\]\(([^)]+)\)", part)
+            if m:
+                paragraph.add_run(m.group(1))
+                url = m.group(2)
+                if not url.startswith("#") and url != m.group(1):
+                    paragraph.add_run(f"（{url}）")
+        else:
+            paragraph.add_run(part)
+
+
+def _shade(paragraph, fill: str) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    pPr = paragraph._p.get_or_add_pPr()
+    shd = OxmlElement("w:shd")
+    shd.set(qn("w:fill"), fill)
+    pPr.append(shd)
+
+
+def _bottom_border(paragraph) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    pPr = paragraph._p.get_or_add_pPr()
+    pBdr = OxmlElement("w:pBdr")
+    bottom = OxmlElement("w:bottom")
+    bottom.set(qn("w:val"), "single")
+    bottom.set(qn("w:sz"), "6")
+    bottom.set(qn("w:color"), "D9D7CF")
+    pBdr.append(bottom)
+    pPr.append(pBdr)
+
+
+def markdown_to_docx(md: str, out: Path, *, document=None, base_dir: Path | None = None):
+    """把一篇 Markdown 追加到 docx。返回 Document（便于多篇合并）。"""
+    Document = _require_docx()
+    from docx.shared import Pt
+
+    doc = document or Document()
+
+    # 统一正文样式：中文优先，行距 1.5
+    normal = doc.styles["Normal"]
+    normal.font.name = "Microsoft YaHei"
+    normal.font.size = Pt(10.5)
+    try:
+        from docx.oxml.ns import qn
+
+        normal.element.rPr.rFonts.set(qn("w:eastAsia"), "Microsoft YaHei")
+    except Exception:
+        pass
+
+    lines = md.split("\n")
+    if lines and lines[0].strip() == "---":  # 跳过 frontmatter
+        for i in range(1, len(lines)):
+            if lines[i].strip() in ("---", "..."):
+                lines = lines[i + 1 :]
+                break
+
+    i = 0
+    para: list[str] = []
+
+    def flush() -> None:
+        nonlocal para
+        if not para:
+            return
+        text = " ".join(x.strip() for x in para).strip()
+        para = []
+        if not text:
+            return
+        p = doc.add_paragraph()
+        p.paragraph_format.line_spacing = 1.5
+        p.paragraph_format.space_after = None
+        _add_inline(p, text, base_dir)
+
+    while i < len(lines):
+        line = lines[i].rstrip()
+        stripped = line.strip()
+
+        if not stripped:
+            flush()
+            i += 1
+            continue
+
+        m = _FENCE.match(line)
+        if m:
+            flush()
+            i += 1
+            code: list[str] = []
+            while i < len(lines) and not _FENCE.match(lines[i]):
+                code.append(lines[i])
+                i += 1
+            i += 1
+            p = doc.add_paragraph()
+            p.paragraph_format.left_indent = None
+            p.paragraph_format.line_spacing = 1.0
+            _shade(p, "F4F4F1")
+            run = p.add_run("\n".join(code))
+            run.font.name = "Consolas"
+            continue
+
+        m = _HEADING.match(stripped)
+        if m:
+            flush()
+            level = min(4, len(m.group(1)))
+            doc.add_heading(m.group(2).strip(), level=level)
+            i += 1
+            continue
+
+        if stripped.startswith(">"):
+            flush()
+            p = doc.add_paragraph()
+            p.paragraph_format.left_indent = None
+            p.paragraph_format.line_spacing = 1.4
+            _add_inline(p, stripped.lstrip("> ").strip(), base_dir)
+            for r in p.runs:
+                r.italic = True
+            i += 1
+            continue
+
+        if re.fullmatch(r"[-*_]{3,}", stripped):
+            flush()
+            p = doc.add_paragraph()
+            _bottom_border(p)
+            i += 1
+            continue
+
+        if stripped.startswith("|"):
+            flush()
+            block: list[str] = []
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                block.append(lines[i].strip())
+                i += 1
+            rows = [
+                [c.strip() for c in row.strip("|").split("|")]
+                for row in block
+                if not _TABLE_SEP.match(row)
+            ]
+            if rows:
+                ncol = max(len(r) for r in rows)
+                table = doc.add_table(rows=0, cols=ncol)
+                table.style = "Table Grid"
+                for ri, row in enumerate(rows):
+                    cells = table.add_row().cells
+                    for ci in range(ncol):
+                        _set_cell_text(
+                            cells[ci],
+                            row[ci] if ci < len(row) else "",
+                            bold=ri == 0,
+                        )
+            continue
+
+        if re.match(r"^\s*[-*+]\s+", line) or re.match(r"^\s*\d+[.、]\s+", line):
+            flush()
+            ordered = bool(re.match(r"^\s*\d+[.、]\s+", line))
+            text = re.sub(r"^\s*(?:[-*+]|\d+[.、])\s+", "", line)
+            p = doc.add_paragraph(style="List Number" if ordered else "List Bullet")
+            _add_inline(p, text, base_dir)
+            i += 1
+            continue
+
+        para.append(line)
+        i += 1
+
+    flush()
+    if document is None and out.suffix.lower() == ".docx":
+        doc.save(out)
+    return doc
+
+
+def merge_to_docx(items: list[tuple[str, str]], out: Path, *, course_title: str = "") -> Path:
+    """把一个课程的多个单集合成一份 docx，单集之间分页。"""
+    Document = _require_docx()
+    doc = Document()
+    if course_title:
+        doc.add_heading(course_title, level=0)
+    for n, item in enumerate(items):
+        if len(item) == 3:
+            _title, md, base = item
+        else:
+            _title, md = item
+            base = None
+        if n:
+            doc.add_page_break()
+        markdown_to_docx(md, out, document=doc, base_dir=base)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(out)
+    return out

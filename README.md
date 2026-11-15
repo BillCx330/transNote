@@ -1,0 +1,185 @@
+# transNote
+
+把 B 站公开课程视频（多 P 合集 / UGC 合集）转成结构化学习笔记。本地运行，个人自用。
+
+> **当前状态**：M0、M1 已完成，M2/M3 未开始。
+
+| 里程碑 | 内容 | 状态 |
+|---|---|---|
+| M0 | 采集 / 转写 / 清洗 / 分段 / 断点续传 | 完成 |
+| M1 | 笔记生成：规划 → 撰写 → 审校循环 | 完成 |
+| M2 | 阶段内断点、可操作 status、时长加权、并发/超时/AUTH 熔断、课程目录 | 完成 |
+| M3 | **本地 Web 界面** | **第一批完成** |
+| M3+ | 按需截图、导出 docx/Obsidian 双链 | 已完成 |
+| 待办 | Anki 导出、185P 全量验收 | Anki 未做；全量由用户自行执行 |
+
+完整状态与规划见 [docs/00-current-status.md](docs/00-current-status.md)；
+换 Agent 接手请先读 [docs/09-handover.md](docs/09-handover.md)。
+
+## Web 界面
+
+```bash
+pip install -e ".[web]"       # 首次
+transnote serve               # 打开 http://127.0.0.1:8765
+```
+
+单页面，无需前端构建。可以：填链接开任务、看实时日志、按时长看进度、
+按错误码看失败项并重试（支持只重跑某一集）、点开任意分集预览笔记。
+所有下拉选择框都换成与页面一致的圆角控件，不再是浏览器默认的方形 select。
+「高级选项」可临时调审校轮数、转写设备、字幕语言、时间戳等，只对本次任务生效；
+支持「忽略缓存重跑」、按阶段重跑、只处理前 N 集、上传手动字幕，以及停止任务。
+笔记预览区可下载单集 `.md`，也可以一键导出整门课的 `.docx`；
+高级选项里的「按需截图」会在公式/代码等画面出现时抓帧并用视觉模型转文字，图片随笔记和 docx 一起导出。
+右上角「设置」可直接粘贴 B 站 Cookie（保存后自动验证登录态）和大模型 API Key
+（保存后做连通性测试），不再需要手动编辑 secrets/ 下的文件。
+
+只监听 `127.0.0.1`，不鉴权；同一时刻只允许一个任务（ASR 是 GPU 密集任务，并发没好处）。
+
+## 它解决什么
+
+普通"视频转文字"工具给你一篇流水账。这个工具要的是：
+
+- **按章节组织** —— 优先用 B 站官方章节（`view_points`），没有就按句子边界切分
+- **讲义式而非摘要** —— 模型先规划知识点结构，再写正文，最后自检编造/重复/遗漏
+- **可批量、可中断** —— 200P 的合集跑到一半关掉，第二天接着跑，不重复劳动
+- **可溯源** —— 结论能追到具体某句话
+
+## 边界
+
+| 支持 | 不支持 |
+|---|---|
+| 公开投稿（多 P 稿件、UGC 合集） | 付费课程、番剧、大会员专享 |
+| 人工字幕 / AI 字幕 / 无字幕转写 | 弹幕、直播回放 |
+| 本地单用户 | 多人共享、公网部署 |
+
+## 快速开始
+
+```bash
+python -m venv .venv
+.venv/Scripts/activate            # Windows；macOS/Linux: source .venv/bin/activate
+pip install -e ".[asr-whisper]"
+
+cp config.example.yaml config.yaml
+```
+
+**Cookie（强烈建议配）**：打开 `transnote serve` 的页面，点右上角「设置」，
+把浏览器里的 Cookie 粘贴进去即可（支持请求头 / cookies.txt / 插件 JSON，保存后自动验证登录）。
+也可以手工放 `secrets/cookies.txt`。不配也能跑，但绝大多数视频拿不到字幕，会全部走转写（慢很多）。
+
+```bash
+transnote doctor        # 环境自检
+```
+
+**大模型（可选但强烈建议）**：在网页「设置」里粘贴 Key（保存后做连通性测试），
+也可以放 `secrets/llm_key.txt`（已 gitignore）或设环境变量 `TRANSNOTE_LLM_KEY`。
+默认用 DeepSeek，改 `config.yaml` 的 `llm.base_url` / `llm.model` 可换别家。
+
+不配也能用，会自动降级成**抽取式摘要**——仍然有章节和要点，但质量明显弱一档。
+
+模型不写死：网页「模型」下拉会**自动从当前 API Key 拉取可用模型**（显示名称、是否支持图片、上下文长度），
+可直接选择；`transnote models` 看列表，`grab --model` 临时换，或改 `config.yaml` 的 `llm.model`。
+默认 `deepseek-flash`（开思考，笔记更细，tokens 约 2.5 倍）；想省钱换成 `deepseek-chat`——
+同一个后端模型，只是不开思考。
+
+## 命令
+
+```bash
+transnote plan <url>                  # 只列分集清单，不下载。200P 合集先跑这个
+transnote estimate <url> -q balanced  # 估算耗时
+transnote grab <url>                  # 处理整个合集
+transnote grab <url> --limit 3        # 先跑前 3 个试水
+transnote grab <url> --p 1,2,5        # 只处理指定分集
+transnote grab <url> -s note.srt      # 手动导入字幕（跳过采集）
+transnote models                      # 列出当前 Key 可用的模型
+transnote status                      # 查看进度与失败项
+transnote export <课程>               # 合并导出 docx（先 pip install -e ".[docx]"）
+transnote grab <url> --p 3 --frames  # 只跑第 3 集，并按需截取画面
+```
+
+常用参数：
+
+| 参数 | 说明 |
+|---|---|
+| `-q, --quality` | `draft` / `fast` / `balanced` / `thorough` / `custom`，见下表 |
+| `-n, --limit` | 只处理前 N 个分集 |
+| `-p, --p` | 指定分集号，逗号分隔 |
+| `--all` | 处理整个合集（默认只处理链接里 `?p=` 指定的那一集） |
+| `-s, --subtitle-file` | 手动导入 .srt/.json，只作用于第 1 个处理的分集 |
+| `--force` | 忽略已有产物，全部重跑 |
+| `--from-stage` | 从某阶段重跑（如 `summarize`），上游仍走缓存 |
+| `--no-llm` | 不用大模型，走抽取式摘要 |
+| `-j, --jobs` | 并发分集数（默认 1，ASR 是 GPU 密集任务，建议 1–2） |
+| `--timeout` | 单阶段超时秒数（默认 0 = 按视频时长自适应），超时跳过不阻塞队列 |
+| `-m, --model` | 临时换模型，如 `deepseek-flash`（开思考） |
+
+## 质量档位
+
+| 档位 | 适合 | 字幕缺口 | 转写模型 | 章节长度 | 审校轮数 |
+|---|---|---|---|---|---|
+| `draft` 草稿 | 只求有字 | 不补 | tiny | 15 分钟 | 0（不审） |
+| `fast` 速览 | 先扫一遍 | 不补 | tiny | 15 分钟 | 1 |
+| `balanced` 标准 | 日常默认 | 补 ≥90 秒 | small | 10 分钟 | 2 |
+| `thorough` 精读 | 没字幕、口音重 | 补 ≥90 秒 | medium | 5 分钟 | 3 |
+
+自定义档位在网页「设置 → 自定义质量档位」里配置。完整参数与阈值说明见
+[docs/08-runbook.md](docs/08-runbook.md)。
+
+## GPU 加速
+
+装了 NVIDIA 显卡的话，转写能快数倍（模型越大差距越明显；本机 `small` 实测约 3 倍）。需要 CUDA 12 的 cuBLAS 与 cuDNN 9：
+
+```bash
+pip install -e ".[cuda]"
+transnote doctor          # GPU 那行应显示"可用"
+```
+
+程序会自动把 pip 装的 CUDA 库加进 DLL 搜索路径，不需要改系统环境变量。
+没有 CUDA 库时会自动退回 CPU，不会报错中断。
+
+档位决定"愿意花多少时间"，可以在 `config.yaml` 的 `quality.overrides` 里单点微调，
+比如 `{ asr_model: medium, window_ms: 300000 }`。
+
+## 产物
+
+成品另存一份到 `notes/<课程>/<序号>-<标题>.md`，方便直接打开或同步到 Obsidian。
+`transnote export <课程>` 或网页预览区的「整课 docx」可导出 Word；
+`render.link_style: wiki` 会生成 Obsidian 双链目录。
+
+```
+data/courses/{bvid}/episodes/p001/
+  acquire.json        采集决策：字幕来源 / 是否需要转写 / 章节
+  audio/full.wav      仅无字幕时存在，转写完成后可删
+  segments.raw.jsonl  原始分段
+  segments.jsonl      清洗后分段（时间轴连续，噪声只标记不删除）
+  sections.json       章节划分
+  summary.json        规划结果 + 笔记正文（Markdown）
+  note.md             成品
+```
+
+**断点续传的原理**：产物即状态。每个阶段的产物原子落盘，幂等键由
+`(bvid, cid, stage, 配置指纹, 上游产物键)` 决定。重启后重新判断"哪些已经做完了"，
+而不是重跑。改了上游配置，下游会自动失效——不需要手动清缓存。
+
+## 已知限制
+
+- 无官方章节时只能按固定窗口切分（语义分段未做，章节标题由模型给）
+- 字幕/转写文本统一转简体（Whisper 会在长音频中途切成繁体，靠 opencc 兜底）
+- `fast` 档位的 tiny 模型中文准确率一般，只适合判断"值不值得看"
+- 首次转写需要下载模型；国内网络会自动尝试 `hf-mirror.com`
+- 跨集没有汇总，200P 合集目前每集独立成篇
+
+## 设计文档
+
+| 文档 | 内容 |
+|---|---|
+| [00-current-status.md](docs/00-current-status.md) | **当前状态与规划（权威）** |
+| [01-research-and-design.md](docs/01-research-and-design.md) | 开源方案调研、许可证分析、总体架构 |
+| [02-decisions.md](docs/02-decisions.md) | 五项设计决策及其后果 |
+| [03-m0-plan.md](docs/03-m0-plan.md) | M0 详细方案、验收标准、实现状态 |
+| [04-acceptance.md](docs/04-acceptance.md) | 第一轮验收步骤 |
+| [05-retest.md](docs/05-retest.md) | 三个问题的复测清单与结果 |
+| [06-m1-summary.md](docs/06-m1-summary.md) | M1 结构化笔记的设计与实测 |
+
+## 说明
+
+仅供个人学习使用。不提供视频下载功能，不绕过付费与权限控制，不采集弹幕与用户信息。

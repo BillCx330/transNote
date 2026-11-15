@@ -1,0 +1,514 @@
+"""规划 → 撰写 → 审校循环。
+
+为什么不再"填模板"：
+- 模板槽位决定笔记上限，塞不进去的内容（老师的延伸讲解、踩坑经历）直接丢失
+- 按字数切块会切在知识点中间
+- 去重和过滤靠字符串相似度，既漏又误伤
+
+现在的分工：
+- **模型**：判断课程类型、设计知识点结构、写正文、自评并修改
+- **代码**：只做外壳、标题编号、空行规整、以及"审校稿是否被截断"这类确定性判断
+
+审校不是一次性的：模型给 0-100 分并列出问题，低于阈值就带着修改稿再来一轮，
+直到达标或轮数用完。这样"要不要继续改"由内容决定，不由固定流程决定。
+"""
+
+from __future__ import annotations
+
+from ..domain.models import Segment
+from .schema import NotePlan, NoteSummary, PlanSection
+
+# 单次能塞进模型的字符上限。中文约 1 字 1 token，留一半余量给提示词和输出。
+PLAN_MAX_CHARS = 40_000
+
+SYSTEM = (
+    "你是一位课程编辑，负责把课堂录像整理成可以独立阅读的笔记。\n"
+    "判断标准只有一条：读者不看视频，能否靠这份笔记学会、并动手做出来。\n"
+    "只输出要求的内容，不要解释你的过程。"
+)
+
+TYPE_LABEL = {
+    "programming": "编程（写代码）",
+    "math": "数学与算法推导",
+    "language": "语言学习",
+    "tool": "软件操作",
+    "general": "通识讲解",
+}
+
+TYPE_GUIDE = {
+    "programming": (
+        "语法点必须配可运行的代码，代码用 ``` 标注语言；"
+        "常见报错写成易错点；区分「语法怎么写」和「为什么这么设计」。"
+    ),
+    "math": (
+        "符号第一次出现要说明含义；定理先给条件再给结论；"
+        "推导不能跳步；例题给完整解法而不只是答案。"
+    ),
+    "language": "每个语言点给 2-3 个例句并标注使用场景；区分书面语和口语；标出易混点。",
+    "tool": "按步骤写，每一步写清「操作」和「预期结果」；标注版本差异和替代做法。",
+    "general": "先给结论和框架，再给论据；能说清就不举例。",
+}
+
+PLAN_PROMPT = """你在为一段课堂录像设计笔记结构。
+
+课程：{course}
+本讲：{episode}
+
+转写（每句前有编号，仅用于定位）：
+{lines}
+
+第一步，判断课程类型，从这些里选最接近的一个：
+programming / math / language / tool / general
+
+第二步，设计笔记结构。判断标准是——**学完这一讲，学生应该能做什么**。
+
+输出 JSON：
+{{
+  "content_type": "上面五个之一",
+  "note_title": "本讲主题，12 字以内",
+  "learner_goal": "学完能达到什么，一句话",
+  "sections": [
+    {{
+      "title": "知识点名，12 字以内",
+      "role": "定义|规则|示例|对比|步骤|易错|练习|延伸|背景",
+      "hint": "这部分要说清哪几件事",
+      "from": 1,
+      "to": 40
+    }}
+  ]
+}}
+
+要求：
+- sections 3-8 个，按**知识依赖**排序（先基础后进阶），不要按讲课时间顺序流水账；
+  一讲特别长、知识点明显更多时可以到 12 个，但不要为了凑数拆细
+- from/to 是这段内容覆盖的句子编号范围，必须落在上面出现的编号里
+- hint 要具体，写"讲清 a、b、c"，不要写"介绍 xxx"
+- **特别注意**：老师脱离课本、PPT 之外自己补充的内容（举的例子、类比、个人经验、
+  踩坑经历、面试题、行业现状），单独列一条，role 写「延伸」。这类内容往往比
+  课本知识更有价值，不要并进别的知识点里被稀释
+- 如果内容本身不适合分节（例如一段访谈），按话题分，不要硬凑
+"""
+
+WRITE_PROMPT = """按下面的结构，把这一讲写成一份可以独立阅读的笔记。
+
+课程：{course}
+本讲：{episode}
+类型：{type_label}
+学完应该能做到：{goal}
+
+结构：
+{plan_lines}
+
+写作要求：
+{type_guide}
+- 读者是不看视频的人：概念先定义再展开，不要假设他听过课
+- 规则和步骤用列表；对比用表格；代码用 ``` 标注语言
+- **数学公式必须用 LaTeX**：行内 `$...$`、块级 `$$...$$`（独立成行）。不要用 \\(...\\) 或 \\[...\\]，
+  也不要把公式写成"括号 x 平方 除以 2"这种口语。符号要标准：\\times \\div \\sum \\det \\lambda 等
+- 标题层级：每个知识点用 ## ，知识点内部的小节用 ###
+- **不要写一级标题**（# ），从 ## 开始
+- 不要写时间戳，不要写"本节讲了""视频中提到""我们来看"这类话
+- 老师强调的结论用 **加粗**
+- **篇幅不设上限**：把该讲清楚的讲透，不要为了"简洁"省掉前提、推导和例子。
+  判断标准是"读者能不能照着做出来"，而不是"够不够短"
+- **每个 `##` 标题前加一个与内容相关的 emoji**，全篇 emoji 总数控制在 10 个以内；
+  `易错点`/`示例`/`提示` 这类标记也可以各配一个。正文句子里不要插 emoji。
+  例：`## 📦 元组的概念与特点`、`## ⚠️ 单元素元组的定义陷阱`
+
+关于「延伸」内容：
+老师脱离课本自己补充的解释、经验、踩坑，是本讲的精华，要按他讲的细致程度展开，
+不要压缩成一句结论。
+
+三条边界：
+- 老师讲得不完整、跳过了前提或细节，**可以补全**。补的内容必须准确，并且把来龙去脉讲清楚，
+  不要用"众所周知""显然"带过——补全是为了让人看懂，不是为了显得完整。
+- 结尾可以有一节小结，但要写得紧凑：只列真正的结论，不要复述正文细节。
+
+**举例要克制**（这条最重要）：
+- 默认不举例。只有"不举例就讲不清"时才举，一个知识点最多一个。
+- 一个例子两句话说不完，说明这个例子不好，换一个或直接不举。
+- **类比尤其克制**：类比只在能一句话点透时才用，不铺陈、不逐步骤对应。
+  大多数情况下，把规则和边界直接讲清楚比打比方更有效。
+- **例子和类比不许自己占一个 `##` 节**：它们只能出现在某个知识点的正文里。
+  如果某节标题读起来像"举个例子""XX 类比"，说明结构错了。
+- 代码示例不受此限——那是编程课必须有的，不是"举例子"。
+
+原文（编号仅用于定位，不要写进笔记）：
+{lines}
+"""
+
+PART_PROMPT = """这是同一讲课程的第 {idx}/{total} 部分。请把这一部分整理成笔记片段。
+
+课程：{course}
+本讲：{episode}
+整讲的结构（供你保持一致，不要重复其他部分的内容）：
+{plan_lines}
+
+写作要求：
+{type_guide}
+- 从 ## 开始，不要写一级标题
+- 只写这一段里实际讲到的内容
+- 老师自己补充的延伸讲解要展开写，不要压缩
+- 不要写时间戳，不要写"本节讲了"这类话
+- 不确定的不写，不要编造
+
+原文：
+{lines}
+"""
+
+MERGE_PROMPT = """以下是同一讲课程分段整理的笔记片段，请合并成一份完整笔记。
+
+课程：{course}
+本讲：{episode}
+类型：{type_label}
+
+整讲结构：
+{plan_lines}
+
+各段片段：
+{parts}
+
+要求：
+- 按上面的结构重新组织，不要保留"第 1 部分/第 2 部分"这种划分
+- 删掉重复内容：同一件事只说一次，说在最合适的位置
+- 老师延伸讲解的部分，合并后要保持原有细致程度，不要顺手压缩
+- 统一标题层级：知识点用 ## ，知识点内部用 ###
+- 不要写一级标题，从 ## 开始
+- 只输出最终 Markdown，不要解释
+"""
+
+REVIEW_PROMPT = """你在审校一份课程笔记。请对照原始转写逐项检查，给出评分，并直接改好。
+
+初稿：
+{draft}
+
+原始转写：
+{lines}
+
+四个维度各 25 分，合计 100：
+
+1. **准确性**：有没有事实性错误——错的 API、错的行为、错的数字、错的前提？
+   有没有把老师的推测写成定论？
+   注意：为了让知识点完整而补充的说明**不算编造**，只要它准确、和原文不冲突；
+   只有与事实不符、或与原文明确矛盾，才记为「编造」。
+2. **覆盖度**：老师反复强调、明确下结论、或用较长时间展开的地方，是否都写进去了？
+   特别注意「延伸」类内容——老师脱离课本补充的例子、类比、经验、踩坑，是最容易被
+   压缩掉的部分。检查它们是否被完整保留、且写得和老师讲的同样细致。
+3. **结构**：概念是否先定义后展开？示例是否紧跟规则？标题层级是否统一（## 与 ###）？
+4. **可读性**：有没有重复表述？有没有只有"很重要""需要注意"却无具体内容的空话？
+   有没有**课程流程性说明**——例如"本节分两部分""接下来讲…""下一节我们会…"？
+   有没有**多余的"小结"段落**在重复前文？
+   有没有**例子或类比过多**：同一知识点举了多个例子、类比铺陈了好几段、或者删掉一半例子
+   也不损失信息？后者说明例子是装饰而不是解释，删。
+   有没有哪个 `##` 标题本身就是"举个例子""XX 类比"？有就并回所属知识点，删掉这个节标题。
+   这些都属于稀释信息，删掉或压成一句融进正文。
+   另外检查 emoji：**每个二级标题前应有一个**，总数为 0 或超过 10 都算问题；
+   正文句子中间不应出现 emoji。
+
+输出 JSON：
+{{
+  "score": 0,
+  "issues": [{{"type": "编造|遗漏|压缩|结构|重复|废话", "detail": "具体位置和问题"}}],
+  "verdict": "pass 或 revise",
+  "revised": "修改后的完整 Markdown，从 ## 开始；verdict=pass 时给空字符串"
+}}
+
+判定规则：
+- 80 分以上、且没有任何「编造」类问题，才能给 pass
+- 只要给了 revise，revised 就必须是**完整全文**，不是片段或修改说明
+- 修改时优先补足被压缩的延伸讲解，其次删重复和废话
+"""
+
+
+def _fmt(segs: list[Segment]) -> str:
+    return "\n".join(f"[{i}] {s.text}" for i, s in enumerate(segs, start=1))
+
+
+def _plan_lines(plan: NotePlan) -> str:
+    if not plan.sections:
+        return "（无）"
+    return "\n".join(
+        f"{i}. {s.title}［{s.role or '内容'}］{('：' + s.hint) if s.hint else ''}"
+        for i, s in enumerate(plan.sections, start=1)
+    )
+
+
+def _units_by_sections(segs: list[Segment], sections: list, limit: int) -> list[list[Segment]]:
+    """优先沿章节边界分段，避免把知识点劈开。
+
+    只有在整段都塞不下时才退化到按字数切——和 M0 的"切点吸附到句末"是同一个思路。
+    """
+    if not sections:
+        return _split_by_chars(segs, limit)
+    by_id = {s.id: s for s in segs}
+    units: list[list[Segment]] = []
+    cur: list[Segment] = []
+    size = 0
+    for sec in sections:
+        part = [by_id[i] for i in sec.seg_ids if i in by_id]
+        if not part:
+            continue
+        plen = sum(len(x.text) for x in part)
+        if cur and size + plen > limit:
+            units.append(cur)
+            cur, size = [], 0
+        cur.extend(part)
+        size += plen
+    if cur:
+        units.append(cur)
+    # 章节信息不可用（或全被过滤）时退回按字数切
+    covered = sum(len(u) for u in units)
+    if not units or covered < len(segs) * 0.9:
+        return _split_by_chars(segs, limit)
+    return units
+
+
+def _split_by_chars(segs: list[Segment], limit: int) -> list[list[Segment]]:
+    units: list[list[Segment]] = []
+    cur: list[Segment] = []
+    size = 0
+    for s in segs:
+        if cur and size + len(s.text) > limit:
+            units.append(cur)
+            cur, size = [], 0
+        cur.append(s)
+        size += len(s.text) + 4
+    if cur:
+        units.append(cur)
+    return units
+
+
+def _strip_h1(md: str) -> str:
+    lines = list(md.strip().splitlines())
+    while lines and (not lines[0].strip() or lines[0].startswith("# ")):
+        lines.pop(0)
+    return "\n".join(lines).strip()
+
+
+def plan_note(client, course: str, episode: str, segs: list[Segment]) -> NotePlan:
+    data = client.chat_json(
+        SYSTEM,
+        PLAN_PROMPT.format(course=course, episode=episode, lines=_fmt(segs)),
+        max_tokens=6000,
+    )
+    plan = NotePlan.from_dict(data)
+    if not plan.sections:
+        plan.sections = [PlanSection(title="主要内容", role="内容")]
+    if not plan.note_title:
+        plan.note_title = episode
+    if plan.content_type not in TYPE_LABEL:
+        plan.content_type = "general"
+    return plan
+
+
+def write_note(client, course: str, episode: str, plan: NotePlan, segs: list[Segment]) -> str:
+    md = client.chat_markdown(
+        SYSTEM,
+        WRITE_PROMPT.format(
+            course=course,
+            episode=episode,
+            type_label=TYPE_LABEL.get(plan.content_type, "通识讲解"),
+            goal=plan.learner_goal or "掌握这一讲的知识点",
+            plan_lines=_plan_lines(plan),
+            type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
+            lines=_fmt(segs),
+        ),
+        max_tokens=16000,
+    )
+    return _strip_h1(md)
+
+
+def write_part(
+    client, course: str, episode: str, plan: NotePlan, segs: list[Segment], idx: int, total: int
+) -> str:
+    md = client.chat_markdown(
+        SYSTEM,
+        PART_PROMPT.format(
+            idx=idx,
+            total=total,
+            course=course,
+            episode=episode,
+            plan_lines=_plan_lines(plan),
+            type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
+            lines=_fmt(segs),
+        ),
+        max_tokens=12000,
+    )
+    return _strip_h1(md)
+
+
+def merge_parts(client, course: str, episode: str, plan: NotePlan, parts: list[str]) -> str:
+    joined = "\n\n".join(f"<片段{i}>\n{p}\n</片段{i}>" for i, p in enumerate(parts, start=1))
+    md = client.chat_markdown(
+        SYSTEM,
+        MERGE_PROMPT.format(
+            course=course,
+            episode=episode,
+            type_label=TYPE_LABEL.get(plan.content_type, "通识讲解"),
+            plan_lines=_plan_lines(plan),
+            parts=joined,
+        ),
+        max_tokens=16000,
+    )
+    return _strip_h1(md)
+
+
+def review_once(client, draft: str, segs: list[Segment]) -> dict:
+    """审校一轮：返回 {score, issues, verdict, revised}。"""
+    data = client.chat_json(
+        SYSTEM,
+        REVIEW_PROMPT.format(draft=draft, lines=_fmt(segs)),
+        max_tokens=16000,
+    )
+    out = {
+        "score": int(data.get("score") or 0),
+        "issues": data.get("issues") or [],
+        "verdict": str(data.get("verdict") or "").strip().lower(),
+        "revised": _strip_h1(str(data.get("revised") or "")),
+    }
+    return out
+
+
+def _usable_revision(draft: str, revised: str) -> bool:
+    """防止模型"总结式修改"：长度骤降或没有二级标题就认为不可用。"""
+    if len(revised) < len(draft) * 0.55:
+        return False
+    return any(ln.startswith("## ") for ln in revised.splitlines())
+
+
+def refine(
+    client,
+    draft: str,
+    segs: list[Segment],
+    *,
+    max_rounds: int = 2,
+    threshold: int = 80,
+    log=None,
+) -> tuple[str, int, int]:
+    """审校循环。返回 (最终稿, 最终得分, 实际轮数)。
+
+    收敛条件：拿到 pass 且分数达标，或轮数用完，或修改稿不可用（截断/跑偏）。
+    """
+    def _say(msg: str) -> None:
+        if log:
+            log(msg)
+
+    # score 始终表示"当前手上这份稿"的评分，不是"最后一次审校给的评分"。
+    # 否则拒掉一轮修改后，报出来的分数会和实际内容对不上。
+    score = 0
+    score_prev = -1
+    rounds = 0
+    for i in range(1, max_rounds + 1):
+        rounds = i
+        try:
+            res = review_once(client, draft, segs)
+        except Exception as e:
+            _say(f"  审校第 {i} 轮失败（{type(e).__name__}: {e}），保留当前稿")
+            break
+
+        cur = res["score"]
+        issues = res["issues"]
+        kinds = {str(x.get("type") or "") for x in issues if isinstance(x, dict)}
+        first = next((x for x in issues if isinstance(x, dict)), {})
+        detail = str(first.get("detail") or "").strip()[:60]
+        _say(
+            f"  审校第 {i} 轮：{cur} 分，{len(issues)} 条问题"
+            + (f"（{'/'.join(sorted(kinds))}）" if kinds else "")
+            + (f"；首要：{detail}" if detail else "")
+        )
+
+        # 这一轮评审描述的就是当前稿，先按它记账
+        score = cur
+
+        # 只用"分数 + issue 类型"决策，不看 verdict：
+        # 实测模型常年给 88 分却说 revise，按 verdict 走会白烧一轮。
+        if cur >= threshold and "编造" not in kinds:
+            break
+        if not res["revised"] or not _usable_revision(draft, res["revised"]):
+            _say("  修改稿不可用（疑似截断），保留当前稿")
+            break
+
+        # 边际收益递减：改完分数没涨，再改一轮大概率还是这样，白花一次调用。
+        # 此时不采纳这一轮的修改稿，分数回退到上一份稿的水平。
+        if score_prev >= 0 and cur <= score_prev + 1:
+            _say("  分数没有提升，停止迭代")
+            score = score_prev
+            break
+
+        score_prev = cur
+        draft = res["revised"]
+
+    return draft, score, rounds
+
+
+def author_note(
+    client,
+    course: str,
+    episode: str,
+    segments: list[Segment],
+    *,
+    max_review_rounds: int = 2,
+    quality_threshold: int = 80,
+    max_chars: int = PLAN_MAX_CHARS,
+    sections: list | None = None,
+    log=None,
+    on_progress=None,
+) -> NoteSummary:
+    usable = [s for s in segments if "noise" not in s.flags] or segments
+    total_chars = sum(len(s.text) for s in usable)
+
+    def _say(msg: str) -> None:
+        if log:
+            log(msg)
+
+    if total_chars <= max_chars:
+        if on_progress:
+            on_progress(0.15, "规划结构")
+        plan = plan_note(client, course, episode, usable)
+        _say(f"  规划：{TYPE_LABEL.get(plan.content_type, plan.content_type)}，{len(plan.sections)} 个知识点")
+
+        if on_progress:
+            on_progress(0.45, "撰写正文")
+        draft = write_note(client, course, episode, plan, usable)
+    else:
+        units = _units_by_sections(usable, sections or [], max(2000, max_chars // 2))
+        _say(f"  转写较长（{total_chars} 字），分 {len(units)} 段撰写")
+        if on_progress:
+            on_progress(0.1, "规划结构")
+        plan = plan_note(client, course, episode, usable[: len(usable) // 4])
+        parts = []
+        for i, unit in enumerate(units, start=1):
+            if on_progress:
+                frac = 0.15 + 0.55 * (i - 1) / len(units)
+                on_progress(frac, f"撰写第 {i}/{len(units)} 段")
+            parts.append(write_part(client, course, episode, plan, unit, i, len(units)))
+        if on_progress:
+            on_progress(0.72, "合并各段")
+        draft = merge_parts(client, course, episode, plan, parts)
+
+    score, rounds = 0, 0
+    if max_review_rounds > 0 and draft.strip():
+        if on_progress:
+            on_progress(0.86, "审校")
+        draft, score, rounds = refine(
+            client, draft, usable,
+            max_rounds=max_review_rounds, threshold=quality_threshold, log=log,
+        )
+
+    if on_progress:
+        on_progress(1.0, "完成")
+
+    return NoteSummary(
+        mode="llm" if draft.strip() else "none",
+        model=client.model,
+        note_title=plan.note_title or episode,
+        content_type=plan.content_type,
+        learner_goal=plan.learner_goal,
+        markdown=draft.strip(),
+        plan=plan,
+        usage={
+            **client.usage.to_dict(),
+            "quality_score": score,
+            "review_rounds": rounds,
+        },
+    )
