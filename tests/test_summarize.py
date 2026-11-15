@@ -59,6 +59,8 @@ class FakeClient:
         self.json_calls = 0
         self.md_calls = 0
         self.plan_user = ""
+        self.review_users: list[str] = []
+        self.md_users: list[str] = []
 
     def chat_json(self, system: str, user: str, *, max_tokens: int = 3000) -> dict:
         self.usage.calls += 1
@@ -68,6 +70,8 @@ class FakeClient:
             if self.plan_fail:
                 raise RuntimeError("plan boom")
             return self.plan
+        if "你在审校一份课程笔记" in user:
+            self.review_users.append(user)
         if self.review_fail:
             raise RuntimeError("review boom")
         if self.reviews:
@@ -77,6 +81,7 @@ class FakeClient:
     def chat_markdown(self, system: str, user: str, *, max_tokens: int = 4000) -> str:
         self.usage.calls += 1
         self.md_calls += 1
+        self.md_users.append(user)
         return self.draft
 
 
@@ -302,3 +307,40 @@ def test_other_llm_failures_still_degrade(monkeypatch):
     out = summarize_fn(Config(), *_summarize_inputs())
     assert out.mode == "extractive"
     assert "元组是不可变序列" in out.markdown
+
+
+def test_mechanical_hints_only_feed_the_first_review_round():
+    """机械质检的"疑似漏写"只该喂第一轮：改过之后是否还缺，由评审自己判断。"""
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[
+            {"score": 60, "issues": [{"type": "遗漏", "detail": "x"}], "verdict": "revise", "revised": REVISED},
+            {"score": 70, "issues": [{"type": "遗漏", "detail": "y"}], "verdict": "revise", "revised": REVISED + "\n再补。"},
+        ],
+    )
+    refine(client, DRAFT, _segs(), max_rounds=2, threshold=95, hints=["特征值与对角化"])
+
+    assert len(client.review_users) == 2
+    assert "特征值与对角化" in client.review_users[0]
+    assert "特征值与对角化" not in client.review_users[1]
+
+
+def test_part_writing_is_told_what_is_already_written():
+    """分段撰写时后一段要知道前一段写过什么，否则合并阶段会出现重复小节。"""
+    segs = _segs(n=60, pad=400)
+    client = FakeClient(draft=DRAFT)
+    author_note(client, "c", "e", segs, max_review_rounds=0, max_chars=3000)
+
+    part_prompts = [u for u in client.md_users if "第" in u and "部分" in u]
+    assert part_prompts, client.md_users[:1]
+    assert any("已经写过的小节" in u for u in part_prompts)
+
+
+def test_author_note_records_quality_metrics():
+    """质检结果要落进 summary.usage，否则 quality 命令和跨版本对比都无从谈起。"""
+    client = FakeClient(draft=DRAFT)
+    summary = author_note(client, "c", "e", _segs(), max_review_rounds=0)
+    q = summary.usage.get("quality")
+    assert isinstance(q, dict)
+    assert q["sections"] >= 1
+    assert "coverage" in q and "duplicate_ratio" in q

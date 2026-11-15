@@ -15,7 +15,10 @@
 
 from __future__ import annotations
 
+import re
+
 from ..domain.models import Segment
+from .quality import analyze
 from .schema import NotePlan, NoteSummary, PlanSection
 
 # 单次能塞进模型的字符上限。中文约 1 字 1 token，留一半余量给提示词和输出。
@@ -143,7 +146,7 @@ PART_PROMPT = """这是同一讲课程的第 {idx}/{total} 部分。请把这一
 本讲：{episode}
 整讲的结构（供你保持一致，不要重复其他部分的内容）：
 {plan_lines}
-
+{written_block}
 写作要求：
 {type_guide}
 - 从 ## 开始，不要写一级标题
@@ -181,7 +184,7 @@ REVIEW_PROMPT = """你在审校一份课程笔记。请对照原始转写逐项�
 
 初稿：
 {draft}
-
+{mechanical}
 原始转写：
 {lines}
 
@@ -285,6 +288,49 @@ def _strip_h1(md: str) -> str:
     return "\n".join(lines).strip()
 
 
+def _sample_for_plan(segs: list[Segment], max_chars: int) -> list[Segment]:
+    """规划用的转写取样：开头 / 中段 / 结尾各取一块。
+
+    原来只取前 1/4，结构会偏向"课程介绍"，落在后半段的章节在规划里根本不存在，
+    写正文时自然也就被压缩掉了。
+    """
+    if not segs:
+        return []
+    total = sum(len(s.text) for s in segs)
+    if total <= max_chars:
+        return segs
+
+    budget = max(1, max_chars // 3)
+    picked: list[Segment] = []
+    for ratio in (0.0, 0.5, 1.0):
+        i = min(len(segs) - 1, int(len(segs) * ratio))
+        chunk = 0
+        for seg in segs[i:]:
+            if chunk and chunk + len(seg.text) > budget:
+                break
+            picked.append(seg)
+            chunk += len(seg.text)
+            if chunk >= budget:
+                break
+
+    seen: set[str] = set()
+    out: list[Segment] = []
+    for seg in sorted(picked, key=lambda s: s.start_ms):
+        if seg.id in seen:
+            continue
+        seen.add(seg.id)
+        out.append(seg)
+    return out
+
+
+def _headings(md: str) -> list[str]:
+    return [
+        re.sub(r"^##\s+\d+[.、]\s*", "", ln).strip()
+        for ln in md.splitlines()
+        if ln.startswith("## ")
+    ]
+
+
 def plan_note(client, course: str, episode: str, segs: list[Segment]) -> NotePlan:
     data = client.chat_json(
         SYSTEM,
@@ -319,8 +365,16 @@ def write_note(client, course: str, episode: str, plan: NotePlan, segs: list[Seg
 
 
 def write_part(
-    client, course: str, episode: str, plan: NotePlan, segs: list[Segment], idx: int, total: int
+    client, course: str, episode: str, plan: NotePlan, segs: list[Segment],
+    idx: int, total: int, *, already: list[str] | None = None,
 ) -> str:
+    written_block = ""
+    if already:
+        written_block = (
+            "已经写过的小节（不要再用同样的 ## 标题重复展开；需要衔接时在正文里一句话带过）：\n"
+            + "\n".join(f"- {t}" for t in already)
+            + "\n"
+        )
     md = client.chat_markdown(
         SYSTEM,
         PART_PROMPT.format(
@@ -330,6 +384,7 @@ def write_part(
             episode=episode,
             plan_lines=_plan_lines(plan),
             type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
+            written_block=written_block,
             lines=_fmt(segs),
         ),
         max_tokens=12000,
@@ -353,11 +408,23 @@ def merge_parts(client, course: str, episode: str, plan: NotePlan, parts: list[s
     return _strip_h1(md)
 
 
-def review_once(client, draft: str, segs: list[Segment]) -> dict:
-    """审校一轮：返回 {score, issues, verdict, revised}。"""
+def review_once(client, draft: str, segs: list[Segment], *, hints: list[str] | None = None) -> dict:
+    """审校一轮：返回 {score, issues, verdict, revised}。
+
+    `hints` 是机械质检发现"疑似漏写"的小节名。把它塞进提示词，比另开一次
+    "补写"调用便宜，也比等用户自己发现靠谱。
+    """
+    mechanical = ""
+    if hints:
+        mechanical = (
+            "\n机械检查发现：下面这些小节对应的讲稿内容，在初稿里几乎找不到对应表述。"
+            "请优先核对是否漏写（若原文确实没展开，可并入相邻小节，不要编造）：\n"
+            + "\n".join(f"- {t}" for t in hints)
+            + "\n"
+        )
     data = client.chat_json(
         SYSTEM,
-        REVIEW_PROMPT.format(draft=draft, lines=_fmt(segs)),
+        REVIEW_PROMPT.format(draft=draft, lines=_fmt(segs), mechanical=mechanical),
         max_tokens=16000,
     )
     out = {
@@ -383,6 +450,7 @@ def refine(
     *,
     max_rounds: int = 2,
     threshold: int = 80,
+    hints: list[str] | None = None,
     log=None,
 ) -> tuple[str, int, int]:
     """审校循环。返回 (最终稿, 最终得分, 实际轮数)。
@@ -401,7 +469,8 @@ def refine(
     for i in range(1, max_rounds + 1):
         rounds = i
         try:
-            res = review_once(client, draft, segs)
+            # 机械提示只给第一轮：改过之后是否还缺，由评审自己判断
+            res = review_once(client, draft, segs, hints=hints if i == 1 else None)
         except Exception as e:
             _say(f"  审校第 {i} 轮失败（{type(e).__name__}: {e}），保留当前稿")
             break
@@ -476,18 +545,27 @@ def author_note(
         _say(f"  转写较长（{total_chars} 字），分 {len(units)} 段撰写")
         if on_progress:
             on_progress(0.1, "规划结构")
-        # 只用前四分之一做规划：够判断结构，又不至于让提示词爆掉。
-        # 但段数很少（长句、整段）时 len//4 会等于 0，切片成空 → 模型只能瞎猜结构。
-        plan = plan_note(client, course, episode, usable[: max(1, len(usable) // 4)])
+        plan = plan_note(client, course, episode, _sample_for_plan(usable, max_chars))
         parts = []
+        written: list[str] = []
         for i, unit in enumerate(units, start=1):
             if on_progress:
                 frac = 0.15 + 0.55 * (i - 1) / len(units)
                 on_progress(frac, f"撰写第 {i}/{len(units)} 段")
-            parts.append(write_part(client, course, episode, plan, unit, i, len(units)))
+            part = write_part(
+                client, course, episode, plan, unit, i, len(units),
+                already=written[-8:],
+            )
+            parts.append(part)
+            written.extend(_headings(part))
         if on_progress:
             on_progress(0.72, "合并各段")
         draft = merge_parts(client, course, episode, plan, parts)
+
+    # 初稿先做一次机械质检：疑似漏写的小节直接进审校提示词，比等用户发现靠谱
+    quality = analyze(draft, sections=sections or [], segments=usable, plan_sections=len(plan.sections))
+    if quality.missing_sections:
+        _say(f"  初稿疑似漏写：{'、'.join(quality.missing_sections[:3])}")
 
     score, rounds = 0, 0
     if max_review_rounds > 0 and draft.strip():
@@ -495,8 +573,13 @@ def author_note(
             on_progress(0.86, "审校")
         draft, score, rounds = refine(
             client, draft, usable,
-            max_rounds=max_review_rounds, threshold=quality_threshold, log=log,
+            max_rounds=max_review_rounds, threshold=quality_threshold,
+            hints=quality.missing_sections, log=log,
         )
+
+    # 最终稿再算一次：这才是要落盘、要跨版本比较的那份
+    quality = analyze(draft, sections=sections or [], segments=usable, plan_sections=len(plan.sections))
+    _say(f"  质检：{quality.summary_line()}")
 
     if on_progress:
         on_progress(1.0, "完成")
@@ -513,5 +596,6 @@ def author_note(
             **client.usage.to_dict(),
             "quality_score": score,
             "review_rounds": rounds,
+            "quality": quality.to_dict(),
         },
     )

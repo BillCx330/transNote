@@ -153,7 +153,7 @@ class LlmConfig(_Section):
     temperature: float = 0.3
     timeout_s: int = 120
     max_transcript_chars: int = 40000  # 超过这个长度才分段撰写
-    prompt_version: int = 22
+    prompt_version: int = 23
 
     @property
     def api_key(self) -> str | None:

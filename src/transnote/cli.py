@@ -30,12 +30,13 @@ def _log(msg: str) -> None:
 
 
 def _progress(frac: float, msg: str) -> None:
+    """只打印阶段内进度：课程级百分比由 Web 界面算，CLI 看文字更直观。"""
     global _LAST_PROGRESS
     now = time.monotonic()
     if now - _LAST_PROGRESS < 2.0 and frac < 1.0:
         return
     _LAST_PROGRESS = now
-    console.print(f"    · {msg}（{frac * 100:.0f}%）", style="dim", highlight=False)
+    console.print(f"    · {msg}", style="dim", highlight=False)
 
 
 def _load(config: Path | None) -> Config:
@@ -527,6 +528,108 @@ def _short(seconds: int) -> str:
         return f"{minutes} 分"
     h, m = divmod(minutes, 60)
     return f"{h} 小时 {m} 分"
+
+
+@app.command()
+def quality(
+    course: str = typer.Argument(..., help="课程 ID 前缀，或标题里的片段"),
+    as_json: bool = typer.Option(False, "--json", help="输出 JSON（便于改版前后 diff）"),
+    config: Path = typer.Option(None, "--config", "-c"),
+) -> None:
+    """查看每一集的笔记质检指标（覆盖率/重复度/篇幅比/自评）。
+
+    用途是**对比**：改了提示词或分段策略后，对同样的几集重跑，再跑一次这个命令，
+    看覆盖率有没有升、重复度有没有降。指标来自 `summary.json` 的 `usage.quality`。
+    """
+    import json as _json
+    import re as _re
+
+    from .pipeline.runner import status as get_status
+    from .store.artifacts import ArtifactStore
+
+    cfg = _load(config)
+    rows = get_status(cfg)
+    hits = [r for r in rows if r["course_id"].startswith(course) or course in r["title"]]
+    if len(hits) != 1:
+        console.print(f"[red]匹配到 {len(hits)} 个课程，请给更精确的片段[/red]")
+        raise typer.Exit(2)
+    row = hits[0]
+    store = ArtifactStore(cfg.data_dir)
+    base = store.course_dir(row["course_id"]) / "episodes"
+
+    items: list[dict] = []
+    for ep_dir in sorted(base.glob("p*")):
+        m = _re.fullmatch(r"p(\d+)", ep_dir.name)
+        if not m:
+            continue
+        data = store.read_json(row["course_id"], int(m.group(1)), "summary.json") or {}
+        usage = data.get("usage") or {}
+        q = usage.get("quality") or {}
+        items.append(
+            {
+                "idx": int(m.group(1)),
+                "title": data.get("note_title") or "",
+                "mode": data.get("mode") or "",
+                "chars": q.get("chars") or len(data.get("markdown") or ""),
+                "sections": q.get("sections"),
+                "coverage": q.get("coverage"),
+                "dup": q.get("duplicate_ratio"),
+                "emoji": q.get("emoji_headings"),
+                "score": usage.get("quality_score"),
+                "rounds": usage.get("review_rounds"),
+                "warnings": q.get("warnings") or [],
+            }
+        )
+
+    if not items:
+        console.print("这门课还没有生成过笔记。")
+        raise typer.Exit(1)
+
+    if as_json:
+        console.print_json(_json.dumps({"course": row["title"], "episodes": items}, ensure_ascii=False))
+        return
+
+    t = Table(box=None, padding=(0, 2))
+    t.add_column("P", style="cyan", justify="right")
+    t.add_column("标题")
+    t.add_column("字数", justify="right")
+    t.add_column("节", justify="right")
+    t.add_column("覆盖", justify="right")
+    t.add_column("重复", justify="right")
+    t.add_column("emoji", justify="right")
+    t.add_column("自评", justify="right")
+    t.add_column("提示", style="dim")
+    for it in items:
+        cov = it["coverage"]
+        dup = it["dup"]
+        t.add_row(
+            str(it["idx"]),
+            (it["title"] or "-")[:18],
+            str(it["chars"]),
+            "-" if it["sections"] is None else str(it["sections"]),
+            "-" if cov is None else f"{cov * 100:.0f}%",
+            "-" if dup is None else f"{dup * 100:.0f}%",
+            "-" if it["emoji"] is None else str(it["emoji"]),
+            "-" if it["score"] is None else str(it["score"]),
+            "；".join(it["warnings"][:2])[:40],
+        )
+    console.print(t)
+
+    scanned = [i for i in items if i["coverage"] is not None]
+    if scanned:
+        avg_cov = sum(float(i["coverage"] or 0) for i in scanned) / len(scanned)
+        avg_dup = sum(float(i["dup"] or 0) for i in scanned) / len(scanned)
+        scored = [i for i in items if isinstance(i["score"], (int, float)) and i["score"]]
+        avg_score = sum(float(i["score"]) for i in scored) / len(scored) if scored else 0
+        console.print(
+            f"\n[bold]均值[/bold]：覆盖 {avg_cov * 100:.0f}% · 重复 {avg_dup * 100:.0f}%"
+            f" · 自评 {avg_score:.0f} · 样本 {len(scanned)} 集"
+        )
+        console.print(
+            "[dim]对比方法：改提示词前先 --json 存一份，重跑同样几集后再跑一次，diff 这两个文件。[/dim]"
+        )
+    else:
+        console.print("[dim]这些笔记是旧版本生成的（没有 quality 指标）；用 --from-stage summarize 重跑即可补齐。[/dim]")
 
 
 if __name__ == "__main__":

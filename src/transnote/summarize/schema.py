@@ -69,7 +69,8 @@ class NoteSummary:
     learner_goal: str = ""
     markdown: str = ""
     plan: NotePlan | None = None
-    usage: dict[str, int] = field(default_factory=dict)
+    usage: dict[str, Any] = field(default_factory=dict)
+    """调用统计 + 质量指标。`quality` 是嵌套 dict，所以不能用 dict[str, int]。"""
 
     def to_dict(self) -> dict[str, Any]:
         return {

@@ -1,0 +1,242 @@
+"""笔记质检：机械可查的质量指标。
+
+分工原则和 `render/sanitize.py` 一样：**确定性判断交给代码，语义判断交给模型**。
+
+- 覆盖率：某个章节讲的内容，词有没有出现在笔记里？→ 发现"整节漏写"
+- 重复度：有没有大段复述同一件事？→ 发现"分段落撰写后合并失败"
+- 结构：二级标题数量、emoji 是否按约定加上
+- 篇幅比：笔记字数 / 转写字数，过低=压缩，过高=注水
+
+这些数字不评价"写得好不好"（那是审校轮的活），但它们**可跨版本比较**——
+改提示词、改分段策略之后，跑同几集对比 `summary.json` 里的 quality 块即可。
+
+指标同时会回灌给审校轮：疑似漏写的小节名会进 review prompt，让模型在
+下一轮优先补全，而不是靠人工发现。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from ..domain.models import Section, Segment
+
+# 中文没有分词，用"字符二元组"当关键词近似：够用来判断"这个词有没有出现过"
+_PUNCT = re.compile(r"[\s，。！？、；：\"'“”‘’（）()\[\]【】《》…—·,.!?;:/\\|*#`~$^&+=<>-]+")
+_EMOJI = re.compile("[\U0001f300-\U0001faff\u2600-\u27bf\u2b00-\u2bff]")
+_STOP = {
+    "我们", "你们", "他们", "这个", "那个", "什么", "就是", "然后", "所以", "因为",
+    "可以", "一个", "没有", "这样", "那么", "如果", "还是", "已经", "但是", "而且",
+    "不是", "时候", "现在", "知道", "大家", "这里", "那里", "一下", "东西", "问题",
+}
+# 含这些字的二元组基本是"跨词碎片"（式的、的计、我们…），当关键词会把覆盖率算低
+_FUNC_CHARS = set("的了是在和就都也很与及或者我你他她它这那有没个们上下来去到说要做对给被把从以")
+_PARA_SKIP = ("#", "|", "```", ">", "-", "*", "!", "[", "1.", "2.", "3.", "4.", "5.")
+
+
+@dataclass
+class QualityReport:
+    chars: int = 0
+    paragraphs: int = 0
+    sections: int = 0
+    subsections: int = 0
+    emoji_headings: int = 0
+    duplicate_ratio: float = 0.0
+    coverage: float = 1.0
+    char_ratio: float = 0.0
+    missing_sections: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "chars": self.chars,
+            "paragraphs": self.paragraphs,
+            "sections": self.sections,
+            "subsections": self.subsections,
+            "emoji_headings": self.emoji_headings,
+            "duplicate_ratio": round(self.duplicate_ratio, 3),
+            "coverage": round(self.coverage, 3),
+            "char_ratio": round(self.char_ratio, 3),
+            "missing_sections": self.missing_sections[:8],
+            "warnings": self.warnings[:6],
+        }
+
+    def summary_line(self) -> str:
+        bits = [f"{self.sections} 节", f"{self.chars} 字"]
+        if self.coverage < 0.999:
+            bits.append(f"覆盖 {self.coverage * 100:.0f}%")
+        if self.duplicate_ratio > 0:
+            bits.append(f"重复 {self.duplicate_ratio * 100:.0f}%")
+        if self.warnings:
+            bits.append("⚠ " + "；".join(self.warnings[:2]))
+        return " · ".join(bits)
+
+
+def _normalize(text: str) -> str:
+    return _PUNCT.sub("", text)
+
+
+def _bigrams(text: str) -> set[str]:
+    clean = _normalize(text)
+    return {clean[i : i + 2] for i in range(len(clean) - 1)}
+
+
+def _jaccard(a: set[str], b: set[str]) -> float:
+    if not a or not b:
+        return 0.0
+    return len(a & b) / len(a | b)
+
+
+def _body(md: str) -> str:
+    """去掉围栏代码块：代码里的重复不该算"正文重复"。"""
+    out: list[str] = []
+    in_fence = False
+    for line in md.splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            out.append(line)
+    return "\n".join(out)
+
+
+def _heading_text(line: str) -> str:
+    """去掉 `## ` 与自动编号，拿到标题正文（用来判断有没有 emoji）。"""
+    return re.sub(r"^##\s+(?:\d+[.、]\s*)?", "", line).strip()
+
+
+def _paragraphs(md: str) -> list[str]:
+    body = _body(md)
+    blocks = re.split(r"\n\s*\n", body)
+    picked: list[str] = []
+    for block in blocks:
+        text = " ".join(ln.strip() for ln in block.splitlines() if ln.strip())
+        if len(text) < 40:
+            continue
+        if text.startswith(_PARA_SKIP):
+            continue
+        picked.append(text)
+    return picked
+
+
+def _duplicate_ratio(paragraphs: list[str], *, threshold: float = 0.82) -> float:
+    if len(paragraphs) < 3:
+        return 0.0
+    grams = [_bigrams(p) for p in paragraphs]
+    dup = 0
+    # 只和前面 40 段比较：长笔记里跨得很远的重复，语义上也不该算"复述"
+    for i, g in enumerate(grams):
+        window = grams[max(0, i - 40) : i]
+        if any(_jaccard(g, prev) >= threshold for prev in window):
+            dup += 1
+    return dup / len(paragraphs)
+
+
+def _top_terms(segments: list[Segment], limit: int = 10) -> list[str]:
+    """一段转写里"有区分度"的二元组（按出现频次取前 N）。"""
+    freq: dict[str, int] = {}
+    for seg in segments:
+        if "noise" in seg.flags:
+            continue
+        for g in _bigrams(seg.text):
+            freq[g] = freq.get(g, 0) + 1
+    # 至少在 2 段里出现，避免把口癖当关键词；再排掉高频虚词
+    terms = {
+        g for g, n in freq.items()
+        if n >= 2 and g not in _STOP and len(g) == 2 and not (set(g) & _FUNC_CHARS)
+    }
+    if not terms:
+        terms = {g for g in freq if len(g) == 2 and not (set(g) & _FUNC_CHARS)}
+    if not terms:
+        terms = {g for g in freq if len(g) == 2}
+    ranked = sorted(terms, key=lambda g: (-freq[g], g))
+    # "相似 / 似相"这类互为倒序的碎片只留一个，否则同一个词会被扣两次分
+    out: list[str] = []
+    seen: set[str] = set()
+    for g in ranked:
+        key = min(g, g[::-1])
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(g)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _coverage(md: str, sections: list[Section], segments: list[Segment]) -> tuple[float, list[str]]:
+    """覆盖率 = "写到的小节数 / 有内容的小节数"。
+
+    不用"关键词命中率"当对外指标：中文没有分词，二元组里必然混进跨词碎片
+    （开余、式代），好笔记的命中率也只有五六成，读起来像"写砸了"。
+    对外只报"有多少小节被覆盖"，内部仍用命中率判定某个小节是否漏写。
+    """
+    if not sections or not segments:
+        return 1.0, []
+    by_id = {s.id: s for s in segments}
+    note = _normalize(_body(md))
+    considered = 0
+    covered = 0
+    missing: list[str] = []
+    for sec in sections:
+        segs = [by_id[i] for i in sec.seg_ids if i in by_id]
+        text = "".join(s.text for s in segs)
+        if len(text) < 80:
+            continue
+        terms = _top_terms(segs)
+        if not terms:
+            continue
+        considered += 1
+        hit = sum(1 for t in terms if t in note) / len(terms)
+        if hit >= 0.3:
+            covered += 1
+        else:
+            missing.append(sec.title)
+    if not considered:
+        return 1.0, []
+    return covered / considered, missing
+
+
+def analyze(
+    markdown: str,
+    *,
+    sections: list[Section] | None = None,
+    segments: list[Segment] | None = None,
+    plan_sections: int = 0,
+) -> QualityReport:
+    """算一份质量报告。纯函数，不联网、不调用模型。"""
+    md = markdown or ""
+    body = _body(md)
+    lines = body.splitlines()
+    h2 = [ln for ln in lines if ln.startswith("## ")]
+    h3 = [ln for ln in lines if ln.startswith("### ")]
+    emoji = sum(1 for ln in h2 if _EMOJI.match(_heading_text(ln)))
+
+    report = QualityReport(
+        chars=len(_normalize(body)),
+        paragraphs=len(_paragraphs(md)),
+        sections=len(h2),
+        subsections=len(h3),
+        emoji_headings=emoji,
+    )
+    report.duplicate_ratio = _duplicate_ratio(_paragraphs(md))
+
+    transcript_chars = sum(len(s.text) for s in (segments or []) if "noise" not in s.flags)
+    if transcript_chars:
+        report.char_ratio = report.chars / transcript_chars
+
+    report.coverage, report.missing_sections = _coverage(md, sections or [], segments or [])
+
+    # 下面这些是"看一眼就该管"的信号，写进日志和 summary.json
+    if plan_sections and report.sections and report.sections < plan_sections - 1:
+        report.warnings.append(f"小节数 {report.sections} 少于规划 {plan_sections}")
+    if h2 and emoji < len(h2) * 0.8:
+        report.warnings.append(f"emoji 标题 {emoji}/{len(h2)}")
+    if report.duplicate_ratio >= 0.15:
+        report.warnings.append(f"疑似复述 {report.duplicate_ratio * 100:.0f}%")
+    if transcript_chars and report.char_ratio < 0.12:
+        report.warnings.append(f"篇幅偏短（笔记/转写 {report.char_ratio * 100:.0f}%）")
+    if report.missing_sections:
+        report.warnings.append(f"疑似漏写：{'、'.join(report.missing_sections[:3])}")
+    return report
