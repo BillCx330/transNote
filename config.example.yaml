@@ -6,15 +6,15 @@ app:
   host: 127.0.0.1          # 只监听本机；改 0.0.0.0 必须同时设 allow_lan
   allow_lan: false
   port: 8765
-  log_level: INFO
-  debug_dump: false        # true 时把原始响应落到 data/_debug/
 
 # 质量档位：决定"愿意为这份笔记花多少时间"
-#   fast      速览 — 只取现成字幕，缺口不补，粗切分，ASR tiny
-#   balanced  标准 — 缺口补齐，正常切分，ASR small（默认）
-#   thorough  精读 — 全量校验、更细切分、ASR medium、更多取证
-# 单点微调示例：
-#   overrides: { asr_model: medium, window_ms: 300000, frames_per_episode: 20 }
+#   draft     草稿 — tiny 转写，缺口不补，0 轮审校
+#   fast      速览 — tiny 转写，缺口不补，1 轮审校
+#   balanced  标准 — small 转写，补字幕缺口，2 轮审校（默认）
+#   thorough  精读 — medium 转写，补字幕缺口，3 轮审校
+#   custom    自定义 — 先在网页「设置 → 自定义质量档位」保存，再写 custom
+# 单点微调（只接受这几个键，写别的会直接报错）：
+#   overrides: { asr_model: medium, window_ms: 300000, review_rounds: 3 }
 quality:
   profile: balanced
   overrides: {}
@@ -29,11 +29,10 @@ source:
     file: ./secrets/cookies.txt
     browser: chrome
   rate_limit:
-    max_concurrency: 2
-    min_interval_ms: 1500
-    bucket_size: 3
+    min_interval_ms: 1500  # 两次 B 站 API 请求的最小间隔；被限流时调大
+    bucket_size: 3         # 令牌桶容量：允许的瞬时突发请求数
   retry:
-    max_attempts: 3
+    max_attempts: 3        # 单个阶段最多尝试几次（含首次）；只对可重试错误生效
     backoff_ms: [5000, 15000, 60000]
 
 asr:
@@ -43,8 +42,8 @@ asr:
   initial_prompt: null     # 实测会把 tiny 带偏，繁简交给 opencc 兜底
   keep_audio: true         # 转写后保留 wav。200P 约 8GB；关掉后重跑会自动重采
   vad:
-    enabled: true
-    max_segment_ms: 30000
+    enabled: true          # 静音段跳过（关掉更慢，且容易在长静音处复读）
+    max_segment_ms: 30000  # 单段语音最长 30s
 
 normalize:
   rule_version: 4          # 改动清洗规则时递增，下游会自动失效重跑
@@ -52,8 +51,7 @@ normalize:
   t2s: true                # 繁转简（Whisper 中途可能切成繁体，全量转换最稳）
 
 segment:
-  window_ms: 600000        # 仅作为 quality 未覆盖时的兜底
-  min_sections: 2          # view_points 少于这个数就不用
+  min_sections: 2          # view_points 少于这个数就不用；切分窗口由质量档位决定
 
 render:
   export_dir: ./notes      # 额外导出一份到 notes/<课程>/<序号>-<标题>.md
@@ -64,13 +62,11 @@ render:
 
 llm:
   enabled: true            # 关掉则全部走抽取式摘要
-  provider: openai-compatible
   base_url: https://api.deepseek.com/v1
   model: deepseek-flash         # 开思考；想省可换 deepseek-chat（同一模型，不开思考）
   api_key_env: TRANSNOTE_LLM_KEY          # 优先读环境变量
   api_key_file: ./secrets/llm_key.txt     # 其次读这个文件（已 gitignore）
   vision_model: deepseek-flash     # 需支持图片输入；复用同一 Key
-  max_concurrency: 4
   temperature: 0.3
   timeout_s: 120
   max_transcript_chars: 40000  # 转写超过这个长度才分段撰写（约 3 小时课程）
@@ -85,6 +81,3 @@ frames:
   min_gap_ms: 8000
   width: 800
   jpeg_quality: 3
-  triggers:
-    low_confidence: 0.55
-    semantic_self_sufficiency: true

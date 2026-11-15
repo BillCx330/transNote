@@ -41,6 +41,9 @@ def build_engine(
     compute_type: str,
     language: str,
     initial_prompt: str | None = None,
+    *,
+    vad_enabled: bool = True,
+    vad_max_segment_ms: int = 30_000,
 ) -> AsrEngine:
     if provider == "faster-whisper":
         from .faster_whisper import FasterWhisperEngine
@@ -51,6 +54,8 @@ def build_engine(
             compute_type=compute_type,
             language=language,
             initial_prompt=initial_prompt,
+            vad_enabled=vad_enabled,
+            vad_max_segment_ms=vad_max_segment_ms,
         )
     if provider == "funasr":
         from .funasr_engine import FunAsrEngine

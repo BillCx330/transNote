@@ -163,6 +163,8 @@ class FasterWhisperEngine:
         language: str = "zh",
         download_root: Path | None = None,
         initial_prompt: str | None = None,
+        vad_enabled: bool = True,
+        vad_max_segment_ms: int = 30_000,
     ) -> None:
         self.model_name = model
         self.device = device
@@ -170,6 +172,8 @@ class FasterWhisperEngine:
         self.language = language
         self.download_root = download_root
         self.initial_prompt = initial_prompt
+        self.vad_enabled = vad_enabled
+        self.vad_max_segment_ms = vad_max_segment_ms
         self._model = None
         # 推理锁：`--jobs N` 时多个 worker 共用同一个缓存实例（stages._engine），
         # 而 faster-whisper / ctranslate2 的推理器不是线程安全的——并发调用会
@@ -229,8 +233,11 @@ class FasterWhisperEngine:
             audio_input,
             language=self.language or None,
             beam_size=5,
-            vad_filter=True,
-            vad_parameters={"max_speech_duration_s": 30, "min_silence_duration_ms": 500},
+            vad_filter=self.vad_enabled,
+            vad_parameters={
+                "max_speech_duration_s": max(1.0, self.vad_max_segment_ms / 1000),
+                "min_silence_duration_ms": 500,
+            },
             condition_on_previous_text=False,
             initial_prompt=self.initial_prompt or None,
         )

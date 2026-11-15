@@ -244,6 +244,8 @@ def _engine(ctx: Ctx):
         "int8",
         ctx.cfg.asr.language,
         ctx.cfg.asr.initial_prompt,
+        ctx.cfg.asr.vad.enabled,
+        ctx.cfg.asr.vad.max_segment_ms,
     )
     with _ENGINE_LOCK:
         if key not in _ENGINE_CACHE:
@@ -254,6 +256,8 @@ def _engine(ctx: Ctx):
                 compute_type="int8",
                 language=ctx.cfg.asr.language,
                 initial_prompt=ctx.cfg.asr.initial_prompt,
+                vad_enabled=ctx.cfg.asr.vad.enabled,
+                vad_max_segment_ms=ctx.cfg.asr.vad.max_segment_ms,
             )
         return _ENGINE_CACHE[key]
 

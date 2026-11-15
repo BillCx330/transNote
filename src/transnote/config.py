@@ -17,6 +17,17 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 DEFAULT_CONFIG_PATHS = (Path("config.yaml"), Path("config.yml"))
 
+# 曾经写在配置里、但从来没有（或不该有）消费点的字段。
+# 加载时静默丢弃，而不是让 extra="forbid" 把整份配置判死——用户升级后
+# 应该"少一个不起作用的开关"，不该"启动失败"。见 docs/10-review-fix-plan.md P1-1。
+_LEGACY_KEYS: dict[str, tuple[str, ...]] = {
+    "app": ("log_level", "debug_dump"),
+    "segment": ("window_ms",),
+    "llm": ("provider", "max_concurrency", "max_review_rounds", "quality_threshold"),
+    "source": (),
+    "frames": ("max_per_course", "triggers"),
+}
+
 
 class _Section(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -27,8 +38,6 @@ class AppConfig(_Section):
     host: str = "127.0.0.1"
     allow_lan: bool = False
     port: int = 8765
-    log_level: str = "INFO"
-    debug_dump: bool = False
 
     @model_validator(mode="after")
     def _guard_bind(self) -> "AppConfig":
@@ -55,14 +64,19 @@ class CookieConfig(_Section):
 
 
 class RateLimitConfig(_Section):
-    max_concurrency: int = 2
     min_interval_ms: int = 1500
     bucket_size: int = 3
 
 
 class RetryConfig(_Section):
-    max_attempts: int = 3
+    max_attempts: int = Field(default=3, ge=1)
     backoff_ms: list[int] = Field(default_factory=lambda: [5000, 15000, 60000])
+
+    @model_validator(mode="after")
+    def _guard_backoff(self) -> "RetryConfig":
+        if not self.backoff_ms:
+            raise ValueError("retry.backoff_ms 不能为空，至少要有一档退避时间")
+        return self
 
 
 class SourceConfig(_Section):
@@ -82,7 +96,8 @@ class SourceConfig(_Section):
 
 class VadConfig(_Section):
     enabled: bool = True
-    max_segment_ms: int = 30_000
+    max_segment_ms: int = Field(default=30_000, ge=1_000)
+    """单段语音最长毫秒数。超过就切开，避免一段吃满解码窗口。"""
 
 
 class AsrConfig(_Section):
@@ -108,8 +123,8 @@ class NormalizeConfig(_Section):
 
 
 class SegmentConfig(_Section):
-    window_ms: int = 600_000
     min_sections: int = 2
+    """官方章节少于这个数就当没有章节。切分窗口由质量档位决定，不在这里重复配置。"""
 
 
 class QualityConfig(_Section):
@@ -130,13 +145,11 @@ class RenderConfig(_Section):
 
 class LlmConfig(_Section):
     enabled: bool = True
-    provider: str = "openai-compatible"
     base_url: str = "https://api.deepseek.com/v1"
     model: str = "deepseek-flash"
     api_key_env: str = "TRANSNOTE_LLM_KEY"
     api_key_file: Path | None = Path("./secrets/llm_key.txt")
     vision_model: str = "deepseek-flash"  # 需支持图片输入；无独立 Key 时复用 llm 的
-    max_concurrency: int = 4
     temperature: float = 0.3
     timeout_s: int = 120
     max_transcript_chars: int = 40000  # 超过这个长度才分段撰写
@@ -154,20 +167,13 @@ class LlmConfig(_Section):
         return None
 
 
-class FrameTriggers(_Section):
-    low_confidence: float = 0.55
-    semantic_self_sufficiency: bool = True
-
-
 class FramesConfig(_Section):
     enabled: bool = False
     max_per_episode: int = 6
     vision_max_tokens: int = 5000  # 思考型模型会先烧推理 token，给小了正文为空
-    max_per_course: int = 30
     min_gap_ms: int = 8000
     width: int = 800
     jpeg_quality: int = 3
-    triggers: FrameTriggers = Field(default_factory=FrameTriggers)
 
 
 class Config(_Section):
@@ -192,10 +198,14 @@ class Config(_Section):
 
         # 旧配置把审校参数放在 llm 下；现在由质量档位统一管理。
         # 静默丢弃（而不是报 extra_forbidden），避免升级后配置直接不可用。
-        llm_raw = raw.get("llm")
-        if isinstance(llm_raw, dict):
-            for legacy in ("max_review_rounds", "quality_threshold"):
-                llm_raw.pop(legacy, None)
+        for section, drop in _LEGACY_KEYS.items():
+            block = raw.get(section)
+            if isinstance(block, dict):
+                for key in drop:
+                    block.pop(key, None)
+        rate_limit = ((raw.get("source") or {}).get("rate_limit"))
+        if isinstance(rate_limit, dict):
+            rate_limit.pop("max_concurrency", None)
 
         cfg = cls(**raw, base_dir=cfg_path.parent.resolve())
         cfg = cfg.with_absolute_paths()

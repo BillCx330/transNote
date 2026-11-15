@@ -81,7 +81,7 @@ HINTS: dict[ErrorCode, str] = {
     ErrorCode.NO_SUBTITLE: "可开启 asr_fallback 用音频转写，或用 --subtitle-file 提供字幕",
     ErrorCode.ASR_UNAVAILABLE: "安装可选依赖：pip install -e '.[asr-whisper]'",
     ErrorCode.PAID_CONTENT: "本工具只处理公开投稿，不做权限提升",
-    ErrorCode.RATE_LIMITED: "降低 source.rate_limit.max_concurrency 或增大 min_interval_ms",
+    ErrorCode.RATE_LIMITED: "增大 source.rate_limit.min_interval_ms，或减小 source.rate_limit.bucket_size",
 }
 
 

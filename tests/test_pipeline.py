@@ -173,3 +173,28 @@ def test_run_course_closes_db_on_early_error(monkeypatch, tmp_path):
     with pytest.raises(TransNoteError):
         run_course(cfg, "https://example.com/BVx", only=[9])
     assert closed == [1]
+
+
+def test_retry_attempts_follow_config(env, monkeypatch):
+    """source.retry.max_attempts 以前写了没人读，改它不会改变重试次数。"""
+    from transnote.errors import ErrorCode, RetryableError
+    from transnote.pipeline import runner as runner_mod
+    from transnote.pipeline.runner import run_episode
+
+    ctx, cfg, _db, _store = env
+    data = cfg.model_dump()
+    data["base_dir"] = str(cfg.base_dir)
+    data["source"] = {**data["source"], "retry": {"max_attempts": 2, "backoff_ms": [1, 1]}}
+    ctx.cfg = Config(**data)
+
+    calls: list[str] = []
+
+    def boom(_ctx, stage, _key, *, force):
+        calls.append(stage)
+        raise RetryableError(ErrorCode.NETWORK, "boom")
+
+    monkeypatch.setattr(runner_mod, "_run_stage", boom)
+    result = run_episode(ctx)
+
+    assert result.status == "failed"
+    assert len(calls) == 2          # max_attempts=2 → 首次 + 1 次重试

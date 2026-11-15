@@ -133,11 +133,16 @@ def _run_stage(ctx: Ctx, stage: str, key: str, *, force: bool) -> bool:
 
 def run_episode(
     ctx: Ctx, *, force: bool = False, from_stage: str | None = None,
-    max_attempts: int = 3, timeout_s: float = 0,
+    max_attempts: int | None = None, timeout_s: float = 0,
     should_stop: Callable[[], bool] | None = None,
 ) -> EpisodeResult:
-    """timeout_s=0 表示自动：按视频时长给每个阶段留足余量（防 hang 是兜底，不是限制作业）。"""
+    """timeout_s=0 表示自动：按视频时长给每个阶段留足余量（防 hang 是兜底，不是限制作业）。
+
+    max_attempts=None 表示读配置 `source.retry.max_attempts`——这个开关以前写了
+    但没人看，改它不会改变重试次数。
+    """
     ep = ctx.episode
+    attempts_allowed = max_attempts if max_attempts is not None else ctx.cfg.source.retry.max_attempts
     ctx.db.ensure_jobs(ep.id, STAGES)
     backoff = Backoff(ctx.cfg.source.retry.backoff_ms)
     done: list[str] = []
@@ -187,11 +192,13 @@ def run_episode(
                 done.append(stage)
                 break
             except TransNoteError as e:
-                if not e.retryable or attempt >= max_attempts:
+                if not e.retryable or attempt >= attempts_allowed:
                     ctx.db.set_episode_status(ep.id, "failed")
                     return EpisodeResult(ep.idx, ep.title, "failed", done, str(e))
                 wait = backoff.sleep(attempt)
-                ctx.log(f"  [{stage}] 失败可重试（{e.code}），{wait:.0f}s 后重试 {attempt}/{max_attempts}")
+                ctx.log(
+                    f"  [{stage}] 失败可重试（{e.code}），{wait:.0f}s 后重试 {attempt}/{attempts_allowed}"
+                )
 
     # 导出到 notes/：即使所有阶段都命中缓存也要执行，否则换了机器或清了目录就没有成品
     try:
