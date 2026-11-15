@@ -224,3 +224,26 @@ def test_auto_timeout_handles_unknown_duration():
     assert _auto_stage_timeout(600_000) == 1200.0      # 10 分钟课走 1200s 下限
     assert _auto_stage_timeout(3_600_000) == 5400.0    # 1 小时课 1.5 倍
     assert _auto_stage_timeout(0) == 3600.0            # 未知时长给 1 小时
+
+
+def test_manual_subtitle_imports_without_network(env):
+    """逃生通道：--subtitle-file 不该碰 B 站接口（client 为 None 也必须能跑）。"""
+    from transnote.pipeline.stages import stage_acquire
+
+    ctx, _cfg, _db, store = env
+    assert ctx.client is None
+    stage_acquire(ctx)
+
+    manifest = store.read_json(ctx.course.id, ctx.episode.idx, "acquire.json")
+    assert manifest["mode"] == "subtitle"          # 决策：走字幕，不转写
+    assert manifest["subtitle"]["lan"] == "manual"  # 来源：手动导入
+    assert len(manifest["subtitle"]["cues"]) >= 2
+
+    # 走完转写+清洗（字幕路径只是格式转换，不该加载 ASR 引擎）
+    from transnote.pipeline.stages import stage_normalize, stage_transcribe
+
+    stage_transcribe(ctx)
+    stage_normalize(ctx)
+    segs = store.read_segments(ctx.course.id, ctx.episode.idx)
+    assert len(segs) >= 2
+    assert all(s.source == "manual" for s in segs)

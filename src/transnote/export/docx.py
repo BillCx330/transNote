@@ -236,13 +236,13 @@ def merge_to_docx(items: list[tuple[str, str]], out: Path, *, course_title: str 
     if course_title:
         doc.add_heading(course_title, level=0)
     for n, item in enumerate(items):
-        if len(item) == 3:
-            _title, md, base = item
-        else:
-            _title, md = item
-            base = None
+        # 单集标题以前被丢掉了：合并后的 docx 只有分页符，翻到中间不知道是哪一讲
+        title, md, *rest = item
+        base = rest[0] if rest else None
         if n:
             doc.add_page_break()
+        if title:
+            doc.add_heading(str(title), level=1)
         markdown_to_docx(md, out, document=doc, base_dir=base)
     out.parent.mkdir(parents=True, exist_ok=True)
     doc.save(out)

@@ -1,0 +1,102 @@
+"""docx 导出：交付物，别等用户打开 Word 才发现图丢了/表格散了。"""
+
+from __future__ import annotations
+
+import struct
+import zlib
+from pathlib import Path
+
+import pytest
+
+from transnote.export.docx import markdown_to_docx, merge_to_docx
+
+pytest.importorskip("docx")
+
+
+def _tiny_png(path: Path) -> None:
+    """不依赖 PIL 的 1×1 PNG（python-docx 只读头部尺寸）。"""
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(
+            ">I", zlib.crc32(tag + data) & 0xFFFFFFFF
+        )
+
+    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    body = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(
+        b"IDAT", zlib.compress(b"\x00\xff\x00\x00")
+    ) + chunk(b"IEND", b"")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(body)
+
+
+NOTE = """---
+title: 测试笔记
+---
+
+# 测试笔记
+
+## 1. 概览
+
+普通段落，含 **加粗**、*斜体* 与 `行内代码`。
+
+- 第一项
+- 第二项
+
+| 名称 | 说明 |
+|---|---|
+| 行列式 | 按行展开 |
+| 余子式 | 划去行列 |
+
+```python
+print("hello")
+```
+
+### 画面
+
+![画面 00:06](frames/f1.png)
+"""
+
+
+def test_markdown_to_docx_keeps_text_table_code_and_image(tmp_path: Path) -> None:
+    _tiny_png(tmp_path / "frames" / "f1.png")
+    out = tmp_path / "note.docx"
+    markdown_to_docx(NOTE, out, base_dir=tmp_path)
+
+    from docx import Document
+
+    doc = Document(out)
+    text = "\n".join(p.text for p in doc.paragraphs)
+
+    assert "概览" in text
+    assert "加粗" in text and "行内代码" in text
+    assert "print" in text and "hello" in text        # 代码块没被吞
+    assert "测试笔记" in text                          # frontmatter 之后的一级标题
+    assert len(doc.tables) == 1
+    assert doc.tables[0].rows[0].cells[0].text.strip() == "名称"
+    assert len(doc.inline_shapes) == 1                 # 图片真的嵌进去了
+
+
+def test_merge_to_docx_puts_both_episodes_in_one_file(tmp_path: Path) -> None:
+    a = tmp_path / "a.md"
+    b = tmp_path / "b.md"
+    a.write_text("## 1. 第一节\n\n内容 A\n", encoding="utf-8")
+    b.write_text("## 1. 第二节\n\n内容 B\n", encoding="utf-8")
+    out = merge_to_docx(
+        [("第一讲", a.read_text(encoding="utf-8")), ("第二讲", b.read_text(encoding="utf-8"))],
+        tmp_path / "all.docx",
+        course_title="测试课程",
+    )
+
+    from docx import Document
+
+    text = "\n".join(p.text for p in Document(out).paragraphs)
+    assert "测试课程" in text
+    assert "第一讲" in text and "第二讲" in text
+    assert "内容 A" in text and "内容 B" in text
+
+
+def test_missing_image_does_not_break_export(tmp_path: Path) -> None:
+    """图片文件丢了也要出 docx：宁可少一张图，不能整个导出失败。"""
+    md = "## 1. 图\n\n![缺失](frames/none.jpg)\n\n正文。\n"
+    out = tmp_path / "x.docx"
+    markdown_to_docx(md, out, base_dir=tmp_path)
+    assert out.is_file() and out.stat().st_size > 0

@@ -1,0 +1,102 @@
+"""LLM 客户端的失败分支：重试、降级、致命错误。
+
+这些分支只在真实网络抖动/供应商不兼容时才会走到，靠实跑碰运气不现实，
+所以用假 transport 把它们固定下来。
+"""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from transnote.errors import ErrorCode, TransNoteError
+from transnote.llm import client as client_mod
+from transnote.llm.client import LlmClient
+
+
+class FakeResponse:
+    def __init__(self, status: int, payload: dict | None = None) -> None:
+        self.status_code = status
+        self._payload = payload or {}
+        self.text = str(self._payload)
+        self.request = httpx.Request("POST", "https://example.com/chat/completions")
+
+    def json(self) -> dict:
+        return self._payload
+
+
+class FakeHttp:
+    def __init__(self, script: list) -> None:
+        self.script = list(script)
+        self.payloads: list[dict] = []
+
+    def post(self, url, *, json=None, headers=None, **kwargs):  # noqa: A002
+        self.payloads.append(json)
+        item = self.script.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def _client(script: list) -> tuple[LlmClient, FakeHttp]:
+    c = LlmClient("https://example.com/v1", "deepseek-flash", "sk-test", max_retries=2)
+    http = FakeHttp(script)
+    c._client = lambda: http  # type: ignore[method-assign]
+    return c, http
+
+
+def _ok(content: str = '{"a": 1}') -> FakeResponse:
+    return FakeResponse(200, {
+        "choices": [{"message": {"content": content}}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+    })
+
+
+def test_retries_on_429_then_succeeds(monkeypatch):
+    monkeypatch.setattr(client_mod.time, "sleep", lambda _s: None)
+    c, http = _client([FakeResponse(429), _ok()])
+    assert c.chat_json("s", "u") == {"a": 1}
+    assert len(http.payloads) == 2
+    assert c.usage.retries == 1
+
+
+def test_retries_on_timeout_then_succeeds(monkeypatch):
+    monkeypatch.setattr(client_mod.time, "sleep", lambda _s: None)
+    c, http = _client([httpx.ReadTimeout("slow"), _ok()])
+    assert c.chat_json("s", "u") == {"a": 1}
+    assert len(http.payloads) == 2
+
+
+def test_all_timeouts_become_llm_failed(monkeypatch):
+    monkeypatch.setattr(client_mod.time, "sleep", lambda _s: None)
+    c, _ = _client([httpx.ReadTimeout("a"), httpx.ReadTimeout("b"), httpx.ReadTimeout("c")])
+    with pytest.raises(TransNoteError) as exc:
+        c.chat_json("s", "u")
+    assert exc.value.code == ErrorCode.LLM_FAILED
+
+
+def test_drops_response_format_when_provider_rejects_it(monkeypatch):
+    """有的兼容端点不认 response_format：去掉重试一次，而不是整集失败。"""
+    monkeypatch.setattr(client_mod.time, "sleep", lambda _s: None)
+    c, http = _client([FakeResponse(400), _ok()])
+    assert c.chat_json("s", "u") == {"a": 1}
+    assert "response_format" in http.payloads[0]
+    assert "response_format" not in http.payloads[1]
+
+
+def test_other_400_is_fatal_with_body():
+    """去掉 response_format 后仍然 400：报错并带上服务端原文。"""
+    c, http = _client([FakeResponse(400), FakeResponse(400, {"error": "bad model"})])
+    with pytest.raises(TransNoteError) as exc:
+        c.chat_json("s", "u")
+    assert exc.value.code == ErrorCode.LLM_FAILED
+    assert "bad model" in str(exc.value)
+    assert len(http.payloads) == 2
+
+
+def test_chat_tools_converts_tool_rejection():
+    from transnote.llm.client import ToolsUnsupported
+
+    c, _ = _client([FakeResponse(400, {"error": "tools is not supported"})])
+    with pytest.raises(ToolsUnsupported):
+        c.chat_tools([{"role": "user", "content": "hi"}], [{"type": "function"}])
