@@ -38,6 +38,7 @@ def summarize(
     on_progress=None,
     force_extractive: bool = False,
     visual: str = "",
+    grab=None,
 ) -> NoteSummary:
     """`visual` 是从视频截图提取的文字（有的话）。写正文时会用它纠正听错的产品名/公式。"""
     def _say(msg: str) -> None:
@@ -64,6 +65,8 @@ def summarize(
             max_chars=cfg.llm.max_transcript_chars,
             sections=sections,
             visual=visual,
+            grab=grab,
+            write_tools=cfg.llm.write_tools,
             log=log,
             on_progress=on_progress,
         )

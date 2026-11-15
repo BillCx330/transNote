@@ -16,7 +16,13 @@ from typing import Callable
 from ..asr.base import build_engine
 from ..config import Config
 from ..domain.models import Cue, Episode, Section, Segment, SubtitleDoc
-from ..enrich.frames import FrameRequest, agent_frame_plan, pick_frame_requests, section_at
+from ..enrich.frames import (
+    FrameRequest,
+    FrameSkipped,
+    agent_frame_plan,
+    pick_frame_requests,
+    section_at,
+)
 from ..enrich.normalize import normalize as normalize_segments
 from ..enrich.segment import build_sections
 from ..errors import ErrorCode, FatalError, RetryableError, TransNoteError
@@ -547,21 +553,40 @@ def stage_summarize(ctx: Ctx) -> None:
 
     # 取帧阶段排在前面，画面里读到的文字在这里参与写作（纠正听错的产品名/符号）
     frames_data = ctx.store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"]) or {}
-    visual = _visual_brief(frames_data.get("frames") or [])
+    prev_frames = list(frames_data.get("frames") or [])
+    visual = _visual_brief(prev_frames)
     if visual:
-        ctx.log(f"  画面信息 {len(frames_data.get('frames') or [])} 帧参与写作")
+        ctx.log(f"  画面信息 {len(prev_frames)} 帧参与写作")
 
-    summary = summarize(
-        ctx.cfg,
-        ctx.course,
-        ep,
-        sections,
-        segments,
-        log=ctx.log,
-        on_progress=ctx.progress,
-        force_extractive=ctx.force_extractive,
-        visual=visual,
-    )
+    # 写作时模型可能再要一两帧（读到某处才发现文字不够），这里给它一个取帧器；
+    # 新取的帧要并回 frames.json，否则渲染时看不到。
+    grabber = None
+    grab = None
+    if ctx.cfg.frames.enabled and ctx.cfg.frames.mode == "agent":
+        grabber = FrameGrabber(ctx, existing=prev_frames)
+        grab = grabber.capture
+    try:
+        summary = summarize(
+            ctx.cfg,
+            ctx.course,
+            ep,
+            sections,
+            segments,
+            log=ctx.log,
+            on_progress=ctx.progress,
+            force_extractive=ctx.force_extractive,
+            visual=visual,
+            grab=grab,
+        )
+    finally:
+        if grabber is not None:
+            grabber.close()
+
+    if grabber is not None and len(grabber.frames) > len(prev_frames):
+        added = len(grabber.frames) - len(prev_frames)
+        frames_data["frames"] = grabber.frames
+        ctx.store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"], frames_data)
+        ctx.log(f"  写作时补取 {added} 帧")
     ctx.store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["summarize"], summary.to_dict())
 
 
@@ -579,6 +604,102 @@ def _visual_brief(frames: list[dict], total_limit: int = 2400, each_limit: int =
         lines.append(line)
         used += len(line) + 1
     return "\n".join(lines)
+
+
+class FrameGrabber:
+    """取一帧 + 画面转文字。取帧阶段和写作阶段共用。
+
+    写作阶段也可能再取一两帧（模型写到某处才发现需要看画面）。这些帧必须并进
+    `frames.json`，否则渲染时看不到——所以把"取帧"从函数闭包提升成对象。
+    """
+
+    def __init__(self, ctx: Ctx, existing: list[dict] | None = None) -> None:
+        self.ctx = ctx
+        self.frames: list[dict] = [dict(x) for x in (existing or [])]
+        self._streams = None
+        self._client = build_client(ctx.cfg.llm)
+        self._dir = ctx.store.episode_dir(ctx.course.id, ctx.episode.idx, create=True) / "frames"
+        self._dir.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def client(self):
+        return self._client
+
+    def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
+
+    def ensure_streams(self):
+        if self._streams is None:
+            url = page_url(self.ctx.course, self.ctx.episode.idx)
+            self._streams = get_streams(url, self.ctx.cfg.source.cookie.file)
+        return self._streams
+
+    def _duplicate(self, at_ms: int) -> dict | None:
+        gap = max(2000, self.ctx.cfg.frames.min_gap_ms)
+        for f in self.frames:
+            if int(f["at_ms"]) // gap == at_ms // gap:
+                return f
+        return None
+
+    def capture(self, at_ms: int, reason: str = "") -> str:
+        """取帧。时间带内已有帧时抛 FrameSkipped（不是错误，是"不用重复取"）。"""
+        at_ms = max(0, int(at_ms))
+        cfg = self.ctx.cfg
+        hit = self._duplicate(at_ms)
+        if hit is not None:
+            raise FrameSkipped(
+                f"这一带已经取过（{ms_to_ts(int(hit['at_ms']))}）：{(hit.get('text') or '')[:300]}"
+            )
+        streams = self.ensure_streams()
+        if not streams.video_url:
+            raise TransNoteError(ErrorCode.SOURCE_ERROR, "没有可用的视频流")
+
+        idx = len(self.frames) + 1
+        out = self._dir / f"frame_{idx:02d}.jpg"
+        grab_frame(
+            streams.video_url, at_ms, out,
+            width=cfg.frames.width, quality=cfg.frames.jpeg_quality,
+            proxy=cfg.source.proxy, timeout_s=60,
+        )
+        sections_data = self.ctx.store.read_json(
+            self.ctx.course.id, self.ctx.episode.idx, FILE_OF_STAGE["segment"]
+        ) or {}
+        sections = [Section.from_dict(s) for s in sections_data.get("sections", [])]
+        sec = section_at(sections, at_ms)
+
+        text = ""
+        if self._client is not None and cfg.llm.vision_model:
+            try:
+                text = self._client.chat_vision(
+                    VISION_SYSTEM,
+                    VISION_PROMPT.format(
+                        ts=ms_to_ts(at_ms),
+                        section=sec.title if sec else "（无章节）",
+                        cue=reason or "模型判断需要看画面",
+                    ),
+                    [out],
+                    max_tokens=cfg.frames.vision_max_tokens,
+                    model=cfg.llm.vision_model,
+                ).strip()
+            except Exception as e:
+                self.ctx.log(
+                    f"  画面转文字失败（{type(e).__name__}: {str(e)[:100]}），只保留图片"
+                )
+
+        self.frames.append(
+            {
+                "at_ms": at_ms,
+                "section_idx": sec.idx if sec else 0,
+                "section_title": sec.title if sec else "",
+                "cue": reason or "模型判断需要看画面",
+                "reason": reason,
+                "image": self.ctx.store.rel(out),
+                "text": text,
+            }
+        )
+        self.ctx.log(f"  取帧 {idx}：{ms_to_ts(at_ms)}（{reason or '—'}）")
+        return text or "（画面里没有可读信息）"
 
 
 VISION_SYSTEM = (
@@ -599,12 +720,11 @@ VISION_PROMPT = """这是课程视频在 {ts} 的截图，所属章节「{sectio
 def stage_frames(ctx: Ctx) -> None:
     """按需截取画面并转成文字；失败不影响整集，最差只是没有截图。
 
-    两种挑帧方式：
-    - agent（默认）：把转写和章节给模型，它自己调 read_transcript / grab_frame，
-      看完画面文字再决定还要不要看下一帧。取帧即转写，所以"看懂了没有"由模型判断。
+    挑帧有两种方式：
+    - agent（默认）：模型读转写、调 grab_frame，看完画面文字再决定要不要继续；
     - keywords：固定词表，模型不支持工具调用时自动退回。
 
-    不论哪种方式，最终都以"模型/规则要的那几帧"为准落盘；agent 取了又放弃的图会删掉。
+    最终以"模型/规则要的那几帧"为准落盘；agent 取了又放弃的图会删掉。
     """
     ep = ctx.episode
     store = ctx.store
@@ -617,80 +737,30 @@ def stage_frames(ctx: Ctx) -> None:
     segments = store.read_segments(ctx.course.id, ep.idx)
     sections_data = store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["segment"]) or {}
     sections = [Section.from_dict(s) for s in sections_data.get("sections", [])]
-    frame_dir = store.episode_dir(ctx.course.id, ep.idx, create=True) / "frames"
-    frame_dir.mkdir(parents=True, exist_ok=True)
-    client = build_client(cfg.llm)
-    vision_model = cfg.llm.vision_model
     duration_ms = ep.duration_ms or (segments[-1].end_ms if segments else 0)
 
-    captured: list[dict] = []
-    state: dict = {"streams": None}
-
-    def ensure_streams():
-        if state["streams"] is None:
-            url = page_url(ctx.course, ep.idx)
-            state["streams"] = get_streams(url, cfg.source.cookie.file)
-        return state["streams"]
-
-    def capture(at_ms: int, reason: str = "") -> str:
-        """取一帧 + 画面转文字。agent 模式里这就是 grab_frame 工具的实现。"""
-        streams = ensure_streams()
-        if not streams.video_url:
-            raise TransNoteError(ErrorCode.SOURCE_ERROR, "没有可用的视频流")
-        idx = len(captured) + 1
-        out = frame_dir / f"frame_{idx:02d}.jpg"
-        grab_frame(
-            streams.video_url, at_ms, out,
-            width=cfg.frames.width, quality=cfg.frames.jpeg_quality,
-            proxy=cfg.source.proxy, timeout_s=60,
-        )
-        sec = section_at(sections, at_ms)
-        text = ""
-        if client is not None and vision_model:
-            try:
-                text = client.chat_vision(
-                    VISION_SYSTEM,
-                    VISION_PROMPT.format(
-                        ts=ms_to_ts(at_ms),
-                        section=sec.title if sec else "（无章节）",
-                        cue=reason or "模型判断需要看画面",
-                    ),
-                    [out],
-                    max_tokens=cfg.frames.vision_max_tokens,
-                    model=vision_model,
-                ).strip()
-            except Exception as e:
-                ctx.log(f"  画面转文字失败（{type(e).__name__}: {str(e)[:100]}），只保留图片")
-        captured.append(
-            {
-                "at_ms": int(at_ms),
-                "section_idx": sec.idx if sec else 0,
-                "section_title": sec.title if sec else "",
-                "cue": reason or "模型判断需要看画面",
-                "reason": reason,
-                "image": store.rel(out),
-                "text": text,
-            }
-        )
-        ctx.log(f"  取帧 {idx}：{ms_to_ts(at_ms)}（{reason or '—'}）")
-        return text or "（画面里没有可读信息）"
-
-    requests: list[FrameRequest] | None = None
+    grabber = FrameGrabber(ctx)
     try:
-        if cfg.frames.mode == "agent" and client is not None and vision_model:
-            requests = agent_frame_plan(
-                client,
-                course=ctx.course.title,
-                episode=ep.title,
-                segments=segments,
-                sections=sections,
-                duration_ms=duration_ms,
-                grab=capture,
-                max_frames=cfg.frames.max_per_episode,
-                min_gap_ms=cfg.frames.min_gap_ms,
-                max_steps=cfg.frames.agent_max_steps,
-                log=ctx.log,
-            )
+        requests: list[FrameRequest] | None = None
+        if cfg.frames.mode == "agent" and grabber.client is not None and cfg.llm.vision_model:
+            try:
+                requests = agent_frame_plan(
+                    grabber.client,
+                    course=ctx.course.title,
+                    episode=ep.title,
+                    segments=segments,
+                    sections=sections,
+                    duration_ms=duration_ms,
+                    grab=grabber.capture,
+                    max_frames=cfg.frames.max_per_episode,
+                    min_gap_ms=cfg.frames.min_gap_ms,
+                    max_steps=cfg.frames.agent_max_steps,
+                    log=ctx.log,
+                )
+            except Exception as e:  # 规划失败不该让整集没图，退回词表
+                ctx.log(f"  取帧规划失败（{type(e).__name__}: {str(e)[:100]}），改用关键词规则")
+                requests = None
+
         if requests is None:
             requests = pick_frame_requests(
                 segments, sections,
@@ -702,20 +772,20 @@ def stage_frames(ctx: Ctx) -> None:
                 store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"], data)
                 return
             try:
-                ensure_streams()
+                grabber.ensure_streams()
             except TransNoteError as e:
                 ctx.log(f"  取视频流失败，跳过截图：{e.message}")
                 store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"], data)
                 return
             for req in requests:
                 try:
-                    capture(req.at_ms, req.cue)
+                    grabber.capture(req.at_ms, req.cue)
                 except Exception as e:  # 单帧失败不影响其它帧
                     ctx.log(f"  取帧 {ms_to_ts(req.at_ms)} 失败（{type(e).__name__}），跳过")
     finally:
-        if client is not None:
-            client.close()
+        grabber.close()
 
+    captured = grabber.frames
     if not captured:
         if cfg.frames.mode == "agent":
             ctx.log("  模型判断这一集不需要看画面")
@@ -723,14 +793,13 @@ def stage_frames(ctx: Ctx) -> None:
         return
 
     # 只保留"最终要的帧"：agent 可能取了几帧又放弃，图留在盘上会让人误会。
-    # requests 为空表示模型明确说"不需要"，此时 captured 也应为空；不要回退成全部。
     if requests is None:
         frames = captured
     else:
         wanted = {int(r.at_ms) for r in requests}
         frames = [c for c in captured if c["at_ms"] in wanted]
     keep = {c["image"].rsplit("/", 1)[-1] for c in frames}
-    for img in frame_dir.glob("frame_*.jpg"):
+    for img in grabber._dir.glob("frame_*.jpg"):
         if img.name not in keep:
             img.unlink(missing_ok=True)
 

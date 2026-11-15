@@ -17,9 +17,78 @@ from __future__ import annotations
 
 import re
 
+from dataclasses import dataclass, field
+
 from ..domain.models import Segment
+from ..enrich.frames import _transcript_lines
+from ..llm.agent import Tool, ToolsUnsupported, run_agent
+from ..llm.client import _unwrap_outer_fence
 from .quality import analyze
 from .schema import NotePlan, NoteSummary, PlanSection
+
+WRITE_TOOLS_NOTE = """
+
+补充信息工具（只在上面这段文字确实不够时用；够就直接写，不要为了用工具而用）：
+- read_transcript(from_ms, to_ms)：回看整讲转写，毫秒时间戳；处理跨段引用、
+  前面给过的定义时有用
+- grab_frame(at_ms, reason)：看某一时刻的画面（公式、代码、界面），返回画面文字
+工具用完，最终回复只给 Markdown 正文，不要再解释过程。
+"""
+
+
+@dataclass
+class WriteTools:
+    """写作阶段可用的工具。
+
+    短讲稿本来就把全文给了模型，再给 read_transcript 只会诱发多余调用，
+    所以 `segments` 只在高分段撰写时传；`grab` 只在开了按需截图时传。
+    """
+
+    grab: callable | None = None
+    segments: list[Segment] | None = None
+    max_steps: int = 3
+    max_tool_calls: int = 2
+    used: list[str] = field(default_factory=list)
+
+    def enabled(self) -> bool:
+        return bool(self.grab or self.segments)
+
+    def build(self) -> list[Tool]:
+        tools: list[Tool] = []
+        if self.segments:
+            tools.append(
+                Tool(
+                    name="read_transcript",
+                    description="读取整讲转写的指定时间段（毫秒）。from_ms=0,to_ms=0 表示全部。",
+                    parameters={
+                        "type": "object",
+                        "properties": {
+                            "from_ms": {"type": "integer", "description": "起始毫秒，含"},
+                            "to_ms": {"type": "integer", "description": "结束毫秒，不含；0 到结尾"},
+                        },
+                    },
+                    handler=lambda from_ms=0, to_ms=0: _transcript_lines(
+                        self.segments or [], int(from_ms), int(to_ms)
+                    ),
+                )
+            )
+        if self.grab:
+            tools.append(
+                Tool(
+                    name="grab_frame",
+                    description="截取某一时刻的画面并返回画面上的文字（公式/代码/表格/界面）。",
+                    parameters={
+                        "type": "object",
+                        "properties": {
+                            "at_ms": {"type": "integer", "description": "毫秒时间戳"},
+                            "reason": {"type": "string", "description": "为什么需要看这一帧"},
+                        },
+                        "required": ["at_ms"],
+                    },
+                    handler=lambda at_ms, reason="": self.grab(int(at_ms), str(reason)),
+                )
+            )
+        return tools
 
 # 单次能塞进模型的字符上限。中文约 1 字 1 token，留一半余量给提示词和输出。
 PLAN_MAX_CHARS = 40_000
@@ -187,7 +256,7 @@ REVIEW_PROMPT = """你在审校一份课程笔记。请对照原始转写逐项�
 
 初稿：
 {draft}
-{mechanical}
+{mechanical}{carry}
 原始转写：
 {lines}
 
@@ -367,29 +436,51 @@ def plan_note(client, course: str, episode: str, segs: list[Segment]) -> NotePla
     return plan
 
 
+def _write(client, prompt: str, tools: WriteTools | None, *, max_tokens: int = 16000) -> str:
+    """有工具就走循环，工具不可用/没产出就退回单次调用。
+
+    写作循环的预算很小（3 轮、2 次工具）：绝大多数段落一次工具都不用，
+    真用到时通常也只是"回看上文"或"确认一眼画面"。
+    """
+    if tools is not None and tools.enabled():
+        if not hasattr(client, "chat_tools"):   # 假客户端/旧实现：直接单发
+            return client.chat_markdown(SYSTEM, prompt, max_tokens=max_tokens)
+        try:
+            res = run_agent(
+                client, system=SYSTEM, user=prompt + WRITE_TOOLS_NOTE,
+                tools=tools.build(), max_steps=tools.max_steps,
+                max_tool_calls=tools.max_tool_calls, max_tokens=max_tokens,
+            )
+            tools.used.extend(s.tool for s in res.steps)
+            text = _unwrap_outer_fence(res.text)
+            if text.strip():
+                return text
+        except ToolsUnsupported:
+            pass
+    return client.chat_markdown(SYSTEM, prompt, max_tokens=max_tokens)
+
+
 def write_note(
-    client, course: str, episode: str, plan: NotePlan, segs: list[Segment], *, visual: str = ""
+    client, course: str, episode: str, plan: NotePlan, segs: list[Segment], *,
+    visual: str = "", tools: WriteTools | None = None,
 ) -> str:
-    md = client.chat_markdown(
-        SYSTEM,
-        WRITE_PROMPT.format(
-            course=course,
-            episode=episode,
-            type_label=TYPE_LABEL.get(plan.content_type, "通识讲解"),
-            goal=plan.learner_goal or "掌握这一讲的知识点",
-            plan_lines=_plan_lines(plan),
-            type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
-            visual_block=_visual_block(visual),
-            lines=_fmt(segs),
-        ),
-        max_tokens=16000,
+    prompt = WRITE_PROMPT.format(
+        course=course,
+        episode=episode,
+        type_label=TYPE_LABEL.get(plan.content_type, "通识讲解"),
+        goal=plan.learner_goal or "掌握这一讲的知识点",
+        plan_lines=_plan_lines(plan),
+        type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
+        visual_block=_visual_block(visual),
+        lines=_fmt(segs),
     )
-    return _strip_h1(md)
+    return _strip_h1(_write(client, prompt, tools))
 
 
 def write_part(
     client, course: str, episode: str, plan: NotePlan, segs: list[Segment],
     idx: int, total: int, *, already: list[str] | None = None, visual: str = "",
+    tools: WriteTools | None = None,
 ) -> str:
     written_block = ""
     if already:
@@ -398,22 +489,18 @@ def write_part(
             + "\n".join(f"- {t}" for t in already)
             + "\n"
         )
-    md = client.chat_markdown(
-        SYSTEM,
-        PART_PROMPT.format(
-            idx=idx,
-            total=total,
-            course=course,
-            episode=episode,
-            plan_lines=_plan_lines(plan),
-            type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
-            written_block=written_block,
-            visual_block=_visual_block(visual),
-            lines=_fmt(segs),
-        ),
-        max_tokens=12000,
+    prompt = PART_PROMPT.format(
+        idx=idx,
+        total=total,
+        course=course,
+        episode=episode,
+        plan_lines=_plan_lines(plan),
+        type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
+        written_block=written_block,
+        visual_block=_visual_block(visual),
+        lines=_fmt(segs),
     )
-    return _strip_h1(md)
+    return _strip_h1(_write(client, prompt, tools, max_tokens=12000))
 
 
 def merge_parts(client, course: str, episode: str, plan: NotePlan, parts: list[str]) -> str:
@@ -432,11 +519,17 @@ def merge_parts(client, course: str, episode: str, plan: NotePlan, parts: list[s
     return _strip_h1(md)
 
 
-def review_once(client, draft: str, segs: list[Segment], *, hints: list[str] | None = None) -> dict:
+def review_once(
+    client, draft: str, segs: list[Segment], *,
+    hints: list[str] | None = None, carry: list[dict] | None = None,
+) -> dict:
     """审校一轮：返回 {score, issues, verdict, revised}。
 
     `hints` 是机械质检发现"疑似漏写"的小节名。把它塞进提示词，比另开一次
     "补写"调用便宜，也比等用户自己发现靠谱。
+
+    `carry` 是上一轮指出的问题。带上它，评审才知道"这些是复查项"，
+    而不是每轮从零开始、把同样的问题再发现一遍。
     """
     mechanical = ""
     if hints:
@@ -446,9 +539,23 @@ def review_once(client, draft: str, segs: list[Segment], *, hints: list[str] | N
             + "\n".join(f"- {t}" for t in hints)
             + "\n"
         )
+    carry_block = ""
+    if carry:
+        lines = []
+        for it in carry[:6]:
+            kind = str(it.get("type") or "问题")
+            detail = str(it.get("detail") or "").strip()[:120]
+            lines.append(f"- [{kind}] {detail}")
+        if lines:
+            carry_block = (
+                "\n上一轮已经指出的问题（先逐条确认是否真的改掉了；没改就继续改，"
+                "不要换个说法蒙过去；已经改掉的就不要再报）：\n" + "\n".join(lines) + "\n"
+            )
     data = client.chat_json(
         SYSTEM,
-        REVIEW_PROMPT.format(draft=draft, lines=_fmt(segs), mechanical=mechanical),
+        REVIEW_PROMPT.format(
+            draft=draft, lines=_fmt(segs), mechanical=mechanical, carry=carry_block
+        ),
         max_tokens=16000,
     )
     out = {
@@ -493,12 +600,20 @@ def refine(
     # 否则拒掉一轮修改后，报出来的分数会和实际内容对不上。
     score = 0
     score_prev = -1
+    prev_count = -1
+    best_draft, best_score = draft, -1
+    carry: list[dict] = []
     rounds = 0
     for i in range(1, max_rounds + 1):
         rounds = i
         try:
-            # 机械提示只给第一轮：改过之后是否还缺，由评审自己判断
-            res = review_once(client, draft, segs, hints=hints if i == 1 else None)
+            res = review_once(
+                client, draft, segs,
+                # 机械提示只给第一轮：改过之后是否还缺，由评审自己判断
+                hints=hints if i == 1 else None,
+                # 上一轮的问题从第二轮起带上，避免每轮从零开始
+                carry=carry if i > 1 else None,
+            )
         except Exception as e:
             _say(f"  审校第 {i} 轮失败（{type(e).__name__}: {e}），保留当前稿")
             break
@@ -506,7 +621,9 @@ def refine(
         cur = res["score"]
         issues = res["issues"]
         if issues_out is not None:
-            issues_out.extend([x for x in issues if isinstance(x, dict)][:20])
+            issues_out.extend(
+                [{**x, "round": i} for x in issues if isinstance(x, dict)][:20]
+            )
         kinds = {str(x.get("type") or "") for x in issues if isinstance(x, dict)}
         first = next((x for x in issues if isinstance(x, dict)), {})
         detail = str(first.get("detail") or "").strip()[:60]
@@ -518,6 +635,8 @@ def refine(
 
         # 这一轮评审描述的就是当前稿，先按它记账
         score = cur
+        if cur > best_score:
+            best_score, best_draft = cur, draft
 
         # 只用"分数 + issue 类型"决策，不看 verdict：
         # 实测模型常年给 88 分却说 revise，按 verdict 走会白烧一轮。
@@ -531,13 +650,28 @@ def refine(
         # 这里**不采纳**这一轮的修改稿（draft 保持上一轮的结果），但分数仍然是
         # `cur`——cur 评审的正是手上这份稿子，回退成 score_prev 会让落库分数
         # 与正文差一轮（score_prev 描述的是更早的那份）。
-        if score_prev >= 0 and cur <= score_prev + 1:
-            _say("  分数没有提升，停止迭代")
+        # 刚采纳的修改稿明显更差：回滚到评分最高的那一稿。
+        # 实跑遇到过 79 → 62 还照样落盘的情况，越改越差比不改更糟。
+        if best_score >= 0 and cur < best_score - 2 and cur < score_prev:
+            _say(f"  修改后分数下降（{score_prev} → {cur}），回滚到 {best_score} 分那一稿")
+            draft, score = best_draft, best_score
             break
 
+        if score_prev >= 0 and cur <= score_prev + 1:
+            # 分数不动时，问题数也没减少，才真的没救了；
+            # 问题从 5 条降到 2 条但分数没动，说明修改在收敛，值得再来一轮。
+            if prev_count >= 0 and len(issues) >= prev_count:
+                _say(f"  分数没提升、问题数也没减少（{len(issues)} 条），停止迭代")
+                break
+            _say(f"  分数没提升，但问题在减少（{prev_count} → {len(issues)} 条），再改一轮")
         score_prev = cur
+        prev_count = len(issues)
+        carry = issues
         draft = res["revised"]
 
+    # 兜底：最高分不是最后一稿时，返回最高分那稿（分数与正文必须对得上）
+    if best_score > score:
+        return best_draft, best_score, rounds
     return draft, score, rounds
 
 
@@ -552,6 +686,8 @@ def author_note(
     max_chars: int = PLAN_MAX_CHARS,
     sections: list | None = None,
     visual: str = "",
+    grab=None,
+    write_tools: bool = True,
     log=None,
     on_progress=None,
 ) -> NoteSummary:
@@ -562,6 +698,7 @@ def author_note(
         if log:
             log(msg)
 
+    tools: WriteTools | None = None
     if total_chars <= max_chars:
         if on_progress:
             on_progress(0.15, "规划结构")
@@ -570,7 +707,11 @@ def author_note(
 
         if on_progress:
             on_progress(0.45, "撰写正文")
-        draft = write_note(client, course, episode, plan, usable, visual=visual)
+        # 短讲稿已经把全文给了模型，只可能缺"画面"这一路信息
+        tools = WriteTools(grab=grab) if (grab and write_tools) else None
+        draft = write_note(client, course, episode, plan, usable, visual=visual, tools=tools)
+        if tools is not None and tools.used:
+            _say(f"  写作时用了工具：{'、'.join(tools.used)}")
     else:
         units = _units_by_sections(usable, sections or [], max(2000, max_chars // 2))
         _say(f"  转写较长（{total_chars} 字），分 {len(units)} 段撰写")
@@ -579,13 +720,15 @@ def author_note(
         plan = plan_note(client, course, episode, _sample_for_plan(usable, max_chars))
         parts = []
         written: list[str] = []
+        # 分段撰写时，每一段都看不到别的段：read_transcript 让模型能回看全文
+        tools = WriteTools(grab=grab, segments=usable) if write_tools else None
         for i, unit in enumerate(units, start=1):
             if on_progress:
                 frac = 0.15 + 0.55 * (i - 1) / len(units)
                 on_progress(frac, f"撰写第 {i}/{len(units)} 段")
             part = write_part(
                 client, course, episode, plan, unit, i, len(units),
-                already=written[-8:], visual=visual,
+                already=written[-8:], visual=visual, tools=tools,
             )
             parts.append(part)
             written.extend(_headings(part))
@@ -638,5 +781,6 @@ def author_note(
             "review_rounds": rounds,
             "quality": quality.to_dict(),
             "review": {"issues": review_issues[:40]},
+            "write_tools": sorted(set(tools.used)) if tools else [],
         },
     )

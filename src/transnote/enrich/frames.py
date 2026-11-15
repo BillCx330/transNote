@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from ..domain.models import Section, Segment
-from ..llm.agent import Tool, ToolsUnsupported, run_agent
+from ..llm.agent import Tool, ToolNotice, ToolsUnsupported, run_agent
 
 # 强线索：基本一定伴随画面
 _STRONG = re.compile(
@@ -112,6 +112,10 @@ FRAME_AGENT_SYSTEM = """你是课程视频的编辑助手，负责判断"哪些�
 """
 
 
+class FrameSkipped(ToolNotice):
+    """这一帧不用取（时间带重复 / 画面内容重复）。"""
+
+
 def _ts(ms: int) -> str:
     total = max(0, int(ms)) // 1000
     return f"{total // 60:02d}:{total % 60:02d}"
@@ -161,7 +165,7 @@ def agent_frame_plan(
     duration_ms: int,
     grab: Callable[..., str],
     max_frames: int = 6,
-    min_gap_ms: int = 8000,
+    min_gap_ms: int = 2500,
     max_steps: int = 8,
     log: Callable[[str], None] | None = None,
 ) -> list[FrameRequest] | None:
@@ -190,8 +194,18 @@ def agent_frame_plan(
             return f"ERROR: 已达取帧上限 {max_frames}，请直接用现有画面信息收尾。"
         try:
             caption = str(grab(at, reason))
+        except FrameSkipped as e:      # 调用方（stage 层）已经判定过重复
+            return str(e)
         except Exception as e:  # 取帧失败当作工具错误反馈给模型
             return f"ERROR: 取帧失败（{type(e).__name__}: {e}）"
+        # 画面内容重复就不计入：模型有时会隔几秒再取一次同一页 PPT。
+        # 时间桶只能挡住"很近"，内容判断才能挡住"隔了一分钟还是同一页"。
+        for _bucket, (other_at, other_cap, _r) in grabbed.items():
+            if _caption_same(caption, other_cap):
+                return (
+                    f"这一帧和 {_ts(other_at)} 那帧画面内容相同，未计入；"
+                    "这一带不用再取，继续写或换别处。"
+                )
         grabbed[bucket] = (at, caption, reason)
         order.append(bucket)
         return caption or "（画面没有可读信息）"
@@ -283,6 +297,28 @@ def agent_frame_plan(
         )
     say(f"  模型取了 {len(out)} 帧（上限 {max_frames}）")
     return out
+
+
+def _norm_caption(text: str) -> str:
+    return re.sub(r"[\s*#`>\-•·|:：，。！？、；;,.!?()（）\[\]【】]+", "", (text or "").lower())
+
+
+def _caption_same(a: str, b: str, *, threshold: float = 0.9) -> bool:
+    """两帧的画面文字是不是同一块内容。
+
+    用 3-gram 而不是 2-gram：画面转写里"**画面信息提取**"这类模板句占了不少比例，
+    2-gram 会让两张不相干的 PPT 也显得很像。
+    """
+    x, y = _norm_caption(a), _norm_caption(b)
+    if not x or not y:
+        return False
+    if min(len(x), len(y)) / max(len(x), len(y)) < 0.6:
+        return False
+    gx = {x[i : i + 3] for i in range(len(x) - 2)}
+    gy = {y[i : i + 3] for i in range(len(y) - 2)}
+    if not gx or not gy:
+        return False
+    return len(gx & gy) / len(gx | gy) >= threshold
 
 
 def _json_block(text: str) -> dict:

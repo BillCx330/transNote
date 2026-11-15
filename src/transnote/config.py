@@ -154,6 +154,8 @@ class LlmConfig(_Section):
     timeout_s: int = 120
     max_transcript_chars: int = 40000  # 超过这个长度才分段撰写
     prompt_version: int = 25
+    # 写作阶段允许模型调工具（回看转写 / 补看一眼画面）。关掉就退回单次调用。
+    write_tools: bool = True
 
     @property
     def api_key(self) -> str | None:
@@ -175,7 +177,7 @@ class FramesConfig(_Section):
     max_per_episode: int = Field(default=6, ge=1, le=60)   # 同时是 agent 的取帧预算
     agent_max_steps: int = Field(default=8, ge=1, le=24)  # 循环轮数上限
     vision_max_tokens: int = 5000  # 思考型模型会先烧推理 token，给小了正文为空
-    min_gap_ms: int = 8000
+    min_gap_ms: int = 2500
     width: int = 800
     jpeg_quality: int = 3
 
@@ -294,6 +296,7 @@ class Config(_Section):
                 # 正文会引用画面文字，开关/模式变了要重写
                 "frames": [self.frames.enabled, self.frames.mode],
                 "prompt_version": self.llm.prompt_version,
+                "write_tools": self.llm.write_tools,
                 "max_transcript_chars": self.llm.max_transcript_chars,
                 "review_rounds": spec.review_rounds,
                 "review_threshold": spec.review_threshold,

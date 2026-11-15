@@ -159,3 +159,48 @@ def test_agent_falls_back_when_tools_unsupported():
             raise ToolsUnsupported("HTTP 400: tools not supported")
 
     assert _plan(NoTools([]), []) is None
+
+
+def test_same_screen_content_is_not_counted_twice():
+    """隔一分钟又取到同一页 PPT：靠画面文字判重，而不是靠时间桶。"""
+    captured: list[int] = []
+    client = ScriptedClient([
+        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 10_000}, "c1")]},
+        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 70_000}, "c2")]},
+        {"content": json.dumps({"frames": [{"at_ms": 10_000, "reason": "同一页"}]})},
+    ])
+
+    def grab(at_ms, reason=""):
+        captured.append(at_ms)
+        return "代码解释器：在沙盒中运行 Python，预装 pandas / numpy / matplotlib。"
+
+    out = agent_frame_plan(
+        client, course="c", episode="e", segments=_segments(), sections=_sections(),
+        duration_ms=90_000, grab=grab, max_frames=3, min_gap_ms=2500, max_steps=4,
+    )
+    assert captured == [10_000, 70_000]      # 两次都真取了（时间上离得远）
+    assert [r.at_ms for r in out] == [10_000]
+    assert "内容相同" in client.seen[2][-1]["content"]
+
+
+def test_different_screens_are_both_kept():
+    captured: list[int] = []
+    client = ScriptedClient([
+        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 10_000}, "c1")]},
+        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 70_000}, "c2")]},
+        {"content": json.dumps({"frames": [{"at_ms": 10_000}, {"at_ms": 70_000}]})},
+    ])
+    captions = {
+        10_000: "升级清单：GPT-4 Turbo、DALL·E 3、代码解释器，三项同时上线。",
+        70_000: "价格页：个人版每月 20 美元，企业版按席位计费，年付有折扣。",
+    }
+
+    def grab(at_ms, reason=""):
+        captured.append(at_ms)
+        return captions[at_ms]
+
+    out = agent_frame_plan(
+        client, course="c", episode="e", segments=_segments(), sections=_sections(),
+        duration_ms=90_000, grab=grab, max_frames=3, min_gap_ms=2500, max_steps=4,
+    )
+    assert len(out) == 2

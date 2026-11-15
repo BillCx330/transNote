@@ -29,6 +29,14 @@ from .client import LlmClient, ToolsUnsupported
 __all__ = ["AgentResult", "AgentStep", "Tool", "ToolsUnsupported", "run_agent"]
 
 
+class ToolNotice(Exception):
+    """工具没执行，但属于正常情况（例如"这一带已经取过"）。
+
+    和 ERROR 区分开：模型看到 ERROR 会以为工具坏了，去换参数重试；
+    看到"已经取过"就知道该往下走了。
+    """
+
+
 @dataclass(frozen=True)
 class Tool:
     name: str
@@ -152,7 +160,9 @@ def run_agent(
                     result = str(registry[name].handler(**args))
                 except TypeError as e:
                     result = f"ERROR: 参数不合法（{e}）"
-                except Exception as e:  # 工具失败不能拖垮整集
+                except ToolNotice as e:      # 正常跳过，原样回给模型
+                    result = str(e)
+                except Exception as e:       # 工具失败不能拖垮整集
                     result = f"ERROR: {type(e).__name__}: {e}"
                 cache[key] = result
                 calls += 1

@@ -411,3 +411,84 @@ def test_short_merge_falls_back_to_concatenated_parts():
     )
     assert summary.markdown.count("## ") >= 2   # 拼接稿保留了各段小节，不是那条极简合并
     assert "太短了" not in summary.markdown
+
+
+def test_second_review_carries_previous_issues():
+    """第二轮要带上第一轮的问题，否则每轮从零开始、同样的问题反复发现。"""
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[
+            {"score": 60, "issues": [{"type": "遗漏", "detail": "没写代码解释器"}],
+             "verdict": "revise", "revised": REVISED},
+            {"score": 62, "issues": [], "verdict": "pass", "revised": ""},
+        ],
+    )
+    refine(client, DRAFT, _segs(), max_rounds=2, threshold=80)
+    assert len(client.review_users) == 2
+    assert "上一轮已经指出的问题" in client.review_users[1]
+    assert "没写代码解释器" in client.review_users[1]
+    assert "上一轮已经指出的问题" not in client.review_users[0]
+
+
+def test_issue_count_dropping_keeps_iterating():
+    """分数没涨但问题从 3 条降到 1 条，说明在收敛，不该停。"""
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[
+            {"score": 70, "issues": [{"type": "a", "detail": "1"}, {"type": "b", "detail": "2"},
+                                     {"type": "c", "detail": "3"}], "verdict": "revise",
+             "revised": REVISED},
+            {"score": 70, "issues": [{"type": "a", "detail": "1"}], "verdict": "revise",
+             "revised": REVISED + "\n再改。"},
+            {"score": 72, "issues": [], "verdict": "pass", "revised": ""},
+        ],
+    )
+    _, _, rounds = refine(client, DRAFT, _segs(), max_rounds=3, threshold=95)
+    assert rounds == 3          # 没有在第二轮停掉
+
+
+def test_issue_count_and_score_stalled_stops():
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[
+            {"score": 70, "issues": [{"type": "a", "detail": "1"}], "verdict": "revise",
+             "revised": REVISED},
+            {"score": 70, "issues": [{"type": "a", "detail": "1"}], "verdict": "revise",
+             "revised": REVISED},
+        ],
+    )
+    _, _, rounds = refine(client, DRAFT, _segs(), max_rounds=3, threshold=95)
+    assert rounds == 2
+
+
+def test_issue_round_is_recorded():
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[
+            {"score": 60, "issues": [{"type": "遗漏", "detail": "a"}], "verdict": "revise",
+             "revised": REVISED},
+            {"score": 61, "issues": [{"type": "重复", "detail": "b"}], "verdict": "revise",
+             "revised": REVISED},
+        ],
+    )
+    sink: list[dict] = []
+    refine(client, DRAFT, _segs(), max_rounds=2, threshold=95, issues_out=sink)
+    assert [x["round"] for x in sink] == [1, 2]
+
+
+def test_worse_revision_rolls_back_to_best_draft():
+    """实跑遇到 79 分 → 改完 62 分还照样落盘：越改越差比不改更糟。"""
+    longer = REVISED + "\n" + "补充内容。" * 60
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[
+            {"score": 79, "issues": [{"type": "遗漏", "detail": "少了单元素陷阱"}],
+             "verdict": "revise", "revised": longer},
+            {"score": 62, "issues": [{"type": "压缩", "detail": "删太多"}],
+             "verdict": "revise", "revised": longer},
+        ],
+    )
+    draft, score, rounds = refine(client, DRAFT, _segs(), max_rounds=2, threshold=80)
+    assert score == 79
+    assert draft == DRAFT          # 回到第一稿，而不是被改坏的那版
+    assert rounds == 2
