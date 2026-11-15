@@ -88,3 +88,35 @@ def test_course_id_is_rejected_when_it_could_escape_the_data_dir() -> None:
         ]:
             r = client.get(path, params=params)
             assert r.status_code == 400, (path, r.status_code)
+
+
+def test_cfg_is_cached_until_config_file_changes(tmp_path, monkeypatch):
+    """轮询接口每 1.5s 读一次 YAML 是纯浪费；文件变了必须生效。"""
+    import transnote.config as config_mod
+    import transnote.web.app as web_app
+
+    p = tmp_path / "config.yaml"
+    p.write_text("app: {port: 1111}\n", encoding="utf-8")
+    monkeypatch.setattr(config_mod, "config_path", lambda _p=None: p)
+
+    first = web_app._cfg()
+    assert web_app._cfg() is first          # 命中缓存
+
+    p.write_text("app: {port: 22222}\n", encoding="utf-8")
+    second = web_app._cfg()
+    assert second is not first
+    assert second.app.port == 22222
+
+
+def test_event_updates_ui_state():
+    """事件是界面状态的主通道：收到事件就该更新，不用等日志正则。"""
+    import transnote.web.app as web_app
+
+    web_app._event("course", {"title": "线性代数", "total": 5, "course_id": "BVx"})
+    web_app._event("episode_start", {"index": 2, "total": 5, "idx": 7, "title": "行列式"})
+    web_app._event("stage_done", {"stage": "transcribe"})
+
+    state = web_app.running()
+    assert state["course_title"] == "线性代数"
+    assert state["episode"]["index"] == 2 and state["episode"]["idx"] == 7
+    assert state["stages"]["transcribe"] == "done"

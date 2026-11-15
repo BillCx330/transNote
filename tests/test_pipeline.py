@@ -198,3 +198,20 @@ def test_retry_attempts_follow_config(env, monkeypatch):
 
     assert result.status == "failed"
     assert len(calls) == 2          # max_attempts=2 → 首次 + 1 次重试
+
+
+def test_run_episode_emits_stage_events(env, monkeypatch):
+    """界面进度改由结构化事件驱动，别再靠正则解析日志文案。"""
+    from transnote.errors import ErrorCode, RetryableError
+    from transnote.pipeline import runner as runner_mod
+    from transnote.pipeline.runner import run_episode
+    from transnote.pipeline.stages import STAGES
+
+    ctx, _cfg, _db, _store = env
+    events: list[tuple[str, dict]] = []
+    ctx.event = lambda kind, payload: events.append((kind, payload))
+
+    monkeypatch.setattr(runner_mod, "_run_stage", lambda *_a, **_k: False)
+    run_episode(ctx)
+
+    assert [p["stage"] for k, p in events if k == "stage_done"] == STAGES

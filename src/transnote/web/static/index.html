@@ -406,6 +406,24 @@ const TIER_COLORS={
 };
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 
+/* 笔记正文是模型写的，而模型读的是 B 站字幕——字幕被人塞进 prompt injection 时，
+   原始 HTML 会直接进 innerHTML，以本机页面身份调用 /api/*。这里做白名单清理：
+   只删危险节点与事件属性，正常的图文/表格/公式一律不动。 */
+const DROP_TAGS='script,iframe,object,embed,link,meta,form,base,style,noscript';
+function sanitizeHtml(html){
+  const t=document.createElement('template');
+  t.innerHTML=html;
+  t.content.querySelectorAll(DROP_TAGS).forEach(n=>n.remove());
+  t.content.querySelectorAll('*').forEach(n=>{
+    [...n.attributes].forEach(a=>{
+      const name=a.name.toLowerCase();
+      if(name.startsWith('on')) n.removeAttribute(a.name);
+      else if((name==='href'||name==='src'||name==='xlink:href')&&/^\s*(javascript|data:text\/html)/i.test(a.value)) n.removeAttribute(a.name);
+    });
+  });
+  return t.innerHTML;
+}
+
 /* ---------- 统一风格的自定义下拉（原生 select 保留值绑定，不显示方形控件） ---------- */
 function closeAllCsel(except){
   document.querySelectorAll('.csel.open').forEach(w=>{if(w!==except)w.classList.remove('open')});
@@ -753,7 +771,7 @@ async function selectEpisode(idx){
   if(fm.duration)bits.push(fm.duration);
   if(fm.generated_at)bits.push('生成于 '+fm.generated_at.slice(0,16).replace('T',' '));
   $('#notemeta').textContent=bits.join(' · ');
-  $('#note').innerHTML=window.marked?marked.parse(body):'<pre>'+esc(body)+'</pre>';
+  $('#note').innerHTML=window.marked?sanitizeHtml(marked.parse(body)):'<pre>'+esc(body)+'</pre>';
   $('#note').querySelectorAll('img').forEach(img=>{
     const src=img.getAttribute('src')||'';
     if(src.startsWith('frames/')){

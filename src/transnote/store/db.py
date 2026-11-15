@@ -24,6 +24,15 @@ def _load_schema() -> str:
     return resources.files("transnote.store").joinpath("schema.sql").read_text(encoding="utf-8")
 
 
+# 每个连接都要设的 PRAGMA（不随建表走，新建连接不会自动继承）。
+_PRAGMAS = (
+    "PRAGMA journal_mode = WAL",
+    "PRAGMA foreign_keys = ON",
+    "PRAGMA synchronous = NORMAL",
+)
+_REQUIRED_TABLES = ("courses", "episodes", "jobs", "artifacts", "metrics", "meta")
+
+
 class _LockedConnection:
     """把 sqlite 连接包一层锁，让多线程 worker 安全共享同一个连接。"""
 
@@ -61,10 +70,28 @@ class Database:
         self.path = path
         raw = sqlite3.connect(path, check_same_thread=False, timeout=30)
         raw.row_factory = sqlite3.Row
+        for pragma in _PRAGMAS:
+            raw.execute(pragma)
         self._lock = threading.RLock()
         self.conn = _LockedConnection(raw, self._lock)
-        self.conn.executescript(_load_schema())
-        self.conn.commit()
+        if not self._schema_present():
+            self.conn.executescript(_load_schema())
+            self.conn.commit()
+
+    def _schema_present(self) -> bool:
+        """建表脚本只跑一次。
+
+        旧实现每次构造都 executescript 整份 schema：5.8 ms，而且 DDL 要拿
+        写锁——/api/status 每 4 秒开一次库，等于每 4 秒跟流水线抢一次锁。
+        用 sqlite_master 判断（亚毫秒）既省掉重复 DDL，也能正确处理
+        "库文件被删掉后重建"这种情况。
+        """
+        row = self.conn.execute(
+            "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN (%s)"
+            % ",".join("?" * len(_REQUIRED_TABLES)),
+            _REQUIRED_TABLES,
+        ).fetchone()
+        return int(row["n"]) == len(_REQUIRED_TABLES)
 
     # ---------- course / episode ----------
 

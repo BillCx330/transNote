@@ -72,3 +72,17 @@ def test_fatal_error_is_not_made_retryable_by_its_code():
     assert FatalError(ErrorCode.NETWORK, retryable=True).retryable
     assert TransNoteError(ErrorCode.NETWORK).retryable       # 裸异常按码判定
     assert not TransNoteError(ErrorCode.PAID_CONTENT).retryable
+
+
+def test_database_recreates_schema_when_file_is_gone(tmp_path):
+    """建表只跑一次的前提是"库在不在"判断要可靠，否则删库后会报表不存在。"""
+    p = tmp_path / "t.db"
+    db = Database(p)
+    db.set_metric("k", 1.0)
+    db.close()
+
+    p.unlink()
+    again = Database(p)
+    assert again.get_metric("k") is None
+    assert again.list_courses() == []
+    again.close()

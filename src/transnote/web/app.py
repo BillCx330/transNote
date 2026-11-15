@@ -68,7 +68,10 @@ STAGE_LABELS = {
     "frames": "取帧",
     "render": "渲染",
 }
-STAGES = list(STAGE_LABELS)
+if list(STAGE_LABELS) != STAGES:
+    # 以前这里是 `STAGES = list(STAGE_LABELS)`，把 runner 的定义覆盖掉，
+    # 两处顺序只靠"巧合一致"。现在不一致就直接在导入时炸掉。
+    raise RuntimeError(f"STAGE_LABELS 与 runner.STAGES 不一致：{list(STAGE_LABELS)} vs {STAGES}")
 
 _lock = threading.Lock()
 # 停止请求：只置标志，由 runner 在阶段/分集间隙收尾，避免硬杀线程留下半截文件
@@ -87,8 +90,26 @@ _state: dict[str, Any] = {
 }
 
 
+_cfg_lock = threading.Lock()
+_cfg_cache: dict[str, Any] = {"key": None, "cfg": None}
+
+
 def _cfg() -> Config:
-    return Config.load()
+    """读配置，按 (mtime, size) 缓存。
+
+    前端 1.5 s 轮询一次 /api/running、4 s 一次 /api/status，每次都重新
+    解析 YAML 是纯浪费（实测 3.65 ms/次）。Config 是 frozen 的，共享安全。
+    """
+    from ..config import config_path
+
+    path = config_path()
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    with _cfg_lock:
+        if _cfg_cache.get("key") != key:
+            _cfg_cache["cfg"] = Config.load(path)
+            _cfg_cache["key"] = key
+        return _cfg_cache["cfg"]
 
 
 # ------------------------------------------------------------------ 设置
@@ -102,7 +123,8 @@ _COOKIE_VERIFY_CACHE: dict[str, Any] = {"mtime": 0.0, "result": None}
 def _mask(value: str) -> str:
     if not value:
         return ""
-    if len(value) <= 8:
+    # 9–15 位的密钥如果只遮 4+4，等于把 8 位明文写进返回体。
+    if len(value) < 16:
         return "****"
     return f"{value[:4]}…{value[-4:]}"
 
@@ -287,6 +309,32 @@ def _log(msg: str) -> None:
             # 只标记完成，不再把进度拨到 100——那会让下一阶段刚开头就显示满格
             _state["stages"][m.group(1)] = "done"
             _state["stage_label"] = STAGE_LABELS[m.group(1)]
+
+
+def _event(kind: str, payload: dict) -> None:
+    """消费 runner 的结构化事件。
+
+    以前界面状态完全靠正则解析日志（"^\\[1/185\\] P3 标题"），runner 改一句
+    文案就静默失效。事件是主通道，_log 里的正则只作为兜底保留。
+    """
+    with _lock:
+        if kind == "course":
+            _state["course_title"] = str(payload.get("title") or "")
+        elif kind == "episode_start":
+            _state["episode"] = {
+                "index": int(payload.get("index") or 0),
+                "total": int(payload.get("total") or 0),
+                "idx": int(payload.get("idx") or 0),
+                "title": str(payload.get("title") or ""),
+            }
+            _state["stages"] = {s: "pending" for s in STAGES}
+            _state["stage_percent"] = 0
+            _state["stage_label"] = ""
+        elif kind == "stage_done":
+            stage = str(payload.get("stage") or "")
+            if stage in STAGE_LABELS:
+                _state["stages"][stage] = "done"
+                _state["stage_label"] = STAGE_LABELS[stage]
 
 
 def _progress(frac: float, msg: str) -> None:
@@ -696,6 +744,7 @@ def grab(req: GrabReq) -> dict:
             timeout_s=timeout_s,
             force=req.force,
             should_stop=_cancel.is_set,
+            on_event=_event,
             log=_log,
             progress=_progress,
         )
@@ -753,7 +802,7 @@ def retry(req: RetryReq) -> dict:
         _log(f"重试 {len(idxs)} 个分集：{idxs}")
         run_course(
             cfg, url, only=idxs, should_stop=_cancel.is_set,
-            log=_log, progress=_progress,
+            on_event=_event, log=_log, progress=_progress,
         )
 
     try:

@@ -63,6 +63,8 @@ class Ctx:
     warned_no_subtitle: bool = False   # 字幕提示只打一次，避免重试时刷屏
     log: Callable[[str], None] = lambda _msg: None
     progress: Callable[[float, str], None] = lambda _f, _m: None
+    # 结构化事件：给界面用，不要去正则解析上面那些人类可读日志。
+    event: Callable[[str, dict], None] = lambda _kind, _payload: None
 
 
 def _cues_to_segments(cues: list[Cue], source: str) -> list[Segment]:

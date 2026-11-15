@@ -293,6 +293,15 @@ class Config(_Section):
         }
 
 
+def config_path(path: Path | str | None = None) -> Path:
+    """解析后的配置文件路径。
+
+    读配置的人常常需要按 (mtime, size) 做缓存，所以把"路径怎么找"暴露出来，
+    而不是让每个调用方自己猜默认文件名。
+    """
+    return _resolve_config_path(path)
+
+
 def _resolve_config_path(path: Path | str | None) -> Path:
     if path is not None:
         p = Path(path)

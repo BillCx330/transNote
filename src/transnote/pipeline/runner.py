@@ -189,6 +189,9 @@ def run_episode(
                 ran = _run_stage(ctx, stage, key, force=force_this)
                 if ran:
                     ctx.log(f"  [{stage}] 完成")
+                # 命中缓存的阶段也算"已完成"：界面要一次性把前面几步点亮，
+                # 而不是等它们真的重跑一遍。
+                ctx.event("stage_done", {"stage": stage, "idx": ep.idx, "ran": ran})
                 done.append(stage)
                 break
             except TransNoteError as e:
@@ -241,6 +244,7 @@ def run_course(
     jobs: int = 1,
     timeout_s: float = 0,
     should_stop: Callable[[], bool] | None = None,
+    on_event: Callable[[str, dict], None] | None = None,
     log: LogFn = lambda _m: None,
     progress: ProgressFn = lambda _f, _m: None,
 ) -> RunReport:
@@ -331,12 +335,24 @@ def run_course(
             with log_lock:
                 log(msg)
 
+        def emit(kind: str, payload: dict) -> None:
+            """结构化事件：界面据此更新进度，不必再正则解析日志文案。"""
+            if on_event is None:
+                return
+            try:
+                on_event(kind, payload)
+            except Exception:  # 界面回调出错不能影响流水线
+                pass
+
+        emit("course", {"title": course.title, "total": total, "course_id": course.id})
+
         def process(i: int, ep: Episode) -> EpisodeResult | None:
             if stop.is_set():
                 return None
             if should_stop and should_stop():
                 return None
             safe_log(f"[{i}/{total}] P{ep.idx} {ep.title}")
+            emit("episode_start", {"index": i, "total": total, "idx": ep.idx, "title": ep.title})
             ctx = Ctx(
                 cfg=cfg, db=db, store=store, client=client, course=course,
                 episode=ep, spec=spec,
@@ -344,6 +360,7 @@ def run_course(
                 force_extractive=no_llm,
                 log=safe_log,
                 progress=lambda f, m, _i=i: progress((_i - 1 + f) / total, m),
+                event=emit,
             )
             try:
                 res = run_episode(
@@ -354,6 +371,8 @@ def run_course(
                 res = EpisodeResult(ep.idx, ep.title, "failed", [], str(e))
             except Exception as e:  # 单集异常不能拖垮整条队列
                 res = EpisodeResult(ep.idx, ep.title, "failed", [], f"[INTERNAL] {type(e).__name__}: {e}")
+
+            emit("episode_end", {"idx": ep.idx, "status": res.status, "error": res.error})
 
             if res.error and any(c in res.error for c in ("AUTH_REQUIRED", "COOKIE_MISSING")):
                 stop.set()
@@ -369,7 +388,9 @@ def run_course(
 
         results: list[EpisodeResult] = []
         if jobs > 1:
-            safe_log(f"并发 {min(jobs, total)} 个 worker，单集超时 {timeout_s:.0f}s")
+            # timeout_s=0 表示"按视频时长自动"，别打成"单集超时 0s"
+            timeout_text = f"{timeout_s:.0f}s" if timeout_s > 0 else "自动（按视频时长）"
+            safe_log(f"并发 {min(jobs, total)} 个 worker，单集超时 {timeout_text}")
             with ThreadPoolExecutor(max_workers=jobs) as pool:
                 # 滚动窗口：一次只放 jobs 个任务在飞。
                 # 不能一次性 submit 全部——那样 AUTH 熔断时，已经入队的 180 集照样会跑废。
