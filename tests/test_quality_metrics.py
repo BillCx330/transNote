@@ -121,3 +121,55 @@ def test_analyze_handles_empty_inputs():
     r2 = analyze("## 1. 标题\n\n正文。", sections=[], segments=[])
     assert r2.sections == 1
     assert r2.missing_sections == []
+
+
+def test_ascii_word_fragments_are_not_keywords():
+    """英文被 ASR 听成陌生词时，不能把 CELINE 切成 CE/EL/LI 当关键词。"""
+    from transnote.summarize.quality import _top_terms
+
+    segs = [
+        _seg("a1", "微软公布了 CELINE 的模型 " * 8, 0),
+        _seg("a2", "CELINE 的功能 功能 将会 加入 加入", 10_000),
+    ]
+    terms = _top_terms(segs)
+    assert terms
+    assert not [t for t in terms if t.isascii()]
+
+
+def test_single_section_has_no_coverage_verdict():
+    """只有一节时覆盖率没有区分力，不能报 0% 假警报。"""
+    segs = [
+        _seg("a1", "这是一段很长的讲稿，讲了矩阵的秩和线性方程组的关系，也讲了怎么求基础解系。" * 3, 0),
+        _seg("a2", "接着讲特征值和特征向量，以及相似对角化的条件。" * 3, 10_000),
+    ]
+    sec = Section(id="s1", idx=1, title="全文", start_ms=0, end_ms=20_000,
+                  seg_ids=["a1", "a2"], source="view_point")
+    r = analyze("## 1. 别的完全不相关的内容\n\n随便写点东西。", sections=[sec], segments=segs)
+    assert r.coverage == 1.0
+    assert r.missing_sections == []
+
+
+def test_over_expansion_is_flagged():
+    """1 分钟新闻的转写 300 字、笔记 3000 字：多出来的是模型自己的知识。"""
+    segs = [_seg("a1", "微软发布了新功能" * 30, 0)]
+    note = "## 1. 背景\n\n" + ("这是模型补充的行业背景知识，原文并没有讲。" * 200)
+    r = analyze(note, segments=segs)
+    assert r.char_ratio > 3
+    assert any("补写过多" in w for w in r.warnings)
+
+
+def test_moderate_expansion_on_short_transcript_is_not_flagged():
+    """1 分钟讲稿写 2000 字属于结构化开销，不该天天报警。"""
+    segs = [_seg("a1", "微软发布了新功能" * 20, 0)]        # 160 字
+    note = "## 1. 概览\n\n" + ("结构化说明与步骤。" * 100)   # 约 900 字
+    r = analyze(note, segments=segs)
+    assert r.char_ratio > 3
+    assert not any("补写过多" in w for w in r.warnings)
+
+
+def test_frontmatter_is_not_counted_as_body():
+    """生成时算的是草稿、事后从 note.md 重算时带 frontmatter，两者必须一致。"""
+    body = "## 1. 标题\n\n" + "正文内容。" * 20
+    with_fm = "---\ntitle: x\ncoverage: 0.9\n---\n\n" + body
+    assert analyze(with_fm).chars == analyze(body).chars
+    assert analyze(with_fm).sections == analyze(body).sections

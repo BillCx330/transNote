@@ -84,6 +84,7 @@ class EpisodeProgress:
         self._stage: str | None = None
         self._stage_t0 = 0.0
         self._tick = 0.0
+        self._tick_at = 0.0
         self._done: list[str] = []
         self._elapsed: dict[str, float] = {}
         self._pct = 0.0
@@ -115,6 +116,7 @@ class EpisodeProgress:
         self._stage = stage
         self._stage_t0 = self._clock()
         self._tick = 0.0
+        self._tick_at = self._stage_t0
 
     def tick(self, fraction: float) -> None:
         """阶段内进度（0–1）。只接受前进，避免多线程回调抖动。"""
@@ -124,7 +126,12 @@ class EpisodeProgress:
             f = float(fraction)
         except (TypeError, ValueError):
             return
-        self._tick = max(self._tick, min(1.0, max(0.0, f)))
+        new_tick = max(self._tick, min(1.0, max(0.0, f)))
+        if new_tick > self._tick:
+            self._tick = new_tick
+            self._tick_at = self._clock()
+        elif self._tick_at <= 0:
+            self._tick_at = self._clock()
 
     def finish(self, stage: str, elapsed_s: float | None = None) -> None:
         if stage not in self._priors or stage in self._done:
@@ -149,13 +156,20 @@ class EpisodeProgress:
     def _in_stage(self) -> float:
         if self._stage is None:
             return 0.0
-        if self._tick > 0:
-            return self._tick
-        elapsed = max(0.0, self._clock() - self._stage_t0)
-        expected = self._priors.get(self._stage, 1.0)
-        # 渐近填充：3 倍预期时才到 95%，且封顶 0.97——永远走不到 100%，
-        # 真正的 100% 只由 finish() 给出。
-        return min(0.97, 1.0 - math.exp(-elapsed / max(1.0, expected)))
+        expected = max(1.0, self._priors.get(self._stage, 1.0))
+        now = self._clock()
+        elapsed = max(0.0, now - self._stage_t0)
+
+        if self._tick <= 0:
+            # 还没有任何里程碑：整体按时间渐近填充
+            return min(0.97, 1.0 - math.exp(-elapsed / expected))
+        # 有里程碑：从里程碑值出发，用同样的时间常数往 100% 缓动。
+        # 实跑发现整理阶段只在 0.15/0.45/0.86 三个点回调，一次撰写调用几十秒，
+        # 若"有里程碑就只认里程碑"，进度条会在 45% 冻住 40 秒——正是要修的病。
+        since = max(0.0, now - self._tick_at)
+        ramp = self._tick + (1.0 - self._tick) * (1.0 - math.exp(-since / expected))
+        # 缓动封顶 0.97；显式 tick 报到 1.0 就认 100（阶段其实已写完，只差收尾）
+        return max(self._tick, min(0.97, ramp))
 
     def percent(self) -> float:
         total = sum(self._priors.values()) or 1.0

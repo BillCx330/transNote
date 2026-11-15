@@ -25,6 +25,9 @@ from ..domain.models import Section, Segment
 # 中文没有分词，用"字符二元组"当关键词近似：够用来判断"这个词有没有出现过"
 _PUNCT = re.compile(r"[\s，。！？、；：\"'“”‘’（）()\[\]【】《》…—·,.!?;:/\\|*#`~$^&+=<>-]+")
 _EMOJI = re.compile("[\U0001f300-\U0001faff\u2600-\u27bf\u2b00-\u2bff]")
+# 纯 ASCII 的二元组是英文单词碎片（CELINE → CE/EL/LI/IN/NE），当关键词会让
+# 覆盖率归零：实跑里 1 分钟新闻把 Copilot 听成 CELINE，笔记写 Copilot 就全不命中。
+_ASCII2 = re.compile(r"^[A-Za-z]{2}$")
 _STOP = {
     "我们", "你们", "他们", "这个", "那个", "什么", "就是", "然后", "所以", "因为",
     "可以", "一个", "没有", "这样", "那么", "如果", "还是", "已经", "但是", "而且",
@@ -88,6 +91,19 @@ def _jaccard(a: set[str], b: set[str]) -> float:
     return len(a & b) / len(a | b)
 
 
+def _strip_frontmatter(md: str) -> str:
+    """落盘的 note.md 带 YAML frontmatter；它不计入正文指标。
+
+    不加这一步，"生成时算一遍、事后从磁盘重算一遍"会得到两个数字
+    （实测差 380 字，正好是 frontmatter 的长度）。
+    """
+    if md.startswith("---"):
+        end = md.find("\n---", 3)
+        if end != -1:
+            return md[end + 4 :].lstrip("\n")
+    return md
+
+
 def _body(md: str) -> str:
     """去掉围栏代码块：代码里的重复不该算"正文重复"。"""
     out: list[str] = []
@@ -142,14 +158,18 @@ def _top_terms(segments: list[Segment], limit: int = 10) -> list[str]:
         for g in _bigrams(seg.text):
             freq[g] = freq.get(g, 0) + 1
     # 至少在 2 段里出现，避免把口癖当关键词；再排掉高频虚词
-    terms = {
-        g for g, n in freq.items()
-        if n >= 2 and g not in _STOP and len(g) == 2 and not (set(g) & _FUNC_CHARS)
-    }
+    def _ok(g: str, *, strict: bool) -> bool:
+        if len(g) != 2 or _ASCII2.match(g) or g in _STOP:
+            return False
+        if strict and (set(g) & _FUNC_CHARS):
+            return False
+        return True
+
+    terms = {g for g, n in freq.items() if n >= 2 and _ok(g, strict=True)}
     if not terms:
-        terms = {g for g in freq if len(g) == 2 and not (set(g) & _FUNC_CHARS)}
+        terms = {g for g in freq if _ok(g, strict=True)}
     if not terms:
-        terms = {g for g in freq if len(g) == 2}
+        terms = {g for g in freq if _ok(g, strict=False)}
     ranked = sorted(terms, key=lambda g: (-freq[g], g))
     # "相似 / 似相"这类互为倒序的碎片只留一个，否则同一个词会被扣两次分
     out: list[str] = []
@@ -195,6 +215,10 @@ def _coverage(md: str, sections: list[Section], segments: list[Segment]) -> tupl
             missing.append(sec.title)
     if not considered:
         return 1.0, []
+    # 只有一个章节时，"覆盖率"没有区分力：要么整篇都在，要么整篇都不在。
+    # 这种情况直接报 1.0（未知），别给用户一个 0% 的假警报。
+    if considered < 2:
+        return 1.0, []
     return covered / considered, missing
 
 
@@ -206,7 +230,7 @@ def analyze(
     plan_sections: int = 0,
 ) -> QualityReport:
     """算一份质量报告。纯函数，不联网、不调用模型。"""
-    md = markdown or ""
+    md = _strip_frontmatter(markdown or "")
     body = _body(md)
     lines = body.splitlines()
     h2 = [ln for ln in lines if ln.startswith("## ")]
@@ -237,6 +261,10 @@ def analyze(
         report.warnings.append(f"疑似复述 {report.duplicate_ratio * 100:.0f}%")
     if transcript_chars and report.char_ratio < 0.12:
         report.warnings.append(f"篇幅偏短（笔记/转写 {report.char_ratio * 100:.0f}%）")
+    # 短转写的结构开销（标题、表格、列表）本来占比就高，光看倍数会天天报警。
+    # 用"3 倍 + 1500 字"兜底：1 分钟新闻写 2200 字不报，写到 5000 字才报。
+    if transcript_chars and report.chars > transcript_chars * 3 + 1500:
+        report.warnings.append(f"疑似补写过多（笔记是转写的 {report.char_ratio:.1f} 倍）")
     if report.missing_sections:
         report.warnings.append(f"疑似漏写：{'、'.join(report.missing_sections[:3])}")
     return report

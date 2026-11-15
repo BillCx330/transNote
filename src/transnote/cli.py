@@ -589,29 +589,30 @@ def quality(
         console.print_json(_json.dumps({"course": row["title"], "episodes": items}, ensure_ascii=False))
         return
 
-    t = Table(box=None, padding=(0, 2))
-    t.add_column("P", style="cyan", justify="right")
-    t.add_column("标题")
-    t.add_column("字数", justify="right")
-    t.add_column("节", justify="right")
-    t.add_column("覆盖", justify="right")
-    t.add_column("重复", justify="right")
-    t.add_column("emoji", justify="right")
-    t.add_column("自评", justify="right")
-    t.add_column("提示", style="dim")
+    # 列多、中文标题长：固定不换行 + 省略号，否则窄终端会把表格挤成碎片
+    t = Table(box=None, padding=(0, 1), expand=False)
+    t.add_column("P", style="cyan", justify="right", no_wrap=True)
+    t.add_column("标题", no_wrap=True, max_width=14, overflow="ellipsis")
+    t.add_column("字数", justify="right", no_wrap=True)
+    t.add_column("节", justify="right", no_wrap=True)
+    t.add_column("覆盖", justify="right", no_wrap=True)
+    t.add_column("重复", justify="right", no_wrap=True)
+    t.add_column("自评", justify="right", no_wrap=True)
+    t.add_column("提示", style="dim", no_wrap=True, max_width=20, overflow="ellipsis")
     for it in items:
         cov = it["coverage"]
         dup = it["dup"]
+        score = it["score"]
         t.add_row(
             str(it["idx"]),
-            (it["title"] or "-")[:18],
+            it["title"] or "-",
             str(it["chars"]),
             "-" if it["sections"] is None else str(it["sections"]),
             "-" if cov is None else f"{cov * 100:.0f}%",
             "-" if dup is None else f"{dup * 100:.0f}%",
-            "-" if it["emoji"] is None else str(it["emoji"]),
-            "-" if it["score"] is None else str(it["score"]),
-            "；".join(it["warnings"][:2])[:40],
+            # 0 分 = 这集没跑审校（draft 档），不是"质量为零"
+            "-" if not score else str(score),
+            "；".join(it["warnings"][:2]),
         )
     console.print(t)
 
@@ -619,12 +620,12 @@ def quality(
     if scanned:
         avg_cov = sum(float(i["coverage"] or 0) for i in scanned) / len(scanned)
         avg_dup = sum(float(i["dup"] or 0) for i in scanned) / len(scanned)
-        scored = [i for i in items if isinstance(i["score"], (int, float)) and i["score"]]
+        scored = [i for i in items if isinstance(i["score"], (int, float)) and i["score"]]  # noqa: E501
         avg_score = sum(float(i["score"]) for i in scored) / len(scored) if scored else 0
-        console.print(
-            f"\n[bold]均值[/bold]：覆盖 {avg_cov * 100:.0f}% · 重复 {avg_dup * 100:.0f}%"
-            f" · 自评 {avg_score:.0f} · 样本 {len(scanned)} 集"
-        )
+        parts = [f"覆盖 {avg_cov * 100:.0f}%", f"重复 {avg_dup * 100:.0f}%"]
+        if scored:
+            parts.append(f"自评 {avg_score:.0f}")
+        console.print(f"\n[bold]均值[/bold]：{' · '.join(parts)} · 样本 {len(scanned)} 集")
         console.print(
             "[dim]对比方法：改提示词前先 --json 存一份，重跑同样几集后再跑一次，diff 这两个文件。[/dim]"
         )

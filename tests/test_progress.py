@@ -160,3 +160,26 @@ def test_zero_duration_is_handled():
     p = EpisodeProgress(priors, clock=Clock())
     p.start()
     assert p.percent() == pytest.approx(0.0)
+
+
+def test_milestone_does_not_stop_the_clock():
+    """实跑发现：拿到 0.45 的里程碑后，进度条在 45% 冻了 40 秒。
+
+    阶段内比例必须是 max(里程碑, 时间缓动)，不能"有里程碑就只认里程碑"。
+    """
+    clock = Clock()
+    p = _progress(clock, duration_ms=60_000)      # summarize 先验约 46s
+    p.start()
+    p.enter("summarize")
+    p.tick(0.45)
+    at_tick = p.snapshot()["stage_percent"]
+
+    clock.advance(20)
+    later = p.snapshot()["stage_percent"]
+    clock.advance(40)
+    much_later = p.snapshot()["stage_percent"]
+
+    assert at_tick == 45.0
+    assert later > at_tick
+    assert much_later > later
+    assert much_later < 100.0        # 没结束就不能到 100
