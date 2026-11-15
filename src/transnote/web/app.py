@@ -65,8 +65,8 @@ STAGE_LABELS = {
     "transcribe": "转写",
     "normalize": "清洗",
     "segment": "分章",
-    "summarize": "整理",
     "frames": "取帧",
+    "summarize": "整理",
     "render": "渲染",
 }
 if list(STAGE_LABELS) != STAGES:

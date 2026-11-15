@@ -15,12 +15,22 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from ..errors import ErrorCode, FatalError
+from ..errors import ErrorCode, FatalError, TransNoteError
 
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 # 实测服务端接受 64k；设 32k 留余量。max_tokens 只是上限，不写那么多就不花那份钱，
 # 所以宁可给宽——预算给窄导致的截断/重试，反而更贵。
 _MAX_TOKENS_CEILING = 32000
+
+
+class ToolsUnsupported(RuntimeError):
+    """服务端/模型不支持 function calling。调用方应退回非工具方案。"""
+
+
+@dataclass
+class ToolReply:
+    message: dict
+    finish_reason: str = ""
 
 
 @dataclass
@@ -129,6 +139,42 @@ class LlmClient:
                 self.usage.retries += 1
                 time.sleep(2 ** attempt)
         raise FatalError(ErrorCode.LLM_FAILED, f"{type(last).__name__}: {last}") from last
+
+    def chat_tools(
+        self,
+        messages: list[dict],
+        tools: list[dict],
+        *,
+        tool_choice: str = "auto",
+        max_tokens: int = 2500,
+        model: str | None = None,
+    ) -> ToolReply:
+        """原生 function calling。返回的 message 里可能带 tool_calls。
+
+        服务端不认 tools（400 且文案提到 tool/function）时抛 ToolsUnsupported，
+        让调用方降级到确定性方案；其它错误照常抛。
+        """
+        payload = {
+            "model": model or self.model,
+            "messages": messages,
+            "tools": tools,
+            "tool_choice": tool_choice,
+            "temperature": self.temperature,
+            "max_tokens": max_tokens,
+        }
+        try:
+            data = self._post(payload)
+        except TransNoteError as e:
+            text = str(e).lower()
+            if "tool" in text or "function" in text:
+                raise ToolsUnsupported(str(e)) from e
+            raise
+        self._charge(data)
+        choice = (data.get("choices") or [{}])[0]
+        return ToolReply(
+            message=choice.get("message") or {},
+            finish_reason=str(choice.get("finish_reason") or ""),
+        )
 
     @staticmethod
     def _extract_json(text: str) -> dict:

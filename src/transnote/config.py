@@ -153,7 +153,7 @@ class LlmConfig(_Section):
     temperature: float = 0.3
     timeout_s: int = 120
     max_transcript_chars: int = 40000  # 超过这个长度才分段撰写
-    prompt_version: int = 24
+    prompt_version: int = 25
 
     @property
     def api_key(self) -> str | None:
@@ -169,7 +169,11 @@ class LlmConfig(_Section):
 
 class FramesConfig(_Section):
     enabled: bool = False
-    max_per_episode: int = 6
+    # agent：模型自己决定看哪一帧（工具循环）；keywords：旧的固定词表。
+    # 模型不支持 tool calling 或调用失败时，agent 会自动退回 keywords。
+    mode: Literal["agent", "keywords"] = "agent"
+    max_per_episode: int = Field(default=6, ge=1, le=60)   # 同时是 agent 的取帧预算
+    agent_max_steps: int = Field(default=8, ge=1, le=24)  # 循环轮数上限
     vision_max_tokens: int = 5000  # 思考型模型会先烧推理 token，给小了正文为空
     min_gap_ms: int = 8000
     width: int = 800
@@ -275,7 +279,9 @@ class Config(_Section):
             },
             "frames": {
                 "enabled": self.frames.enabled,
+                "mode": self.frames.mode,
                 "max": self.frames.max_per_episode,
+                "agent_steps": self.frames.agent_max_steps,
                 "min_gap_ms": self.frames.min_gap_ms,
                 "width": self.frames.width,
                 "quality": self.frames.jpeg_quality,
@@ -285,6 +291,8 @@ class Config(_Section):
             "summarize": {
                 "enabled": self.llm.enabled,
                 "model": self.llm.model,
+                # 正文会引用画面文字，开关/模式变了要重写
+                "frames": [self.frames.enabled, self.frames.mode],
                 "prompt_version": self.llm.prompt_version,
                 "max_transcript_chars": self.llm.max_transcript_chars,
                 "review_rounds": spec.review_rounds,

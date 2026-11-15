@@ -6,10 +6,13 @@
 
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from ..domain.models import Section, Segment
+from ..llm.agent import Tool, ToolsUnsupported, run_agent
 
 # 强线索：基本一定伴随画面
 _STRONG = re.compile(
@@ -26,13 +29,17 @@ class FrameRequest:
     section_idx: int
     section_title: str
     cue: str
+    reason: str = ""   # agent 模式：模型说明"这帧补了什么"，keyword 模式为空
 
 
-def _section_of(sections: list[Section], at_ms: int) -> Section | None:
+def section_at(sections: list[Section], at_ms: int) -> Section | None:
     for sec in sections:
         if sec.start_ms <= at_ms < sec.end_ms:
             return sec
     return sections[-1] if sections else None
+
+
+_section_of = section_at
 
 
 def pick_frame_requests(
@@ -83,3 +90,208 @@ def pick_frame_requests(
     n = len(candidates)
     picked = [candidates[round(i * (n - 1) / (max_frames - 1))] for i in range(max_frames)]
     return sorted({c.at_ms: c for c in picked}.values(), key=lambda x: x.at_ms)
+
+
+# ---------------------------------------------------------------- agent 模式
+# 固定词表的问题很实在：讲者说"大家注意这个地方"就漏，"代码解释器"里的"代码"
+# 又会误触发。改成让模型自己读转写、自己决定看哪一帧，看完画面文字再收尾。
+
+FRAME_AGENT_SYSTEM = """你是课程视频的编辑助手，负责判断"哪些地方必须看画面才能理解"。
+
+你手里只有转写文字（用 read_transcript 读）和章节大纲，没有视频。
+- 文字里说不清、需要确认画面到底是什么的（公式推导、代码、表格、图表、界面、
+  演示步骤、讲者指着某个东西讲），调用 grab_frame。
+- 只靠文字就能理解的（观点、故事、结论、闲聊），不要取帧。
+
+每取一帧都要花钱和时间，上限 {max_frames} 帧。判断标准是"这帧能补上文字里缺的信息"，
+不是"这帧可能有内容"。范围没读全就先读，别猜时间点。
+
+结束（不再取帧）时，只输出一个 JSON，不要写别的：
+{{"frames": [{{"at_ms": 12345, "reason": "画面里是什么、补上了哪条文字里没有的信息"}}],
+ "skipped": "一句话说明为什么没取或为什么只取这些"}}
+"""
+
+
+def _ts(ms: int) -> str:
+    total = max(0, int(ms)) // 1000
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def _section_outline(sections: list[Section]) -> str:
+    if not sections:
+        return "（没有章节信息）"
+    return "\n".join(
+        f"- 第{sec.idx}节 {_ts(sec.start_ms)}–{_ts(sec.end_ms)} {sec.title}"
+        for sec in sections
+    )
+
+
+def _transcript_lines(segments: list[Segment], from_ms: int, to_ms: int, limit: int = 6000) -> str:
+    picked: list[str] = []
+    used = 0
+    truncated = False
+    for seg in segments:
+        if "noise" in seg.flags:
+            continue
+        if seg.end_ms <= from_ms:
+            continue
+        if to_ms and seg.start_ms >= to_ms:
+            break
+        line = f"[{_ts(seg.start_ms)}] {(seg.text or '').strip()}"
+        if used + len(line) > limit:
+            truncated = True
+            break
+        picked.append(line)
+        used += len(line) + 1
+    if not picked:
+        return "（这个时间段没有内容）"
+    body = "\n".join(picked)
+    if truncated:
+        body += "\n…（这一段还没显示完，缩小 from_ms/to_ms 再读）"
+    return body
+
+
+def agent_frame_plan(
+    client,
+    *,
+    course: str,
+    episode: str,
+    segments: list[Segment],
+    sections: list[Section],
+    duration_ms: int,
+    grab: Callable[..., str],
+    max_frames: int = 6,
+    min_gap_ms: int = 8000,
+    max_steps: int = 8,
+    log: Callable[[str], None] | None = None,
+) -> list[FrameRequest] | None:
+    """让模型自己决定看哪几帧。返回 None 表示"这次用不了 agent"，调用方回退词表。
+
+    `grab(at_ms, reason) -> 画面文字`：取帧 + 视觉转写由调用方注入（stage 层负责
+    ffmpeg / 视觉模型），所以这里可以离线测。
+    """
+    say = log or (lambda _m: None)
+    if not segments or max_frames <= 0:
+        return []
+
+    gap = max(2000, int(min_gap_ms))
+    grabbed: dict[int, tuple[int, str, str]] = {}   # bucket -> (at_ms, caption, reason)
+    order: list[int] = []
+
+    def _read(from_ms: int = 0, to_ms: int = 0) -> str:
+        return _transcript_lines(segments, int(from_ms), int(to_ms))
+
+    def _grab(at_ms: int, reason: str = "") -> str:
+        at = max(0, min(int(at_ms), max(0, duration_ms - 500)))
+        bucket = at // gap
+        if bucket in grabbed:
+            return f"这一带已经取过（{_ts(grabbed[bucket][0])}）：{grabbed[bucket][1][:400]}"
+        if len(grabbed) >= max_frames:
+            return f"ERROR: 已达取帧上限 {max_frames}，请直接用现有画面信息收尾。"
+        try:
+            caption = str(grab(at, reason))
+        except Exception as e:  # 取帧失败当作工具错误反馈给模型
+            return f"ERROR: 取帧失败（{type(e).__name__}: {e}）"
+        grabbed[bucket] = (at, caption, reason)
+        order.append(bucket)
+        return caption or "（画面没有可读信息）"
+
+    tools = [
+        Tool(
+            name="read_transcript",
+            description="读取指定时间段的转写（毫秒）。from_ms=0,to_ms=0 表示整段。",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "from_ms": {"type": "integer", "description": "起始毫秒，含"},
+                    "to_ms": {"type": "integer", "description": "结束毫秒，不含；0 表示到结尾"},
+                },
+            },
+            handler=_read,
+        ),
+        Tool(
+            name="grab_frame",
+            description="截取指定时刻的画面并返回画面上的文字（公式/代码/表格/界面）。",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "at_ms": {"type": "integer", "description": "毫秒时间戳"},
+                    "reason": {"type": "string", "description": "为什么需要看这一帧"},
+                },
+                "required": ["at_ms"],
+            },
+            handler=_grab,
+        ),
+    ]
+
+    user = (
+        f"课程：{course}\n本讲：{episode}\n时长：{_ts(duration_ms)}\n\n"
+        f"章节大纲：\n{_section_outline(sections)}\n\n"
+        "先用 read_transcript 读转写（可以按时间段读），需要确认画面时调用 grab_frame，"
+        "最后按约定的 JSON 收尾。"
+    )
+    try:
+        result = run_agent(
+            client,
+            system=FRAME_AGENT_SYSTEM.format(max_frames=max_frames),
+            user=user,
+            tools=tools,
+            max_steps=max_steps,
+            max_tool_calls=max_frames + 4,   # 读转写多给几次，取帧上限单独卡
+            max_tokens=2000,
+            log=say,
+        )
+    except ToolsUnsupported as e:
+        say(f"  模型不支持工具调用，改用关键词规则：{e}")
+        return None
+
+    if not grabbed:
+        if result.text:
+            say(f"  模型判断不需要看画面：{result.text[:80]}")
+            return []
+        return None
+
+    chosen: list[int] = []
+    try:
+        data = _json_block(result.text)
+        for item in data.get("frames") or []:
+            at = int(item.get("at_ms") or -1)
+            bucket = at // gap
+            if bucket in grabbed and bucket not in chosen:
+                chosen.append(bucket)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        say("  收尾 JSON 解析失败，按实际取过的帧处理")
+
+    # 模型取了帧但没在收尾里列出来：以"取过"为准（它当时认为需要看）
+    if not chosen:
+        chosen = list(order)
+    chosen.sort(key=lambda b: grabbed[b][0])
+
+    out: list[FrameRequest] = []
+    for bucket in chosen:
+        at, caption, reason = grabbed[bucket]
+        sec = _section_of(sections, at)
+        cue = reason or "模型判断需要看画面"
+        out.append(
+            FrameRequest(
+                at_ms=at,
+                section_idx=sec.idx if sec else 0,
+                section_title=sec.title if sec else "",
+                cue=cue,
+                reason=reason or caption[:120],
+            )
+        )
+    say(f"  模型取了 {len(out)} 帧（上限 {max_frames}）")
+    return out
+
+
+def _json_block(text: str) -> dict:
+    t = text.strip()
+    t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t, flags=re.MULTILINE)
+    start, end = t.find("{"), t.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("没有 JSON")
+    obj = json.loads(t[start : end + 1])
+    if not isinstance(obj, dict):
+        raise ValueError("JSON 不是对象")
+    return obj

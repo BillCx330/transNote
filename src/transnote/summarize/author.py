@@ -100,7 +100,7 @@ WRITE_PROMPT = """按下面的结构，把这一讲写成一份可以独立阅�
 本讲：{episode}
 类型：{type_label}
 学完应该能做到：{goal}
-
+{visual_block}
 结构：
 {plan_lines}
 
@@ -149,7 +149,7 @@ PART_PROMPT = """这是同一讲课程的第 {idx}/{total} 部分。请把这一
 本讲：{episode}
 整讲的结构（供你保持一致，不要重复其他部分的内容）：
 {plan_lines}
-{written_block}
+{written_block}{visual_block}
 写作要求：
 {type_guide}
 - 从 ## 开始，不要写一级标题
@@ -326,6 +326,23 @@ def _sample_for_plan(segs: list[Segment], max_chars: int) -> list[Segment]:
     return out
 
 
+def _visual_block(visual: str) -> str:
+    """把截图里读到的文字交给写作者。
+
+    转写常把产品名/符号听错（实跑里 Copilot 被听成 CELINE、GPT-4 Turbo 成了
+    GB14top），画面是唯一能校准的地方，而且必须明确"以画面为准"。
+    """
+    text = (visual or "").strip()
+    if not text:
+        return ""
+    return (
+        "\n画面信息（从视频截图提取，用来纠正转写里听错的产品名/公式/代码；"
+        "与转写冲突时以画面为准，但只在相关小节引用，不要整段照抄）：\n"
+        + text[:2400]
+        + "\n"
+    )
+
+
 def _headings(md: str) -> list[str]:
     return [
         re.sub(r"^##\s+\d+[.、]\s*", "", ln).strip()
@@ -350,7 +367,9 @@ def plan_note(client, course: str, episode: str, segs: list[Segment]) -> NotePla
     return plan
 
 
-def write_note(client, course: str, episode: str, plan: NotePlan, segs: list[Segment]) -> str:
+def write_note(
+    client, course: str, episode: str, plan: NotePlan, segs: list[Segment], *, visual: str = ""
+) -> str:
     md = client.chat_markdown(
         SYSTEM,
         WRITE_PROMPT.format(
@@ -360,6 +379,7 @@ def write_note(client, course: str, episode: str, plan: NotePlan, segs: list[Seg
             goal=plan.learner_goal or "掌握这一讲的知识点",
             plan_lines=_plan_lines(plan),
             type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
+            visual_block=_visual_block(visual),
             lines=_fmt(segs),
         ),
         max_tokens=16000,
@@ -369,7 +389,7 @@ def write_note(client, course: str, episode: str, plan: NotePlan, segs: list[Seg
 
 def write_part(
     client, course: str, episode: str, plan: NotePlan, segs: list[Segment],
-    idx: int, total: int, *, already: list[str] | None = None,
+    idx: int, total: int, *, already: list[str] | None = None, visual: str = "",
 ) -> str:
     written_block = ""
     if already:
@@ -388,6 +408,7 @@ def write_part(
             plan_lines=_plan_lines(plan),
             type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
             written_block=written_block,
+            visual_block=_visual_block(visual),
             lines=_fmt(segs),
         ),
         max_tokens=12000,
@@ -524,6 +545,7 @@ def author_note(
     quality_threshold: int = 80,
     max_chars: int = PLAN_MAX_CHARS,
     sections: list | None = None,
+    visual: str = "",
     log=None,
     on_progress=None,
 ) -> NoteSummary:
@@ -542,7 +564,7 @@ def author_note(
 
         if on_progress:
             on_progress(0.45, "撰写正文")
-        draft = write_note(client, course, episode, plan, usable)
+        draft = write_note(client, course, episode, plan, usable, visual=visual)
     else:
         units = _units_by_sections(usable, sections or [], max(2000, max_chars // 2))
         _say(f"  转写较长（{total_chars} 字），分 {len(units)} 段撰写")
@@ -557,7 +579,7 @@ def author_note(
                 on_progress(frac, f"撰写第 {i}/{len(units)} 段")
             part = write_part(
                 client, course, episode, plan, unit, i, len(units),
-                already=written[-8:],
+                already=written[-8:], visual=visual,
             )
             parts.append(part)
             written.extend(_headings(part))

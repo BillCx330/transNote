@@ -344,3 +344,24 @@ def test_author_note_records_quality_metrics():
     assert isinstance(q, dict)
     assert q["sections"] >= 1
     assert "coverage" in q and "duplicate_ratio" in q
+
+
+def test_visual_context_reaches_the_writer():
+    """画面文字要进写作提示词：转写把 Copilot 听成 CELINE 时，只有画面能校准。"""
+    client = FakeClient(draft=DRAFT)
+    author_note(
+        client, "c", "e", _segs(), max_review_rounds=0,
+        visual="[00:06] 画面显示 Copilot、GPT-4 Turbo、DALL·E 3；未见 GB14top",
+    )
+    writes = [u for u in client.md_users if "结构：" in u]
+    assert writes
+    assert "画面信息" in writes[0]
+    assert "GPT-4 Turbo" in writes[0]
+    assert "以画面为准" in writes[0]
+
+
+def test_no_visual_block_when_frames_disabled():
+    client = FakeClient(draft=DRAFT)
+    author_note(client, "c", "e", _segs(), max_review_rounds=0)
+    writes = [u for u in client.md_users if "结构：" in u]
+    assert writes and "画面信息" not in writes[0]

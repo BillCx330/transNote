@@ -70,14 +70,16 @@ llm:
   temperature: 0.3
   timeout_s: 120
   max_transcript_chars: 40000  # 转写超过这个长度才分段撰写（约 3 小时课程）
-  prompt_version: 24           # 改提示词时递增，会自动重跑笔记
+  prompt_version: 25           # 改提示词时递增，会自动重跑笔记
 
 # 按需截图（P1）。默认关闭，网页高级选项或 --frames 可临时开启。
 # max_per_episode 是单集上限；视觉模型是思考型，预算给小了会只返回空正文。
 frames:
   enabled: false
+  mode: agent              # agent：模型自己决定看哪帧；keywords：固定词表（词表模式已不推荐）
+  agent_max_steps: 8       # 工具循环上限；每轮一次模型调用
   vision_max_tokens: 5000
-  max_per_episode: 12
-  min_gap_ms: 8000
+  max_per_episode: 12      # 同时是 agent 的取帧预算
+  min_gap_ms: 8000         # 同一时间带只取一帧
   width: 800
   jpeg_quality: 3
