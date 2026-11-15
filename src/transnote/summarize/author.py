@@ -475,7 +475,9 @@ def author_note(
         _say(f"  转写较长（{total_chars} 字），分 {len(units)} 段撰写")
         if on_progress:
             on_progress(0.1, "规划结构")
-        plan = plan_note(client, course, episode, usable[: len(usable) // 4])
+        # 只用前四分之一做规划：够判断结构，又不至于让提示词爆掉。
+        # 但段数很少（长句、整段）时 len//4 会等于 0，切片成空 → 模型只能瞎猜结构。
+        plan = plan_note(client, course, episode, usable[: max(1, len(usable) // 4)])
         parts = []
         for i, unit in enumerate(units, start=1):
             if on_progress:

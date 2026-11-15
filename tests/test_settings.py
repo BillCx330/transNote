@@ -72,3 +72,19 @@ def test_parse_cookie_header_with_prefix() -> None:
     c = parse_cookie_input("Cookie: SESSDATA=abc12345; bili_jct=jj")
     assert c["SESSDATA"] == "abc12345"
     assert c["bili_jct"] == "jj"
+
+
+def test_course_id_is_rejected_when_it_could_escape_the_data_dir() -> None:
+    """course_id 会被拼进产物路径，必须挡住 ../ 这类输入。"""
+    from fastapi.testclient import TestClient
+
+    import transnote.web.app as web_app
+
+    with TestClient(web_app.app) as client:
+        for path, params in [
+            ("/api/note", {"course_id": "../../secrets", "idx": 1}),
+            ("/api/frame", {"course_id": "..", "idx": 1, "name": "frame_01.jpg"}),
+            ("/api/episodes", {"course_id": "a/../../b"}),
+        ]:
+            r = client.get(path, params=params)
+            assert r.status_code == 400, (path, r.status_code)

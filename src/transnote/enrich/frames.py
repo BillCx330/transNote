@@ -74,6 +74,11 @@ def pick_frame_requests(
     if len(candidates) <= max_frames:
         return candidates
 
+    # 上限为 1 时只有"取第一个"这一种含义：直接返回，别走下面的均分公式
+    # （那个公式要除以 max_frames-1，为 1 时会除零）
+    if max_frames <= 1:
+        return [candidates[0]]
+
     # 均匀抽样，避免前面的“如图”把 6 个名额全占了
     n = len(candidates)
     picked = [candidates[round(i * (n - 1) / (max_frames - 1))] for i in range(max_frames)]

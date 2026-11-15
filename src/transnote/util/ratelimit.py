@@ -20,6 +20,10 @@ class RateLimiter:
 
     def acquire(self) -> float:
         """阻塞直到拿到一个令牌，返回实际等待秒数。"""
+        if self.min_interval <= 0:
+            # min_interval_ms=0 是合法配置（= 不限速）。不做这个短路，
+            # 下面的 elapsed / self.min_interval 会直接除零。
+            return 0.0
         with self._lock:
             now = time.monotonic()
             elapsed = now - self._last

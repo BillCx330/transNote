@@ -36,6 +36,19 @@ def test_pick_frame_requests_dedupes_and_caps() -> None:
     assert out[0].at_ms < out[1].at_ms
 
 
+def test_pick_frame_requests_single_slot() -> None:
+    """上限为 1 时只取第一个，不能因为均分公式除零。"""
+    segs = [
+        _seg(1, "大家看这张图", 1_000),
+        _seg(2, "这段代码要注意", 20_000),
+        _seg(3, "我们看公式", 40_000),
+    ]
+    secs = [Section(id="s1", idx=1, title="第一章", start_ms=0, end_ms=60_000)]
+    out = pick_frame_requests(segs, secs, max_frames=1, min_gap_ms=8000)
+    assert len(out) == 1
+    assert out[0].at_ms == segs[0].start_ms + 1500
+
+
 def test_render_includes_frame_section() -> None:
     course, ep, doc, segs, secs, cfg, summary = _build(timestamps=False)
     md = render_note(

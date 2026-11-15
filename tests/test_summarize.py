@@ -58,11 +58,13 @@ class FakeClient:
         self.usage = Usage()
         self.json_calls = 0
         self.md_calls = 0
+        self.plan_user = ""
 
     def chat_json(self, system: str, user: str, *, max_tokens: int = 3000) -> dict:
         self.usage.calls += 1
         self.json_calls += 1
         if PLAN_PROMPT_MARK in user:
+            self.plan_user = user
             if self.plan_fail:
                 raise RuntimeError("plan boom")
             return self.plan
@@ -191,6 +193,18 @@ def test_long_transcript_uses_parts_and_merge():
     summary = author_note(client, "c", "e", segs, max_review_rounds=0, max_chars=3000)
     assert client.md_calls >= 3                       # 多段撰写 + 合并
     assert "## 1." in summary.markdown
+
+
+def test_plan_gets_content_when_segments_are_few_but_long():
+    """段数少、每段极长时，len//4 会等于 0——规划不能收到空转写。"""
+    segs = [
+        Segment(id=f"seg_{i:06d}", start_ms=i * 600_000, end_ms=i * 600_000 + 300_000,
+                text="这一讲讲的是元组的不可变性" * 200, source="asr")
+        for i in (1, 2)
+    ]
+    client = FakeClient(draft=DRAFT)
+    author_note(client, "c", "e", segs, max_review_rounds=0, max_chars=3000)
+    assert "元组的不可变性" in client.plan_user
 
 
 def test_extractive_fallback_builds_markdown():

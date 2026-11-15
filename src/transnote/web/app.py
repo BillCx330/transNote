@@ -34,6 +34,15 @@ _STATIC = Path(__file__).parent / "static"
 app = FastAPI(title="transNote", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=_STATIC), name="static")
 _LOCAL_ORIGIN = re.compile(r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$")
+# 课程 ID 只会是 bvid（BVxxx）或内部拼接 id。它会被拼进产物路径，
+# 所以必须挡住 "/"、"\"、".."——否则 /api/note?course_id=../../ 就能读任意文件。
+_COURSE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _safe_course_id(course_id: str) -> str:
+    if not _COURSE_ID.match(course_id or ""):
+        raise HTTPException(400, "课程 ID 不合法")
+    return course_id
 
 
 @app.middleware("http")
@@ -816,6 +825,7 @@ def episodes(course_id: str) -> list[dict]:
     """列出某个合集的全部单集，供界面点选预览。"""
     from ..store.db import Database
 
+    course_id = _safe_course_id(course_id)
     cfg = _cfg()
     db = Database(cfg.data_dir / "transnote.db")
     try:
@@ -839,6 +849,7 @@ def episodes(course_id: str) -> list[dict]:
 
 @app.get("/api/note", response_class=PlainTextResponse)
 def note(course_id: str, idx: int) -> str:
+    course_id = _safe_course_id(course_id)
     cfg = _cfg()
     p = cfg.data_dir / "courses" / course_id / "episodes" / f"p{idx:03d}" / "note.md"
     if not p.is_file():
@@ -851,6 +862,7 @@ def export_docx(course_id: str) -> FileResponse:
     """把整个课程的笔记合并成一份 docx 下载。"""
     from ..render.markdown import course_folder_name
 
+    course_id = _safe_course_id(course_id)
     cfg = _cfg()
     rows = course_status(cfg)
     row = next((r for r in rows if r["course_id"] == course_id), None)
@@ -881,6 +893,7 @@ def export_docx(course_id: str) -> FileResponse:
 @app.get("/api/frame")
 def frame(course_id: str, idx: int, name: str) -> FileResponse:
     """笔记预览用：返回某一集的截图，拒绝路径穿越。"""
+    course_id = _safe_course_id(course_id)
     cfg = _cfg()
     if Path(name).name != name:
         raise HTTPException(400, "非法文件名")

@@ -245,193 +245,198 @@ def run_course(
         rate=RateLimiter(cfg.source.rate_limit.min_interval_ms, cfg.source.rate_limit.bucket_size),
     )
 
-    log(f"解析：{url}")
-    target = parse_target(url)
-    course = build_course(client, url, target)
-    if subtitle_file:
-        log(f"手动字幕：{subtitle_file}（只用于第 1 个处理的分集）")
-    log(f"课程：{course.title} ｜ {course.up_name} ｜ {len(course.pages)} 个分集 ｜ 结构 {course.structure}")
-
-    db.upsert_course(course)
-    episodes = _make_episodes(course)
-    for ep in episodes:
-        db.upsert_episode(ep)
-    stale = db.reset_stale_jobs()
-    if stale:
-        log(f"恢复：{stale} 个中断的任务已重置")
-
-    # URL 里带 ?p=N / ?cid=N 时默认只处理那一集。
-    # 否则用户粘贴 ?p=46 却触发 185 集全量，是灾难性的默认值。
-    if only is None and not all_pages:
-        if target.page:
-            only = [target.page]
-            log(f"链接指定了第 {target.page} 集，只处理这一集（要全量请加 --all）")
-        elif target.cid:
-            hit = [p.page for p in course.pages if p.cid == target.cid]
-            if hit:
-                only = [hit[0]]
-                log(f"链接的 cid={target.cid} 对应第 {hit[0]} 集，只处理这一集（要全量请加 --all）")
-            else:
-                log(f"⚠ 链接里的 cid={target.cid} 不在本合集分集列表中，将处理全部 {len(course.pages)} 集")
-        else:
-            # 链接没带集数：先看网页服务端渲染的当前集（无需登录，
-            # 分享链接的 share_session_id 等参数会让 B 站把分享时所在集写进 HTML）
-            cid, _title = resolve_cid_from_web(url)
-            hit = [p.page for p in course.pages if cid and p.cid == cid]
-            if hit:
-                only = [hit[0]]
-                log(f"链接未带分集参数，从网页定位到第 {hit[0]} 集（cid={cid}）")
-                log("  要处理全部：加 --all")
-            else:
-                # 退回观看历史（需 Cookie）
-                hist = client.history_for_bvid(course.bvid) if client.has_cookie else None
-                hit2 = [p.page for p in course.pages if hist and p.cid == hist.get("cid")]
-                if hit2:
-                    only = [hit2[0]]
-                    prog = hist.get("progress")
-                    where = f"（已看到 {int(prog or 0) // 60} 分）" if prog and prog > 0 else ""
-                    log(f"链接未带分集参数，按你的观看历史定位到第 {hit2[0]} 集{where}")
-                    log("  要处理全部：加 --all")
-                elif len(course.pages) > 1:
-                    log(
-                        f"⚠ 链接未带分集参数（?p= / ?cid=），将处理全部 {len(course.pages)} 集。"
-                        " 只想跑某一集：用 --p N"
-                    )
-
-    selected = episodes
-    if only:
-        wanted = set(only)
-        selected = [e for e in selected if e.idx in wanted]
-        if not selected:
-            raise TransNoteError(ErrorCode.CONFIG_INVALID, f"指定的分集不存在：{sorted(wanted)}")
-    if limit:
-        selected = selected[:limit]
-
-    spec = cfg.quality_spec
-    log(f"质量档位：{spec.label}（{spec.tagline}）")
-    log(f"开始处理 {len(selected)} 个分集\n")
-
-    report = RunReport(course=course)
-    total = len(selected)
-    log_lock = threading.Lock()
-    stop = threading.Event()
-
-    def safe_log(msg: str) -> None:
-        with log_lock:
-            log(msg)
-
-    def process(i: int, ep: Episode) -> EpisodeResult | None:
-        if stop.is_set():
-            return None
-        if should_stop and should_stop():
-            return None
-        safe_log(f"[{i}/{total}] P{ep.idx} {ep.title}")
-        ctx = Ctx(
-            cfg=cfg, db=db, store=store, client=client, course=course,
-            episode=ep, spec=spec,
-            subtitle_file=subtitle_file if (subtitle_file and i == 1) else None,
-            force_extractive=no_llm,
-            log=safe_log,
-            progress=lambda f, m, _i=i: progress((_i - 1 + f) / total, m),
-        )
-        try:
-            res = run_episode(
-                ctx, force=force, from_stage=from_stage, timeout_s=timeout_s,
-                should_stop=should_stop,
-            )
-        except TransNoteError as e:
-            res = EpisodeResult(ep.idx, ep.title, "failed", [], str(e))
-        except Exception as e:  # 单集异常不能拖垮整条队列
-            res = EpisodeResult(ep.idx, ep.title, "failed", [], f"[INTERNAL] {type(e).__name__}: {e}")
-
-        if res.error and any(c in res.error for c in ("AUTH_REQUIRED", "COOKIE_MISSING")):
-            stop.set()
-            safe_log("  ⚠ 登录态失效，暂停队列；更新 Cookie 后用 retry 继续，避免整批失败")
-        if res.status == "cancelled":
-            safe_log("  ‖ 已停止，本集产物保留，下次接着跑")
-        elif res.status == "failed":
-            safe_log("  ✗ 失败：" + res.error)
-        else:
-            safe_log("  ✓ 完成")
-        progress(i / total, f"完成 {i}/{total}")
-        return res
-
-    results: list[EpisodeResult] = []
-    if jobs > 1:
-        safe_log(f"并发 {min(jobs, total)} 个 worker，单集超时 {timeout_s:.0f}s")
-        with ThreadPoolExecutor(max_workers=jobs) as pool:
-            # 滚动窗口：一次只放 jobs 个任务在飞。
-            # 不能一次性 submit 全部——那样 AUTH 熔断时，已经入队的 180 集照样会跑废。
-            iterator = iter(enumerate(selected, start=1))
-            pending: set = set()
-            cancelled_logged = False
-
-            def submit_next() -> bool:
-                nonlocal cancelled_logged
-                if stop.is_set():
-                    return False
-                if should_stop and should_stop():
-                    if not cancelled_logged:
-                        safe_log("  已收到停止请求：不再提交新分集，等在跑的单集收尾")
-                        cancelled_logged = True
-                    return False
-                try:
-                    i, ep = next(iterator)
-                except StopIteration:
-                    return False
-                pending.add(pool.submit(process, i, ep))
-                return True
-
-            for _ in range(min(jobs, total)):
-                submit_next()
-            while pending:
-                done, pending = wait(pending, return_when=FIRST_COMPLETED)
-                for fut in done:
-                    r = fut.result()
-                    if r is not None:
-                        results.append(r)
-                while len(pending) < jobs and submit_next():
-                    pass
-    else:
-        for i, ep in enumerate(selected, start=1):
-            if should_stop and should_stop():
-                safe_log("  已收到停止请求：停止后续分集")
-                break
-            r = process(i, ep)
-            if r is not None:
-                results.append(r)
-    report.results = sorted(results, key=lambda r: r.idx)
-
-    # 课程目录：200P 跑完后没有目录等于没有索引
+    # 从这里到 return 的所有异常路径都必须关闭连接：Web 是常驻进程，
+    # 泄漏的连接会一直占着 sqlite 的文件锁，也会让 --p 写错这种小错
+    # 变成"库被占用"的怪现象。
     try:
-        from ..render.markdown import export_course_index, note_basename
+        log(f"解析：{url}")
+        target = parse_target(url)
+        course = build_course(client, url, target)
+        if subtitle_file:
+            log(f"手动字幕：{subtitle_file}（只用于第 1 个处理的分集）")
+        log(f"课程：{course.title} ｜ {course.up_name} ｜ {len(course.pages)} 个分集 ｜ 结构 {course.structure}")
 
-        rows = []
+        db.upsert_course(course)
+        episodes = _make_episodes(course)
         for ep in episodes:
-            note_md = store.path(course.id, ep.idx, "note.md")
-            if not note_md.is_file():
-                rows.append(
-                    {"idx": ep.idx, "title": ep.title, "done": False, "filename": note_basename(ep)}
-                )
-                continue
-            summ = store.read_json(course.id, ep.idx, "summary.json") or {}
-            rows.append(
-                {
-                    "idx": ep.idx,
-                    "title": ep.title,
-                    "done": True,
-                    "note_title": summ.get("note_title"),
-                    "learner_goal": summ.get("learner_goal"),
-                    "filename": note_basename(ep),
-                }
-            )
-        index_path = export_course_index(cfg, course, rows)
-        if index_path:
-            log(f"目录：{index_path}")
-    except Exception as e:
-        log(f"目录生成失败（{type(e).__name__}: {e}）")
+            db.upsert_episode(ep)
+        stale = db.reset_stale_jobs()
+        if stale:
+            log(f"恢复：{stale} 个中断的任务已重置")
 
-    db.close()
+        # URL 里带 ?p=N / ?cid=N 时默认只处理那一集。
+        # 否则用户粘贴 ?p=46 却触发 185 集全量，是灾难性的默认值。
+        if only is None and not all_pages:
+            if target.page:
+                only = [target.page]
+                log(f"链接指定了第 {target.page} 集，只处理这一集（要全量请加 --all）")
+            elif target.cid:
+                hit = [p.page for p in course.pages if p.cid == target.cid]
+                if hit:
+                    only = [hit[0]]
+                    log(f"链接的 cid={target.cid} 对应第 {hit[0]} 集，只处理这一集（要全量请加 --all）")
+                else:
+                    log(f"⚠ 链接里的 cid={target.cid} 不在本合集分集列表中，将处理全部 {len(course.pages)} 集")
+            else:
+                # 链接没带集数：先看网页服务端渲染的当前集（无需登录，
+                # 分享链接的 share_session_id 等参数会让 B 站把分享时所在集写进 HTML）
+                cid, _title = resolve_cid_from_web(url)
+                hit = [p.page for p in course.pages if cid and p.cid == cid]
+                if hit:
+                    only = [hit[0]]
+                    log(f"链接未带分集参数，从网页定位到第 {hit[0]} 集（cid={cid}）")
+                    log("  要处理全部：加 --all")
+                else:
+                    # 退回观看历史（需 Cookie）
+                    hist = client.history_for_bvid(course.bvid) if client.has_cookie else None
+                    hit2 = [p.page for p in course.pages if hist and p.cid == hist.get("cid")]
+                    if hit2:
+                        only = [hit2[0]]
+                        prog = hist.get("progress")
+                        where = f"（已看到 {int(prog or 0) // 60} 分）" if prog and prog > 0 else ""
+                        log(f"链接未带分集参数，按你的观看历史定位到第 {hit2[0]} 集{where}")
+                        log("  要处理全部：加 --all")
+                    elif len(course.pages) > 1:
+                        log(
+                            f"⚠ 链接未带分集参数（?p= / ?cid=），将处理全部 {len(course.pages)} 集。"
+                            " 只想跑某一集：用 --p N"
+                        )
+
+        selected = episodes
+        if only:
+            wanted = set(only)
+            selected = [e for e in selected if e.idx in wanted]
+            if not selected:
+                raise TransNoteError(ErrorCode.CONFIG_INVALID, f"指定的分集不存在：{sorted(wanted)}")
+        if limit:
+            selected = selected[:limit]
+
+        spec = cfg.quality_spec
+        log(f"质量档位：{spec.label}（{spec.tagline}）")
+        log(f"开始处理 {len(selected)} 个分集\n")
+
+        report = RunReport(course=course)
+        total = len(selected)
+        log_lock = threading.Lock()
+        stop = threading.Event()
+
+        def safe_log(msg: str) -> None:
+            with log_lock:
+                log(msg)
+
+        def process(i: int, ep: Episode) -> EpisodeResult | None:
+            if stop.is_set():
+                return None
+            if should_stop and should_stop():
+                return None
+            safe_log(f"[{i}/{total}] P{ep.idx} {ep.title}")
+            ctx = Ctx(
+                cfg=cfg, db=db, store=store, client=client, course=course,
+                episode=ep, spec=spec,
+                subtitle_file=subtitle_file if (subtitle_file and i == 1) else None,
+                force_extractive=no_llm,
+                log=safe_log,
+                progress=lambda f, m, _i=i: progress((_i - 1 + f) / total, m),
+            )
+            try:
+                res = run_episode(
+                    ctx, force=force, from_stage=from_stage, timeout_s=timeout_s,
+                    should_stop=should_stop,
+                )
+            except TransNoteError as e:
+                res = EpisodeResult(ep.idx, ep.title, "failed", [], str(e))
+            except Exception as e:  # 单集异常不能拖垮整条队列
+                res = EpisodeResult(ep.idx, ep.title, "failed", [], f"[INTERNAL] {type(e).__name__}: {e}")
+
+            if res.error and any(c in res.error for c in ("AUTH_REQUIRED", "COOKIE_MISSING")):
+                stop.set()
+                safe_log("  ⚠ 登录态失效，暂停队列；更新 Cookie 后用 retry 继续，避免整批失败")
+            if res.status == "cancelled":
+                safe_log("  ‖ 已停止，本集产物保留，下次接着跑")
+            elif res.status == "failed":
+                safe_log("  ✗ 失败：" + res.error)
+            else:
+                safe_log("  ✓ 完成")
+            progress(i / total, f"完成 {i}/{total}")
+            return res
+
+        results: list[EpisodeResult] = []
+        if jobs > 1:
+            safe_log(f"并发 {min(jobs, total)} 个 worker，单集超时 {timeout_s:.0f}s")
+            with ThreadPoolExecutor(max_workers=jobs) as pool:
+                # 滚动窗口：一次只放 jobs 个任务在飞。
+                # 不能一次性 submit 全部——那样 AUTH 熔断时，已经入队的 180 集照样会跑废。
+                iterator = iter(enumerate(selected, start=1))
+                pending: set = set()
+                cancelled_logged = False
+
+                def submit_next() -> bool:
+                    nonlocal cancelled_logged
+                    if stop.is_set():
+                        return False
+                    if should_stop and should_stop():
+                        if not cancelled_logged:
+                            safe_log("  已收到停止请求：不再提交新分集，等在跑的单集收尾")
+                            cancelled_logged = True
+                        return False
+                    try:
+                        i, ep = next(iterator)
+                    except StopIteration:
+                        return False
+                    pending.add(pool.submit(process, i, ep))
+                    return True
+
+                for _ in range(min(jobs, total)):
+                    submit_next()
+                while pending:
+                    done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                    for fut in done:
+                        r = fut.result()
+                        if r is not None:
+                            results.append(r)
+                    while len(pending) < jobs and submit_next():
+                        pass
+        else:
+            for i, ep in enumerate(selected, start=1):
+                if should_stop and should_stop():
+                    safe_log("  已收到停止请求：停止后续分集")
+                    break
+                r = process(i, ep)
+                if r is not None:
+                    results.append(r)
+        report.results = sorted(results, key=lambda r: r.idx)
+
+        # 课程目录：200P 跑完后没有目录等于没有索引
+        try:
+            from ..render.markdown import export_course_index, note_basename
+
+            rows = []
+            for ep in episodes:
+                note_md = store.path(course.id, ep.idx, "note.md")
+                if not note_md.is_file():
+                    rows.append(
+                        {"idx": ep.idx, "title": ep.title, "done": False, "filename": note_basename(ep)}
+                    )
+                    continue
+                summ = store.read_json(course.id, ep.idx, "summary.json") or {}
+                rows.append(
+                    {
+                        "idx": ep.idx,
+                        "title": ep.title,
+                        "done": True,
+                        "note_title": summ.get("note_title"),
+                        "learner_goal": summ.get("learner_goal"),
+                        "filename": note_basename(ep),
+                    }
+                )
+            index_path = export_course_index(cfg, course, rows)
+            if index_path:
+                log(f"目录：{index_path}")
+        except Exception as e:
+            log(f"目录生成失败（{type(e).__name__}: {e}）")
+
+    finally:
+        db.close()
     return report
 
 

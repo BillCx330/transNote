@@ -48,6 +48,15 @@ def test_timeout_is_not_retryable():
     assert not e.retryable
 
 
+def test_rate_limiter_allows_zero_interval():
+    """min_interval_ms=0 是"不限速"的合法配置，不能除零。"""
+    from transnote.util.ratelimit import RateLimiter
+
+    limiter = RateLimiter(0, bucket_size=3)
+    assert limiter.acquire() == 0.0
+    assert limiter.acquire() == 0.0
+
+
 def test_run_course_exposes_concurrency_controls():
     sig = inspect.signature(run_course)
     assert "jobs" in sig.parameters

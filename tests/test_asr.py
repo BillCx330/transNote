@@ -1,0 +1,109 @@
+"""转写引擎：并发安全与断点续写的正确性。
+
+这两件事都属于"错了也不报错"的类型：
+- 并发共享同一个推理器 → 串音/乱码；
+- 续写时音频没裁剪却照样加时间偏移 → 内容重复、时间轴整体后移。
+所以用假模型把它们锁在测试里，不依赖真实权重。
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+from transnote.asr.faster_whisper import FasterWhisperEngine
+
+
+class _Seg:
+    def __init__(self, start: float, end: float, text: str = "内容") -> None:
+        self.start = start
+        self.end = end
+        self.text = text
+        self.avg_logprob = -0.1
+
+
+def _engine(monkeypatch, run) -> FasterWhisperEngine:
+    eng = FasterWhisperEngine(model="tiny")
+    monkeypatch.setattr(eng, "_load", lambda: object())
+    monkeypatch.setattr(eng, "_run", run)
+    return eng
+
+
+def test_transcribe_is_serialized(monkeypatch, tmp_path: Path) -> None:
+    """--jobs>1 时多个 worker 共用一个引擎，推理必须串行。"""
+    state = {"active": 0, "peak": 0}
+    guard = threading.Lock()
+
+    def slow_run(audio_input, model, total_ms=0, on_progress=None, on_seg=None):
+        with guard:
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+        time.sleep(0.05)
+        with guard:
+            state["active"] -= 1
+        on_seg(_Seg(0.0, 1.0))
+        return [_Seg(0.0, 1.0)], None
+
+    eng = _engine(monkeypatch, slow_run)
+    wav = tmp_path / "a.wav"
+    wav.write_bytes(b"")
+
+    threads = [
+        threading.Thread(target=eng.transcribe, args=(wav, 10_000)) for _ in range(3)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert state["peak"] == 1
+
+
+def test_resume_without_decodable_audio_does_not_shift_timestamps(monkeypatch, tmp_path: Path) -> None:
+    """解码不出采样点时不能假装裁过音频：否则时间戳整体偏移、内容重复。"""
+    seen: dict = {}
+
+    def fake_run(audio_input, model, total_ms=0, on_progress=None, on_seg=None):
+        seen["input"] = audio_input
+        seen["total"] = total_ms
+        on_seg(_Seg(0.0, 2.0))
+        return [], None
+
+    eng = _engine(monkeypatch, fake_run)
+    monkeypatch.setattr("transnote.asr.faster_whisper._read_wav", lambda _p: None)
+    wav = tmp_path / "a.wav"
+    wav.write_bytes(b"")
+
+    chunks = eng.transcribe(wav, 60_000, start_ms=30_000)
+
+    assert chunks[0].start_ms == 0          # 没有加 30s 偏移
+    assert seen["input"] == str(wav)        # 没有假装传了裁剪后的数组
+    assert seen["total"] == 60_000          # 时长也回到全长
+
+
+def test_resume_still_offsets_when_audio_is_decodable(monkeypatch, tmp_path: Path) -> None:
+    """正常续写（能解码）必须继续按 start_ms 裁剪并偏移。"""
+    seen: dict = {}
+
+    def fake_run(audio_input, model, total_ms=0, on_progress=None, on_seg=None):
+        seen["len"] = len(audio_input)
+        seen["total"] = total_ms
+        on_seg(_Seg(0.0, 2.0))
+        return [], None
+
+    eng = _engine(monkeypatch, fake_run)
+    monkeypatch.setattr(
+        "transnote.asr.faster_whisper._read_wav",
+        lambda _p: np.zeros(16000 * 60, dtype=np.float32),
+    )
+    wav = tmp_path / "a.wav"
+    wav.write_bytes(b"")
+
+    chunks = eng.transcribe(wav, 60_000, start_ms=30_000)
+
+    assert seen["len"] == 16000 * 30        # 只把后半段交给模型
+    assert seen["total"] == 30_000
+    assert chunks[0].start_ms == 30_000     # 输出时间戳补回偏移

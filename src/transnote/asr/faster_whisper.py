@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -104,7 +105,9 @@ def _read_wav(path: Path):
             if w.getnchannels() != 1 or w.getsampwidth() != 2 or w.getframerate() != _SAMPLE_RATE:
                 return None
             frames = w.readframes(w.getnframes())
-    except (wave.Error, OSError):
+    except (wave.Error, OSError, EOFError):
+        # EOFError：文件为空或被截断（抽取中途被杀）。这种情况必须回退给
+        # faster-whisper 自己判断，而不是把 EOFError 抛给上层当成内部错误。
         return None
     if not frames:
         return None
@@ -168,6 +171,11 @@ class FasterWhisperEngine:
         self.download_root = download_root
         self.initial_prompt = initial_prompt
         self._model = None
+        # 推理锁：`--jobs N` 时多个 worker 共用同一个缓存实例（stages._engine），
+        # 而 faster-whisper / ctranslate2 的推理器不是线程安全的——并发调用会
+        # 串音、乱码，甚至把显存打爆。这里串行化整个 transcribe，代价只是
+        # "ASR 阶段不并行"（它本来就是 GPU 密集型，并行也没有收益）。
+        self._lock = threading.Lock()
 
     def _load(self):
         if self._model is not None:
@@ -262,8 +270,27 @@ class FasterWhisperEngine:
         on_chunk 会在每段产出时立刻回调，调用方可以据此增量落盘——
         这样半路 Ctrl+C 不会把整集已经转好的部分丢掉。
         """
+        with self._lock:
+            return self._transcribe(audio, duration_ms, on_progress, start_ms=start_ms, on_chunk=on_chunk)
+
+    def _transcribe(
+        self,
+        audio: Path,
+        duration_ms: int,
+        on_progress: ProgressFn | None = None,
+        *,
+        start_ms: int = 0,
+        on_chunk=None,
+    ) -> list[AsrChunk]:
         model = self._load()
         arr = _read_wav(audio)
+        if arr is None and start_ms > 0:
+            # 解码不出采样点就没法裁剪音频。此时若仍按 start_ms 给时间戳偏移，
+            # 会得到"内容重复 + 时间轴整体后移"的错笔记——这种错不会报错，
+            # 只会让笔记悄悄变成垃圾。宁可从头转一遍。
+            if on_progress:
+                on_progress(0.0, "音频无法按采样点裁剪，本次从头转写（放弃这次续写）")
+            start_ms = 0
         if arr is not None and start_ms > 0:
             arr = arr[int(start_ms * _SAMPLE_RATE / 1000) :]
         audio_input = arr if arr is not None else str(audio)

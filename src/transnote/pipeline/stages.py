@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -224,6 +225,9 @@ def stage_acquire(ctx: Ctx) -> None:
 
 
 _ENGINE_CACHE: dict[tuple, object] = {}
+# 并发分集（--jobs>1）时多个线程会同时走到这里。没有这把锁，两个线程可能
+# 各自加载一份模型（显存翻倍、GPU 上直接 OOM），甚至拿到半初始化的实例。
+_ENGINE_LOCK = threading.Lock()
 
 
 def _engine(ctx: Ctx):
@@ -231,6 +235,7 @@ def _engine(ctx: Ctx):
 
     每个分集都重建 WhisperModel 会反复加载权重（GPU 上几秒，CPU 上十几秒），
     200P 的合集就是白白多花十几分钟。同一个进程里复用同一个实例。
+    实例本身由引擎内部的推理锁保护，这里只负责"只创建一次"。
     """
     key = (
         ctx.cfg.asr.provider,
@@ -240,16 +245,17 @@ def _engine(ctx: Ctx):
         ctx.cfg.asr.language,
         ctx.cfg.asr.initial_prompt,
     )
-    if key not in _ENGINE_CACHE:
-        _ENGINE_CACHE[key] = build_engine(
-            provider=ctx.cfg.asr.provider,
-            model=ctx.spec.asr_model,
-            device=ctx.cfg.asr.device,
-            compute_type="int8",
-            language=ctx.cfg.asr.language,
-            initial_prompt=ctx.cfg.asr.initial_prompt,
-        )
-    return _ENGINE_CACHE[key]
+    with _ENGINE_LOCK:
+        if key not in _ENGINE_CACHE:
+            _ENGINE_CACHE[key] = build_engine(
+                provider=ctx.cfg.asr.provider,
+                model=ctx.spec.asr_model,
+                device=ctx.cfg.asr.device,
+                compute_type="int8",
+                language=ctx.cfg.asr.language,
+                initial_prompt=ctx.cfg.asr.initial_prompt,
+            )
+        return _ENGINE_CACHE[key]
 
 
 def _audio_present(store, manifest: dict) -> bool:

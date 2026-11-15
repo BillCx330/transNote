@@ -130,3 +130,46 @@ def test_atomic_write_leaves_no_tmp(env):
     ctx, cfg, db, store = env
     _run_stage(ctx, "acquire", stage_plan(ctx)[0][1], force=False)
     assert list(store.episode_dir("BVtest", 1).rglob("*.tmp")) == []
+
+
+def test_run_course_closes_db_on_early_error(monkeypatch, tmp_path):
+    """--p 写错这类早退也要关连接：Web 是常驻进程，句柄会一直占着库。"""
+    from types import SimpleNamespace
+
+    from transnote.errors import TransNoteError
+    from transnote.pipeline import runner as runner_mod
+    from transnote.pipeline.runner import run_course
+
+    closed: list[int] = []
+
+    class FakeDB:
+        def __init__(self, _path):
+            pass
+
+        def close(self):
+            closed.append(1)
+
+        def upsert_course(self, _course):
+            pass
+
+        def upsert_episode(self, _ep):
+            pass
+
+        def reset_stale_jobs(self):
+            return 0
+
+    course = Course(
+        id="BVx", source_url="u", bvid="BVx", title="t", up_name="up",
+        cover_url="", structure="pages",
+        pages=[Page(cid=1, page=1, title="p1", duration_ms=1000, bvid="BVx", url_page=1)],
+    )
+    monkeypatch.setattr(runner_mod, "Database", FakeDB)
+    monkeypatch.setattr(runner_mod, "ArtifactStore", lambda _p: None)
+    monkeypatch.setattr(runner_mod, "BiliClient", lambda **_kw: None)
+    monkeypatch.setattr(runner_mod, "parse_target", lambda _u: SimpleNamespace(page=None, cid=None))
+    monkeypatch.setattr(runner_mod, "build_course", lambda _c, _u, _t: course)
+
+    cfg = Config(app={"data_dir": tmp_path}, base_dir=tmp_path)
+    with pytest.raises(TransNoteError):
+        run_course(cfg, "https://example.com/BVx", only=[9])
+    assert closed == [1]
