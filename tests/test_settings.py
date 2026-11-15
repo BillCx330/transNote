@@ -120,3 +120,29 @@ def test_event_updates_ui_state():
     assert state["course_title"] == "线性代数"
     assert state["episode"]["index"] == 2 and state["episode"]["idx"] == 7
     assert state["stages"]["transcribe"] == "done"
+
+
+def test_frontend_progress_ids_exist():
+    """前端用 $('#id') 取节点，拼错一个 id 就是运行期 null 崩溃。"""
+    import re
+    from pathlib import Path
+
+    html = Path("src/transnote/web/static/index.html").read_text(encoding="utf-8")
+    declared = set(re.findall(r'id="([A-Za-z0-9_-]+)"', html))
+    used = set(re.findall(r"\$\('#([A-Za-z0-9_-]+)'\)", html))
+    missing = sorted(used - declared)
+    assert missing == [], missing
+
+
+def test_frontend_progress_payload_fields_match_backend():
+    """/api/running 的 progress 字段是前端直接读的契约，缺一个就显示 undefined。"""
+    import transnote.web.app as web_app
+
+    payload = web_app.running()
+    assert {"progress", "stages", "stage_times", "stage_labels", "last_error"} <= set(payload)
+    for key in (
+        "stage", "stage_index", "stage_total", "stage_percent", "stage_elapsed_s",
+        "stage_expected_s", "episode_percent", "course_percent", "elapsed_s",
+        "episodes_done", "episodes_total", "remaining_episodes", "eta_s",
+    ):
+        assert key in payload["progress"], key

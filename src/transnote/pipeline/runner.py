@@ -26,15 +26,21 @@ from .stages import FILE_OF_STAGE, HANDLERS, STAGES, Ctx
 
 LogFn = Callable[[str], None]
 ProgressFn = Callable[[float, str], None]
+"""进度回调：(**当前阶段内**的 0–1 比例, 说明文字)。
+
+课程级/单集级进度不在这里算——那需要各阶段的耗时权重，见 `pipeline/progress.py`。
+"""
 
 
 @dataclass
 class EpisodeResult:
     idx: int
     title: str
-    status: str  # done | failed | skipped
+    status: str  # done | failed | cancelled
     stages_done: list[str] = field(default_factory=list)
     error: str | None = None
+    error_code: str | None = None
+    """错误码单独给出来：界面要据此显示人话提示，别去正则解析 error 文案。"""
 
 
 @dataclass
@@ -182,12 +188,15 @@ def run_episode(
             return EpisodeResult(
                 ep.idx, ep.title, "failed", done,
                 f"[{ErrorCode.TIMEOUT}] {stage} 阶段超过 {timeout_s:.0f}s，已跳过",
+                ErrorCode.TIMEOUT,
             )
         # --from-stage：该阶段及其下游强制重跑，上游仍然吃缓存。
         # 注意 to 的短路顺序：from_stage 为 None 时必须是 False，
         # 否则 i >= 0 恒真，会把所有阶段都强制重跑。
         force_this = force or (from_stage is not None and i >= start_idx)
         attempt = 0
+        stage_t0 = time.monotonic()
+        ctx.event("stage_start", {"stage": stage, "idx": ep.idx})
         while True:
             attempt += 1
             try:
@@ -196,19 +205,31 @@ def run_episode(
                     return EpisodeResult(
                         ep.idx, ep.title, "failed", done,
                         f"[{ErrorCode.TIMEOUT}] {stage} 阶段超过 {timeout_s:.0f}s，已跳过",
+                        ErrorCode.TIMEOUT,
                     )
                 ran = _run_stage(ctx, stage, key, force=force_this)
                 if ran:
                     ctx.log(f"  [{stage}] 完成")
                 # 命中缓存的阶段也算"已完成"：界面要一次性把前面几步点亮，
                 # 而不是等它们真的重跑一遍。
-                ctx.event("stage_done", {"stage": stage, "idx": ep.idx, "ran": ran})
+                payload = {
+                    "stage": stage,
+                    "idx": ep.idx,
+                    "ran": ran,
+                    "elapsed_s": round(time.monotonic() - stage_t0, 2),
+                }
+                if stage == "acquire":
+                    # 采集结果决定"要不要真转写"：字幕路径下转写只有几秒，
+                    # 进度模型据此把转写阶段的成本压下去。
+                    manifest = ctx.store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["acquire"]) or {}
+                    payload["mode"] = manifest.get("mode")
+                ctx.event("stage_done", payload)
                 done.append(stage)
                 break
             except TransNoteError as e:
                 if not e.retryable or attempt >= attempts_allowed:
                     ctx.db.set_episode_status(ep.id, "failed")
-                    return EpisodeResult(ep.idx, ep.title, "failed", done, str(e))
+                    return EpisodeResult(ep.idx, ep.title, "failed", done, str(e), e.code)
                 wait = backoff.sleep(attempt)
                 ctx.log(
                     f"  [{stage}] 失败可重试（{e.code}），{wait:.0f}s 后重试 {attempt}/{attempts_allowed}"
@@ -363,14 +384,27 @@ def run_course(
             if should_stop and should_stop():
                 return None
             safe_log(f"[{i}/{total}] P{ep.idx} {ep.title}")
-            emit("episode_start", {"index": i, "total": total, "idx": ep.idx, "title": ep.title})
+            started = time.monotonic()
+            emit(
+                "episode_start",
+                {
+                    "index": i,
+                    "total": total,
+                    "idx": ep.idx,
+                    "title": ep.title,
+                    "duration_ms": ep.duration_ms,
+                },
+            )
             ctx = Ctx(
                 cfg=cfg, db=db, store=store, client=client, course=course,
                 episode=ep, spec=spec,
                 subtitle_file=subtitle_file if (subtitle_file and i == 1) else None,
                 force_extractive=no_llm,
                 log=safe_log,
-                progress=lambda f, m, _i=i: progress((_i - 1 + f) / total, m),
+                # progress 现在是**阶段内**比例（0–1），课程级进度由消费方
+                # 用 EpisodeProgress 折算。以前在这里按 (i-1+f)/total 折算，
+                # 并发时同一时刻多个阶段互相覆盖，数字会乱跳。
+                progress=progress,
                 event=emit,
             )
             try:
@@ -379,11 +413,23 @@ def run_course(
                     should_stop=should_stop,
                 )
             except TransNoteError as e:
-                res = EpisodeResult(ep.idx, ep.title, "failed", [], str(e))
+                res = EpisodeResult(ep.idx, ep.title, "failed", [], str(e), e.code)
             except Exception as e:  # 单集异常不能拖垮整条队列
-                res = EpisodeResult(ep.idx, ep.title, "failed", [], f"[INTERNAL] {type(e).__name__}: {e}")
+                res = EpisodeResult(
+                    ep.idx, ep.title, "failed", [], f"[INTERNAL] {type(e).__name__}: {e}",
+                    ErrorCode.INTERNAL,
+                )
 
-            emit("episode_end", {"idx": ep.idx, "status": res.status, "error": res.error})
+            emit(
+                "episode_end",
+                {
+                    "idx": ep.idx,
+                    "status": res.status,
+                    "error": res.error,
+                    "error_code": res.error_code,
+                    "elapsed_s": round(time.monotonic() - started, 1),
+                },
+            )
 
             if res.error and any(c in res.error for c in ("AUTH_REQUIRED", "COOKIE_MISSING")):
                 stop.set()

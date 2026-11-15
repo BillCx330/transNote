@@ -26,7 +26,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from ..config import Config
-from ..errors import TransNoteError
+from ..errors import HINTS, TransNoteError
+from ..pipeline.progress import EpisodeProgress, stage_priors
 from ..pipeline.runner import STAGES, run_course, status as course_status
 from ..quality import delete_custom_tier, list_tiers, resolve_profile, save_custom_tier
 
@@ -79,13 +80,18 @@ _cancel = threading.Event()
 _state: dict[str, Any] = {
     "running": False,
     "job": "",
-    "done": 0,
-    "course_percent": 0,
     "course_title": "",
-    "episode": None,          # {idx, title, index, total}
-    "stages": {},             # stage -> pending/done
-    "stage_percent": 0,
-    "stage_label": "",
+    "episode": None,          # {idx, title, index, total, duration_ms}
+    "stages": {},             # stage -> pending | running | done
+    "stage_times": {},        # stage -> 实测秒数
+    "tracker": None,          # EpisodeProgress
+    "progress": {},           # 结束后保留的最后一帧快照
+    "last_error": None,       # {idx, code, message, hint}
+    "run_total": 0,
+    "run_index": 0,
+    "run_done": 0,
+    "run_failed": 0,
+    "ep_times": [],           # 已完成单集的墙钟耗时
     "logs": deque(maxlen=300),
 }
 
@@ -278,13 +284,19 @@ def verify_llm(base_url: str, key: str) -> dict:
 _EPISODE_LINE = re.compile(r"^\[(\d+)/(\d+)\] P(\d+)\s+(.+)$")
 _COURSE_LINE = re.compile(r"^课程：(.+?)\s*｜")
 _STAGE_DONE = re.compile(r"^\s*\[([a-z]+)\] 完成")
-_PERCENT = re.compile(r"[（(](\d+)%[）)]")
 
 
 def _log(msg: str) -> None:
+    """日志兜底通道。
+
+    正常进度走 `_event`；这里的正则只在"事件因故没到"时兜住最关键的
+    两个状态（换了哪一集、哪一阶段完成），不再承担百分比计算。
+    """
     with _lock:
         _state["logs"].append(f"{datetime.now().strftime('%H:%M:%S')}  {msg}")
         line = msg.strip()
+        if _state.get("tracker") is not None:
+            return  # 事件通道正常，日志只入队不解析
 
         m = _COURSE_LINE.match(line)
         if m:
@@ -300,19 +312,52 @@ def _log(msg: str) -> None:
                 "title": m.group(4).strip(),
             }
             _state["stages"] = {s: "pending" for s in STAGES}
-            _state["stage_percent"] = 0
-            _state["stage_label"] = ""
             return
 
         m = _STAGE_DONE.match(line)
         if m and m.group(1) in STAGE_LABELS:
-            # 只标记完成，不再把进度拨到 100——那会让下一阶段刚开头就显示满格
             _state["stages"][m.group(1)] = "done"
-            _state["stage_label"] = STAGE_LABELS[m.group(1)]
+
+
+def _asr_speed(cfg: Config) -> float:
+    """本机实测的转写速度（音频秒 / 耗时秒）。
+
+    读 metrics 里 stage_transcribe 记下的指数滑动平均；没有实测就退回保守的
+    8×。GPU 与 CPU 能差 8 倍，用实测值能让"转写"阶段的先验耗时更接近现实。
+    """
+    try:
+        from ..store.db import Database
+
+        prefix = f"asr_speed:{cfg.asr.provider}:{cfg.quality_spec.asr_model}:"
+        db = Database(cfg.data_dir / "transnote.db")
+        try:
+            rows = db.conn.execute(
+                "SELECT value FROM metrics WHERE key LIKE ?", (prefix + "%",)
+            ).fetchall()
+        finally:
+            db.close()
+        values = [float(r["value"]) for r in rows if r["value"]]
+        return max(values) if values else 8.0
+    except Exception:
+        return 8.0
+
+
+def _priors_for(duration_ms: int) -> dict[str, float]:
+    """按本次配置给七个阶段估耗时。配置读不到就用内置默认值。"""
+    try:
+        cfg = _cfg()
+        return stage_priors(
+            duration_ms,
+            asr_speed=_asr_speed(cfg),
+            frames=cfg.frames.enabled,
+            llm=cfg.llm.enabled and bool(cfg.llm.api_key),
+        )
+    except Exception:
+        return stage_priors(duration_ms)
 
 
 def _event(kind: str, payload: dict) -> None:
-    """消费 runner 的结构化事件。
+    """消费 runner 的结构化事件，驱动进度模型。
 
     以前界面状态完全靠正则解析日志（"^\\[1/185\\] P3 标题"），runner 改一句
     文案就静默失效。事件是主通道，_log 里的正则只作为兜底保留。
@@ -320,48 +365,84 @@ def _event(kind: str, payload: dict) -> None:
     with _lock:
         if kind == "course":
             _state["course_title"] = str(payload.get("title") or "")
+            _state["run_total"] = int(payload.get("total") or 0)
+            _state["run_index"] = 0
+            _state["run_done"] = 0
+            _state["run_failed"] = 0
+            _state["ep_times"] = []
         elif kind == "episode_start":
+            duration_ms = int(payload.get("duration_ms") or 0)
             _state["episode"] = {
                 "index": int(payload.get("index") or 0),
                 "total": int(payload.get("total") or 0),
                 "idx": int(payload.get("idx") or 0),
                 "title": str(payload.get("title") or ""),
+                "duration_ms": duration_ms,
             }
+            _state["run_index"] = int(payload.get("index") or 0)
             _state["stages"] = {s: "pending" for s in STAGES}
-            _state["stage_percent"] = 0
-            _state["stage_label"] = ""
+            _state["stage_times"] = {}
+            _state["last_error"] = None
+            _state["tracker"] = EpisodeProgress(
+                _priors_for(duration_ms), clock=time.monotonic
+            )
+            _state["tracker"].start()
+            _state["progress"] = {}
+        elif kind == "stage_start":
+            stage = str(payload.get("stage") or "")
+            if stage in STAGE_LABELS:
+                _state["stages"][stage] = "running"
+                tracker = _state.get("tracker")
+                if tracker is not None:
+                    tracker.enter(stage)
         elif kind == "stage_done":
             stage = str(payload.get("stage") or "")
             if stage in STAGE_LABELS:
                 _state["stages"][stage] = "done"
-                _state["stage_label"] = STAGE_LABELS[stage]
+                _state["stage_times"][stage] = round(float(payload.get("elapsed_s") or 0), 1)
+                tracker = _state.get("tracker")
+                if tracker is not None:
+                    tracker.finish(stage, payload.get("elapsed_s"))
+                    if stage == "acquire":
+                        tracker.on_acquire(payload.get("mode"))
+        elif kind == "episode_end":
+            tracker = _state.get("tracker")
+            status = str(payload.get("status") or "")
+            elapsed = float(payload.get("elapsed_s") or 0)
+            if tracker is not None:
+                tracker.finish_episode()
+                _state["progress"] = tracker.snapshot()
+            # 本集已结算：清掉 tracker，避免下一集开始前把这一集的百分比
+            # 和 run_done 重复计入课程进度。
+            _state["tracker"] = None
+            if status in {"done", "failed"}:
+                _state["run_done"] = int(_state.get("run_done") or 0) + 1
+                if elapsed > 0:
+                    _state["ep_times"].append(elapsed)
+            if status == "failed":
+                _state["run_failed"] = int(_state.get("run_failed") or 0) + 1
+            if payload.get("error"):
+                code = str(payload.get("error_code") or "INTERNAL")
+                _state["last_error"] = {
+                    "idx": int(payload.get("idx") or 0),
+                    "code": code,
+                    "message": str(payload.get("error") or ""),
+                    "hint": HINTS.get(code, ""),
+                }
 
 
 def _progress(frac: float, msg: str) -> None:
-    """把"课程级进度"反算成"单集进度"。
+    """阶段内进度（0–1）。
 
-    runner 传上来的是 (第 i 集前的完成量 + 本集内比例) / 总集数，
-    所以本集比例 = frac * total - (i-1)。
-    这样只有一集时两条进度条天然一致，多集时也不会出现"刚开始就 100%"。
+    课程级百分比不在这里算：那需要各阶段耗时权重，见 `EpisodeProgress`。
+    这里只把阶段内比例喂给进度模型，并把文案写进日志。
     """
     with _lock:
-        _state["done"] = round(frac * 100)
-        _state["course_percent"] = round(frac * 100)
-        ep = _state["episode"]
-        if ep and ep.get("total"):
-            local = frac * ep["total"] - (ep["index"] - 1)
-            _state["stage_percent"] = round(max(0.0, min(1.0, local)) * 100)
-        else:
-            _state["stage_percent"] = round(frac * 100)
-        if not msg:
-            return
-        _state["logs"].append(f"{datetime.now().strftime('%H:%M:%S')}  · {msg}")
-        if "已转写" in msg:
-            _state["stage_label"] = "转写"
-        elif any(k in msg for k in ("整理第", "审校", "规划", "撰写", "撰写第", "合并各段", "审校第")):
-            _state["stage_label"] = "整理"
-        elif msg.startswith("完成 ") and "/" in msg:
-            _state["stages"] = {s: "done" for s in STAGES}
+        tracker = _state.get("tracker")
+        if tracker is not None:
+            tracker.tick(frac)
+        if msg:
+            _state["logs"].append(f"{datetime.now().strftime('%H:%M:%S')}  · {msg}")
 
 
 def _start(job: str, fn) -> None:
@@ -371,13 +452,18 @@ def _start(job: str, fn) -> None:
         _cancel.clear()
         _state["running"] = True
         _state["job"] = job
-        _state["done"] = 0
-        _state["course_percent"] = 0
         _state["course_title"] = ""
         _state["episode"] = None
         _state["stages"] = {s: "pending" for s in STAGES}
-        _state["stage_percent"] = 0
-        _state["stage_label"] = ""
+        _state["stage_times"] = {}
+        _state["tracker"] = None
+        _state["progress"] = {}
+        _state["last_error"] = None
+        _state["run_total"] = 0
+        _state["run_index"] = 0
+        _state["run_done"] = 0
+        _state["run_failed"] = 0
+        _state["ep_times"] = []
         _state["logs"].clear()
 
     def runner() -> None:
@@ -389,7 +475,10 @@ def _start(job: str, fn) -> None:
         finally:
             with _lock:
                 _state["running"] = False
-                _state["done"] = 100
+                tracker = _state.get("tracker")
+                if tracker is not None:
+                    tracker.finish_episode()
+                    _state["progress"] = tracker.snapshot()
                 _cancel.clear()
 
     threading.Thread(target=runner, daemon=True).start()
@@ -680,19 +769,67 @@ def api_status() -> list[dict]:
 
 @app.get("/api/running")
 def running() -> dict:
+    """运行状态 + 进度快照。
+
+    进度在这里**按读取时刻现算**（而不是只在事件里更新），所以即使某个阶段
+    长时间没有回调，"已用 xx 秒"和基于耗时的渐近进度也会持续变化。
+    """
     with _lock:
+        tracker = _state.get("tracker")
+        live = bool(_state["running"]) and tracker is not None
+        snap = tracker.snapshot() if live else dict(_state.get("progress") or {})
+        total = int(_state.get("run_total") or 0)
+        index = int(_state.get("run_index") or 0)
+        done = int(_state.get("run_done") or 0)
+        failed = int(_state.get("run_failed") or 0)
+        ep_pct = float(snap.get("episode_percent") or 0.0)
+
+        if total:
+            done_units = done + (ep_pct / 100 if live else 0.0)
+            course_pct = min(100.0, done_units / total * 100)
+        else:
+            course_pct = 0.0
+
+        # 当前集之后还剩几集：跑着时按 index 算，集间空档按已结算数算
+        remaining_eps = max(0, (total - index) if live else (total - done)) if total else 0
+        times = [t for t in (_state.get("ep_times") or []) if t > 0]
+        eta_s: float | None = None
+        if _state["running"] and total:
+            remaining = float(snap.get("remaining_s") or 0.0)
+            # 首集还没跑完时用"当前集预计总时长"当平均值，跑完第一集后改用实测
+            avg = (sum(times) / len(times)) if times else (
+                float(snap.get("elapsed_s") or 0.0) + remaining
+            )
+            eta_s = remaining + remaining_eps * max(0.0, avg)
+
+        progress = {
+            "stage": snap.get("stage"),
+            "stage_index": snap.get("stage_index") or 0,
+            "stage_total": snap.get("stage_total") or len(STAGES),
+            "stage_percent": snap.get("stage_percent"),
+            "stage_elapsed_s": snap.get("stage_elapsed_s") or 0,
+            "stage_expected_s": snap.get("stage_expected_s") or 0,
+            "episode_percent": round(ep_pct, 1),
+            "elapsed_s": snap.get("elapsed_s") or 0,
+            "remaining_s": snap.get("remaining_s") or 0,
+            "course_percent": round(course_pct, 1),
+            "episodes_done": done,
+            "episodes_failed": failed,
+            "episodes_total": total,
+            "remaining_episodes": remaining_eps,
+            "eta_s": round(eta_s, 1) if eta_s is not None else None,
+        }
         return {
             "running": _state["running"],
             "cancelling": _cancel.is_set(),
             "job": _state["job"],
-            "done": _state["done"],
-            "course_percent": _state["course_percent"],
             "course_title": _state["course_title"],
             "episode": _state["episode"],
             "stages": dict(_state["stages"]),
-            "stage_percent": _state["stage_percent"],
-            "stage_label": _state["stage_label"],
+            "stage_times": dict(_state["stage_times"]),
             "stage_labels": STAGE_LABELS,
+            "progress": progress,
+            "last_error": dict(_state["last_error"]) if _state.get("last_error") else None,
             "logs": list(_state["logs"])[-80:],
         }
 

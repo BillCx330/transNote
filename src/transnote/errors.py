@@ -82,6 +82,14 @@ HINTS: dict[ErrorCode, str] = {
     ErrorCode.ASR_UNAVAILABLE: "安装可选依赖：pip install -e '.[asr-whisper]'",
     ErrorCode.PAID_CONTENT: "本工具只处理公开投稿，不做权限提升",
     ErrorCode.RATE_LIMITED: "增大 source.rate_limit.min_interval_ms，或减小 source.rate_limit.bucket_size",
+    # 下面这些是"界面异常提示"要用的人话：光有错误码，用户不知道该动哪里
+    ErrorCode.NETWORK: "已自动重试仍失败：检查网络；媒体下载不走系统代理（source.proxy 为 null 即直连）",
+    ErrorCode.SOURCE_ERROR: "接口或媒体流异常：稍后重试；反复失败可先用 --p 单独跑这一集确认",
+    ErrorCode.TIMEOUT: "单阶段超过自动超时：用 --timeout 调大，或用 --from-stage 从该阶段续跑",
+    ErrorCode.ASR_FAILED: "可换更小的档位（草稿/速览）或 asr.device=cpu 后再试",
+    ErrorCode.LLM_FAILED: "模型服务异常：检查 Key 余额/网络；也可勾选「不用大模型」先出抽取式笔记",
+    ErrorCode.UNAVAILABLE: "稿件不可用：可能已删除、设为私密或仅限特定用户",
+    ErrorCode.FORBIDDEN: "无权限访问：确认不是付费课程/大会员内容，并检查 Cookie 是否失效",
 }
 
 

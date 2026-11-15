@@ -1,0 +1,133 @@
+"""界面进度契约：/api/running 要给出阶段、单集、本次任务三层读数。
+
+前端只做展示，所有数值口径都在后端定，所以这里锁死口径：
+- stage_percent 是"当前阶段内"的比例，不是课程进度；
+- episode_percent 由阶段耗时加权得出；
+- course_percent 只在集结算时跳一格，集内平滑增长；
+- 失败集也算"已处理"，否则 185 集里失败一集会让总进度倒退。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+import transnote.web.app as web_app
+
+
+@pytest.fixture()
+def fresh(monkeypatch):
+    # 固定先验，避免测试依赖真实配置/实测 metrics
+    monkeypatch.setattr(web_app, "_priors_for", lambda _ms: {s: 10.0 for s in web_app.STAGES})
+    with web_app._lock:
+        web_app._state.update(
+            {
+                "running": True,
+                "job": "test",
+                "course_title": "",
+                "episode": None,
+                "stages": {s: "pending" for s in web_app.STAGES},
+                "stage_times": {},
+                "tracker": None,
+                "progress": {},
+                "last_error": None,
+                "run_total": 0,
+                "run_index": 0,
+                "run_done": 0,
+                "run_failed": 0,
+                "ep_times": [],
+            }
+        )
+        web_app._state["logs"].clear()
+        web_app._cancel.clear()
+    yield web_app
+    with web_app._lock:
+        web_app._state["running"] = False
+        web_app._state["tracker"] = None
+        web_app._cancel.clear()
+
+
+def test_stage_progress_drives_episode_progress(fresh):
+    web_app._event("course", {"title": "线性代数", "total": 2, "course_id": "BVx"})
+    web_app._event(
+        "episode_start",
+        {"index": 1, "total": 2, "idx": 5, "title": "行列式", "duration_ms": 600_000},
+    )
+    web_app._event("stage_start", {"stage": "transcribe"})
+    web_app._progress(0.5, "已转写 300s / 600s")
+
+    data = web_app.running()
+    p = data["progress"]
+    assert p["stage"] == "transcribe"
+    assert p["stage_index"] == web_app.STAGES.index("transcribe") + 1
+    assert p["stage_percent"] == 50.0
+    assert 0 < p["episode_percent"] < 100
+    assert data["stages"]["transcribe"] == "running"
+    assert data["logs"][-1].endswith("已转写 300s / 600s")
+
+    before = p["episode_percent"]
+    web_app._event("stage_done", {"stage": "transcribe", "elapsed_s": 12})
+    data = web_app.running()
+    assert data["stages"]["transcribe"] == "done"
+    assert data["stage_times"]["transcribe"] == 12.0
+    assert data["progress"]["episode_percent"] > before
+
+
+def test_course_percent_counts_finished_episodes(fresh):
+    web_app._event("course", {"title": "线代", "total": 2, "course_id": "BVx"})
+    web_app._event(
+        "episode_start",
+        {"index": 1, "total": 2, "idx": 1, "title": "a", "duration_ms": 600_000},
+    )
+    for stage in web_app.STAGES:
+        web_app._event("stage_start", {"stage": stage})
+        web_app._event("stage_done", {"stage": stage, "elapsed_s": 2})
+    web_app._event("episode_end", {"idx": 1, "status": "done", "elapsed_s": 20})
+
+    data = web_app.running()
+    p = data["progress"]
+    assert p["episodes_done"] == 1
+    assert p["episodes_total"] == 2
+    assert p["course_percent"] == 50.0
+    assert p["remaining_episodes"] == 1
+    assert p["eta_s"] is not None          # 有一集实测后就能给 ETA
+
+
+def test_failed_episode_does_not_rewind_course_progress(fresh):
+    web_app._event("course", {"title": "线代", "total": 3, "course_id": "BVx"})
+    web_app._event(
+        "episode_start",
+        {"index": 2, "total": 3, "idx": 2, "title": "b", "duration_ms": 600_000},
+    )
+    with web_app._lock:
+        web_app._state["run_done"] = 1
+    web_app._event(
+        "episode_end",
+        {"idx": 2, "status": "failed", "error": "[NETWORK] x", "error_code": "NETWORK", "elapsed_s": 5},
+    )
+
+    data = web_app.running()
+    assert data["progress"]["episodes_done"] == 2      # 失败也算已处理
+    assert data["progress"]["episodes_failed"] == 1
+    assert data["last_error"]["code"] == "NETWORK"
+    assert data["last_error"]["hint"]                  # 有可读提示
+    assert data["progress"]["course_percent"] > 60
+
+
+def test_auth_error_exposes_hint(fresh):
+    web_app._event("course", {"title": "t", "total": 1, "course_id": "BVx"})
+    web_app._event(
+        "episode_start",
+        {"index": 1, "total": 1, "idx": 1, "title": "a", "duration_ms": 1000},
+    )
+    web_app._event(
+        "episode_end",
+        {
+            "idx": 1,
+            "status": "failed",
+            "error": "[AUTH_REQUIRED] 登录态失效",
+            "error_code": "AUTH_REQUIRED",
+            "elapsed_s": 1,
+        },
+    )
+    data = web_app.running()
+    assert "Cookie" in data["last_error"]["hint"] or "cookies" in data["last_error"]["hint"]

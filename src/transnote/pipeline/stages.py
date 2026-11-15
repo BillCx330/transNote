@@ -62,6 +62,7 @@ class Ctx:
     force_extractive: bool = False
     warned_no_subtitle: bool = False   # 字幕提示只打一次，避免重试时刷屏
     log: Callable[[str], None] = lambda _msg: None
+    # 当前阶段内的进度回调（0–1）。别在这里做课程级折算——那需要各阶段耗时权重。
     progress: Callable[[float, str], None] = lambda _f, _m: None
     # 结构化事件：给界面用，不要去正则解析上面那些人类可读日志。
     event: Callable[[str, dict], None] = lambda _kind, _payload: None
