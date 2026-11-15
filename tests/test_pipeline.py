@@ -215,3 +215,12 @@ def test_run_episode_emits_stage_events(env, monkeypatch):
     run_episode(ctx)
 
     assert [p["stage"] for k, p in events if k == "stage_done"] == STAGES
+
+
+def test_auto_timeout_handles_unknown_duration():
+    """时长未知时给足余量：固定 1200s 会把 2 小时课的 CPU 转写误判成超时。"""
+    from transnote.pipeline.runner import _auto_stage_timeout
+
+    assert _auto_stage_timeout(600_000) == 1200.0      # 10 分钟课走 1200s 下限
+    assert _auto_stage_timeout(3_600_000) == 5400.0    # 1 小时课 1.5 倍
+    assert _auto_stage_timeout(0) == 3600.0            # 未知时长给 1 小时

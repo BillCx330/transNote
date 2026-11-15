@@ -131,6 +131,17 @@ def _run_stage(ctx: Ctx, stage: str, key: str, *, force: bool) -> bool:
     return True
 
 
+def _auto_stage_timeout(duration_ms: int) -> float:
+    """自动阶段超时：防 hang 的兜底，不是限制作业。
+
+    按时长给 1.5 倍余量；时长未知（元数据缺失）时给 1 小时——2 小时的课用
+    CPU + small 转写大约 50 分钟，原来固定 1200s 会把它误判成超时。
+    """
+    if duration_ms and duration_ms > 0:
+        return max(1200.0, duration_ms / 1000 * 1.5)
+    return 3600.0
+
+
 def run_episode(
     ctx: Ctx, *, force: bool = False, from_stage: str | None = None,
     max_attempts: int | None = None, timeout_s: float = 0,
@@ -152,7 +163,7 @@ def run_episode(
     start_idx = STAGES.index(from_stage) if from_stage else 0
 
     if timeout_s <= 0:
-        timeout_s = max(1200.0, (ep.duration_ms or 0) / 1000 * 1.5)
+        timeout_s = _auto_stage_timeout(ep.duration_ms or 0)
     # 超时按**阶段**计时，不是按整集累计。
     # 整集累计会误杀：83 分钟的课转写+两轮审校就要十几分钟，正常跑完后
     # 只剩秒级的 render，却因为"整集超 900s"被判失败——成果差一步渲染就丢了。
