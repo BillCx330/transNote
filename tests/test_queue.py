@@ -62,3 +62,13 @@ def test_run_course_exposes_concurrency_controls():
     assert "jobs" in sig.parameters
     assert "timeout_s" in sig.parameters
     assert sig.parameters["jobs"].default == 1
+
+
+def test_fatal_error_is_not_made_retryable_by_its_code():
+    """FatalError(NETWORK) 以前会被错误码"升级"成可重试，子类语义形同虚设。"""
+    from transnote.errors import TransNoteError
+
+    assert not FatalError(ErrorCode.NETWORK).retryable
+    assert FatalError(ErrorCode.NETWORK, retryable=True).retryable
+    assert TransNoteError(ErrorCode.NETWORK).retryable       # 裸异常按码判定
+    assert not TransNoteError(ErrorCode.PAID_CONTENT).retryable

@@ -110,6 +110,8 @@ class Cue:
         return max(0, self.end_ms - self.start_ms)
 
     def to_dict(self) -> dict[str, Any]:
+        # 唯一的例外：字幕 JSON 沿用 B 站原始的"秒"（from/to），便于和
+        # 上游接口/导入文件对照；其余所有模型一律毫秒。
         return {"from": self.start_ms / 1000, "to": self.end_ms / 1000, "text": self.text}
 
 

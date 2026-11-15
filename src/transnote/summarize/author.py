@@ -429,10 +429,11 @@ def refine(
             break
 
         # 边际收益递减：改完分数没涨，再改一轮大概率还是这样，白花一次调用。
-        # 此时不采纳这一轮的修改稿，分数回退到上一份稿的水平。
+        # 这里**不采纳**这一轮的修改稿（draft 保持上一轮的结果），但分数仍然是
+        # `cur`——cur 评审的正是手上这份稿子，回退成 score_prev 会让落库分数
+        # 与正文差一轮（score_prev 描述的是更早的那份）。
         if score_prev >= 0 and cur <= score_prev + 1:
             _say("  分数没有提升，停止迭代")
-            score = score_prev
             break
 
         score_prev = cur

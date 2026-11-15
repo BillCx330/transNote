@@ -17,7 +17,13 @@ class FunAsrEngine:
         self.language = language
 
     def transcribe(
-        self, audio: Path, duration_ms: int, on_progress: ProgressFn | None = None
+        self,
+        audio: Path,
+        duration_ms: int,
+        on_progress: ProgressFn | None = None,
+        *,
+        start_ms: int = 0,
+        on_chunk=None,
     ) -> list[AsrChunk]:
         raise FatalError(
             ErrorCode.ASR_UNAVAILABLE,

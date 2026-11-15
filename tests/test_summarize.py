@@ -229,3 +229,76 @@ def test_extractive_ignores_noise():
                       seg_ids=["seg_000001", "seg_000002"], source="fixed")
     summary = summarize_extractive("t", [section], segs)
     assert "嗯" not in summary.markdown
+
+
+def test_score_describes_the_kept_draft():
+    """停止迭代时不采纳新稿，但分数必须描述手上这份稿，不能回退一轮。"""
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[
+            {"score": 70, "issues": [{"type": "压缩", "detail": "x"}], "verdict": "revise", "revised": REVISED},
+            {"score": 71, "issues": [{"type": "压缩", "detail": "y"}], "verdict": "revise", "revised": REVISED + "\n补一句。"},
+        ],
+    )
+    final, score, rounds = refine(client, DRAFT, _segs(), max_rounds=2, threshold=80)
+    assert final == REVISED.strip()      # 保留上一轮修改稿
+    assert score == 71                   # 71 描述的就是这份稿
+    assert rounds == 2
+
+
+class _FakeLlmClient:
+    model = "fake"
+
+    def close(self):
+        pass
+
+
+def _summarize_inputs():
+    from transnote.domain.models import Course, Episode
+
+    course = Course(id="BVx", source_url="u", bvid="BVx", title="课", up_name="up",
+                    cover_url="", structure="pages")
+    ep = Episode(id="e", course_id="BVx", idx=1, bvid="BVx", cid=1, title="第一讲",
+                 duration_ms=60_000, page_url="u")
+    sec = Section(id="sec_01", idx=1, title="第一章", start_ms=0, end_ms=60_000,
+                  seg_ids=["seg_000001"])
+    segs = [Segment(id="seg_000001", start_ms=0, end_ms=60_000,
+                    text="元组是不可变序列，用小括号定义。", source="asr")]
+    return course, ep, [sec], segs
+
+
+def test_auth_error_is_not_swallowed(monkeypatch):
+    """登录失效必须上抛（触发熔断），不能伪装成"这集降级成抽取式"。"""
+    import pytest
+
+    from transnote.config import Config
+    from transnote.errors import ErrorCode, FatalError
+    from transnote.summarize import summarize as summarize_fn
+    import transnote.summarize as summarize_mod
+
+    monkeypatch.setattr(summarize_mod, "build_client", lambda _cfg: _FakeLlmClient())
+
+    def boom(*_a, **_k):
+        raise FatalError(ErrorCode.AUTH_REQUIRED, "cookie expired")
+
+    monkeypatch.setattr(summarize_mod, "author_note", boom)
+
+    with pytest.raises(FatalError):
+        summarize_fn(Config(), *_summarize_inputs())
+
+
+def test_other_llm_failures_still_degrade(monkeypatch):
+    from transnote.config import Config
+    from transnote.errors import ErrorCode, FatalError
+    from transnote.summarize import summarize as summarize_fn
+    import transnote.summarize as summarize_mod
+
+    monkeypatch.setattr(summarize_mod, "build_client", lambda _cfg: _FakeLlmClient())
+
+    def boom(*_a, **_k):
+        raise FatalError(ErrorCode.LLM_FAILED, "500")
+
+    monkeypatch.setattr(summarize_mod, "author_note", boom)
+    out = summarize_fn(Config(), *_summarize_inputs())
+    assert out.mode == "extractive"
+    assert "元组是不可变序列" in out.markdown

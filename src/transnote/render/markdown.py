@@ -17,8 +17,13 @@ from ..config import Config
 from ..domain.models import Course, Episode, Section, Segment, SubtitleDoc
 from ..summarize.schema import NoteSummary
 from ..util.timefmt import human_duration, ms_to_ts
-from .sanitize import normalize_math, sanitize
-from .sanitize import _number_headings as _number_headings  # noqa: F401  向后兼容
+from .sanitize import sanitize
+
+# 这两个函数曾经在本模块也有一份实现（而且不跳代码块，会在代码里乱改 LaTeX），
+# 把 sanitize 的安全版本遮蔽了。现在只做 re-export：统一由卫生层提供，
+# 老的 `from transnote.render.markdown import normalize_math` 仍然可用。
+from .sanitize import _number_headings as _number_headings  # noqa: F401
+from .sanitize import normalize_math as normalize_math  # noqa: F401
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
 
@@ -31,45 +36,6 @@ TYPE_LABEL = {
 }
 
 
-def _is_list_line(s: str) -> bool:
-    return bool(re.match(r"^([-*+] |\d+\. )", s))
-
-
-def _is_table_line(s: str) -> bool:
-    return s.startswith("|")
-
-
-def _tidy(md: str) -> str:
-    """收拾多余空行，但**不动代码块内部**。
-
-    Markdown 对空行极其敏感：列表项之间有空行会变成"松散列表"，
-    表格行之间有空行会直接把表拆成多个表。但代码块里的空行是有意义的，
-    删了会把代码粘在一起。
-    """
-    lines = [ln.rstrip() for ln in md.split("\n")]
-    out: list[str] = []
-    in_fence = False
-    for i, ln in enumerate(lines):
-        if ln.lstrip().startswith("```"):
-            in_fence = not in_fence
-            out.append(ln)
-            continue
-        if in_fence:
-            out.append(ln)
-            continue
-        if ln == "":
-            nxt = next((x for x in lines[i + 1 :] if x != ""), "")
-            prev = next((x for x in reversed(out) if x != ""), "")
-            if _is_list_line(prev) and _is_list_line(nxt):
-                continue
-            if _is_table_line(prev) and _is_table_line(nxt):
-                continue
-            if out and out[-1] == "":
-                continue
-        out.append(ln)
-    return "\n".join(out).strip() + "\n"
-
-
 def _env() -> Environment:
     return Environment(
         loader=FileSystemLoader(str(_TEMPLATE_DIR)),
@@ -79,40 +45,6 @@ def _env() -> Environment:
         keep_trailing_newline=True,
         autoescape=False,
     )
-
-
-_NUMBERED = re.compile(r"^## \d+[.、]")
-
-# LaTeX 定界符归一：模型有时写 \(...\) / \[...\]，有时写 $...$ / $$...$$。
-# 各家渲染器对前者支持不一（Obsidian/Typora/KaTeX 行，GitHub 都不行），
-# 统一成 $ / $$ 一套，别处贴出去也最不容易变成"乱码"。
-_PAREN_INLINE = re.compile(r"\\\((.+?)\\\)", re.S)
-_PAREN_BLOCK = re.compile(r"\\\[(.+?)\\\]", re.S)
-
-
-def normalize_math(text: str) -> str:
-    text = _PAREN_BLOCK.sub(r"$$\1$$", text)
-    text = _PAREN_INLINE.sub(r"$\1$", text)
-    return text
-
-
-def _number_headings(md: str) -> str:
-    """给二级标题加序号。模型经常忘记编号，交给代码做更稳。
-
-    已经编过号的（如抽取式产出的 `## 1. 全文`）跳过，不重复加。
-    """
-    out: list[str] = []
-    n = 0
-    in_fence = False
-    for line in md.splitlines():
-        if line.lstrip().startswith("```"):
-            in_fence = not in_fence
-        if not in_fence and line.startswith("## ") and not _NUMBERED.match(line):
-            n += 1
-            out.append(f"## {n}. {line[3:].strip()}")
-        else:
-            out.append(line)
-    return "\n".join(out)
 
 
 _BAD_FS = re.compile(r'[\\/:*?"<>|\r\n\t]+')

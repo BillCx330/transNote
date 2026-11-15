@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from ..config import Config
 from ..domain.models import Course, Episode, Section, Segment
+from ..errors import AUTH_ERRORS, ErrorCode, TransNoteError
 from ..llm.client import build_client
 from .author import author_note, plan_note, refine, review_once, write_note
 from .extractive import summarize_extractive
@@ -63,9 +64,18 @@ def summarize(
             log=log,
             on_progress=on_progress,
         )
+    except TransNoteError as e:
+        # 登录态失效、配置错误：重试也不会好，而且"降级成抽取式"会把问题
+        # 伪装成"这集笔记质量一般"。上抛让队列按 AUTH 熔断停下。
+        if e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID:
+            raise
+        _say(f"大模型生成失败（{e}），改用抽取式摘要")
+        return summarize_extractive(episode.title, sections, segments)
     except Exception as e:
         _say(f"大模型生成失败（{type(e).__name__}: {e}），改用抽取式摘要")
         return summarize_extractive(episode.title, sections, segments)
+    finally:
+        client.close()
 
     if summary.mode == "none" or not summary.markdown.strip():
         _say("大模型没有产出有效正文，改用抽取式摘要")

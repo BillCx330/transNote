@@ -101,8 +101,14 @@ class TransNoteError(Exception):
         self.message = message or MESSAGES.get(self.code, str(self.code))
         if retryable is not None:
             self.retryable = retryable
+        elif code is not None and type(self) is TransNoteError:
+            # 直接抛 TransNoteError(code=...) 时，由错误码决定
+            self.retryable = code in RETRYABLE
         else:
-            self.retryable = type(self).retryable or self.code in RETRYABLE
+            # FatalError / RetryableError 的子类语义优先。
+            # 以前这里是 `type(self).retryable or code in RETRYABLE`，导致
+            # FatalError(NETWORK) 被静默改成"可重试"——显式标了 fatal 却没生效。
+            self.retryable = type(self).retryable
         self.hint = hint if hint is not None else HINTS.get(self.code)
         super().__init__(self.message)
 

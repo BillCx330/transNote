@@ -97,10 +97,7 @@ def stage_acquire(ctx: Ctx) -> None:
             cues, ep.duration_ms, source="manual", lan="manual", is_machine=False
         )
     else:
-        try:
-            player = ctx.client.player(ep.bvid, ep.cid)
-        except TransNoteError:
-            raise
+        player = ctx.client.player(ep.bvid, ep.cid)
         chapters = player.get("view_points") or []
         subs = (player.get("subtitle") or {}).get("subtitles") or []
         picked = pick_subtitle(subs, ctx.cfg.source.prefer_lang)
@@ -612,50 +609,56 @@ def stage_frames(ctx: Ctx) -> None:
     client = build_client(ctx.cfg.llm)
     vision_model = ctx.cfg.llm.vision_model
 
-    for i, req in enumerate(requests, start=1):
-        out = frame_dir / f"frame_{i:02d}.jpg"
-        try:
-            grab_frame(
-                streams.video_url,
-                req.at_ms,
-                out,
-                width=ctx.cfg.frames.width,
-                quality=ctx.cfg.frames.jpeg_quality,
-                proxy=ctx.cfg.source.proxy,
-                timeout_s=60,
-            )
-        except Exception as e:  # 单帧失败不影响其它帧
-            ctx.log(f"  取帧 {i}/{len(requests)} 失败（{type(e).__name__}），跳过")
-            continue
-        ctx.log(f"  取帧 {i}/{len(requests)}：{ms_to_ts(req.at_ms)}（{req.cue}）")
-
-        text = ""
-        if client is not None and vision_model:
+    try:
+        # 视觉客户端复用同一个连接，用完必须显式关闭；
+        # 200 集每集一个 Client 会把 socket 攒到 GC 才回收。
+        for i, req in enumerate(requests, start=1):
+            out = frame_dir / f"frame_{i:02d}.jpg"
             try:
-                text = client.chat_vision(
-                    VISION_SYSTEM,
-                    VISION_PROMPT.format(
-                        ts=ms_to_ts(req.at_ms),
-                        section=req.section_title or "（无章节）",
-                        cue=req.cue,
-                    ),
-                    [out],
-                    max_tokens=ctx.cfg.frames.vision_max_tokens,
-                    model=vision_model,
-                ).strip()
-            except Exception as e:
-                ctx.log(f"  画面转文字失败（{type(e).__name__}: {str(e)[:100]}），只保留图片")
-        data["frames"].append(
-            {
-                "at_ms": req.at_ms,
-                "section_idx": req.section_idx,
-                "section_title": req.section_title,
-                "cue": req.cue,
-                "image": store.rel(out),
-                "text": text,
-            }
-        )
+                grab_frame(
+                    streams.video_url,
+                    req.at_ms,
+                    out,
+                    width=ctx.cfg.frames.width,
+                    quality=ctx.cfg.frames.jpeg_quality,
+                    proxy=ctx.cfg.source.proxy,
+                    timeout_s=60,
+                )
+            except Exception as e:  # 单帧失败不影响其它帧
+                ctx.log(f"  取帧 {i}/{len(requests)} 失败（{type(e).__name__}），跳过")
+                continue
+            ctx.log(f"  取帧 {i}/{len(requests)}：{ms_to_ts(req.at_ms)}（{req.cue}）")
 
+            text = ""
+            if client is not None and vision_model:
+                try:
+                    text = client.chat_vision(
+                        VISION_SYSTEM,
+                        VISION_PROMPT.format(
+                            ts=ms_to_ts(req.at_ms),
+                            section=req.section_title or "（无章节）",
+                            cue=req.cue,
+                        ),
+                        [out],
+                        max_tokens=ctx.cfg.frames.vision_max_tokens,
+                        model=vision_model,
+                    ).strip()
+                except Exception as e:
+                    ctx.log(f"  画面转文字失败（{type(e).__name__}: {str(e)[:100]}），只保留图片")
+            data["frames"].append(
+                {
+                    "at_ms": req.at_ms,
+                    "section_idx": req.section_idx,
+                    "section_title": req.section_title,
+                    "cue": req.cue,
+                    "image": store.rel(out),
+                    "text": text,
+                }
+            )
+
+    finally:
+        if client is not None:
+            client.close()
     store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"], data)
 
 

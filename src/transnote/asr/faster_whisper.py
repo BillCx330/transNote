@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from ..errors import ErrorCode, FatalError
+from ..errors import ErrorCode, FatalError, RetryableError
 from .base import AsrChunk, ProgressFn
 
 
@@ -328,7 +328,7 @@ class FasterWhisperEngine:
             # 去配环境变量友善得多。
             msg = str(e).lower()
             if not (any(k in msg for k in ("cublas", "cudnn", "cuda")) and self.device != "cpu"):
-                raise FatalError(ErrorCode.ASR_FAILED, f"{type(e).__name__}: {e}") from e
+                raise RetryableError(ErrorCode.ASR_FAILED, f"{type(e).__name__}: {e}") from e
             if on_progress:
                 on_progress(0.0, "GPU 不可用（缺少 CUDA 运行库），已切换 CPU")
             self.device = "cpu"
@@ -339,7 +339,7 @@ class FasterWhisperEngine:
             except Exception as e2:
                 raise FatalError(ErrorCode.ASR_FAILED, f"{type(e2).__name__}: {e2}") from e2
         except Exception as e:
-            raise FatalError(ErrorCode.ASR_FAILED, f"{type(e).__name__}: {e}") from e
+            raise RetryableError(ErrorCode.ASR_FAILED, f"{type(e).__name__}: {e}") from e
 
         chunks = done
 

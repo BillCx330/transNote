@@ -63,7 +63,7 @@ def _run(cmd: list[str], timeout: float, proxy: str | None = None) -> None:
     try:
         proc = subprocess.run(cmd, capture_output=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired as e:
-        raise FatalError(ErrorCode.NETWORK, f"ffmpeg 超时（{timeout:.0f}s）") from e
+        raise RetryableError(ErrorCode.NETWORK, f"ffmpeg 超时（{timeout:.0f}s）") from e
     if proc.returncode != 0:
         err = proc.stderr.decode("utf-8", errors="replace").strip().splitlines()
         tail = " | ".join(err[-3:]) if err else "无输出"
@@ -75,7 +75,7 @@ def _run(cmd: list[str], timeout: float, proxy: str | None = None) -> None:
             raise RetryableError(
                 ErrorCode.NETWORK, f"CDN 返回 5XX（常见于代理干扰或直链过期）：{tail}"
             )
-        raise FatalError(ErrorCode.SOURCE_ERROR, f"ffmpeg 失败：{tail}")
+        raise RetryableError(ErrorCode.SOURCE_ERROR, f"ffmpeg 失败：{tail}")
 
 
 def extract_audio(
@@ -106,7 +106,7 @@ def extract_audio(
     cmd += ["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(out)]
     _run(cmd, timeout_s, proxy)
     if not out.is_file() or out.stat().st_size < 1024:
-        raise FatalError(ErrorCode.SOURCE_ERROR, "音频文件为空，可能是直链失效")
+        raise RetryableError(ErrorCode.SOURCE_ERROR, "音频文件为空，可能是直链失效")
 
     want = expected_ms if expected_ms is not None else duration_ms
     ensure_complete(out, want)

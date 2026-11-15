@@ -133,12 +133,6 @@ class Database:
         self.conn.execute(f"UPDATE episodes SET {', '.join(sets)} WHERE id = ?", params)
         self.conn.commit()
 
-    def next_pending_episode(self, course_id: str) -> sqlite3.Row | None:
-        return self.conn.execute(
-            "SELECT * FROM episodes WHERE course_id = ? AND status IN ('pending','running') ORDER BY idx LIMIT 1",
-            (course_id,),
-        ).fetchone()
-
     # ---------- jobs ----------
 
     def ensure_jobs(self, ep_id: str, stages: list[str]) -> None:

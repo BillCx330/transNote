@@ -81,6 +81,25 @@ class LlmClient:
         self.temperature = temperature
         self.max_retries = max_retries
         self.usage = Usage()
+        # 复用连接：每集要发 4–6 次请求，每次新建 Client 都要一次 TLS 握手。
+        # 200 集就是上千次多余的握手，弱网下非常明显。
+        self._http: httpx.Client | None = None
+
+    def _client(self) -> httpx.Client:
+        if self._http is None:
+            self._http = httpx.Client(timeout=self.timeout_s)
+        return self._http
+
+    def close(self) -> None:
+        if self._http is not None:
+            self._http.close()
+            self._http = None
+
+    def __enter__(self) -> "LlmClient":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
 
     def _post(self, payload: dict) -> dict:
         headers = {
@@ -90,8 +109,7 @@ class LlmClient:
         last: Exception | None = None
         for attempt in range(self.max_retries + 1):
             try:
-                with httpx.Client(timeout=self.timeout_s) as c:
-                    r = c.post(f"{self.base_url}/chat/completions", json=payload, headers=headers)
+                r = self._client().post(f"{self.base_url}/chat/completions", json=payload, headers=headers)
                 if r.status_code == 429 or r.status_code >= 500:
                     raise httpx.HTTPStatusError(f"HTTP {r.status_code}", request=r.request, response=r)
                 if r.status_code >= 400:

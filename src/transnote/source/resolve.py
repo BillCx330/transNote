@@ -15,7 +15,7 @@ import urllib.request
 from dataclasses import dataclass
 
 from ..domain.models import Course, Page
-from ..errors import ErrorCode, FatalError
+from ..errors import ErrorCode, FatalError, RetryableError
 from .bili_api import UA, BiliClient
 
 _BV = re.compile(r"(BV[0-9A-Za-z]{10})")
@@ -50,7 +50,7 @@ def expand_short_url(url: str, timeout: float = 10.0) -> str:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.geturl()
     except (urllib.error.URLError, TimeoutError) as e:
-        raise FatalError(ErrorCode.NETWORK, f"短链展开失败：{e}") from e
+        raise RetryableError(ErrorCode.NETWORK, f"短链展开失败：{e}") from e
 
 
 def parse_target(url: str) -> Target:
@@ -188,7 +188,17 @@ def build_course(client: BiliClient, url: str, target: Target | None = None) -> 
 
 
 def page_url(course: Course, idx: int) -> str:
-    page = course.pages[idx - 1]
+    """第 idx 集的播放地址。
+
+    优先按 `page` 号匹配，而不是 `course.pages[idx-1]`：UGC 合集里两者的
+    对应关系依赖"page 号连续从 1 开始"这个隐含假设，一旦不成立就会拿到
+    相邻集的地址（表现为音频/字幕对不上）。
+    """
+    page = next((p for p in course.pages if p.page == idx), None)
+    if page is None:
+        if not 1 <= idx <= len(course.pages):
+            raise FatalError(ErrorCode.CONFIG_INVALID, f"课程里没有第 {idx} 集")
+        page = course.pages[idx - 1]
     bvid = page.bvid or course.bvid
     if page.url_page:
         return f"https://www.bilibili.com/video/{bvid}?p={page.url_page}"

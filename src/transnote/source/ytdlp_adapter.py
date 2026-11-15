@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from ..errors import ErrorCode, FatalError
+from ..errors import ErrorCode, FatalError, RetryableError
 from .bili_api import UA
 
 
@@ -88,10 +88,10 @@ def get_streams(page_url: str, cookie_file: Path | None = None) -> Streams:
             raise FatalError(
                 ErrorCode.AUTH_REQUIRED, f"取流被拒，疑似登录态失效：{msg[:160]}"
             ) from e
-        raise FatalError(ErrorCode.SOURCE_ERROR, f"取流失败：{msg[:200]}") from e
+        raise RetryableError(ErrorCode.SOURCE_ERROR, f"取流失败：{msg[:200]}") from e
 
     if not info:
-        raise FatalError(ErrorCode.SOURCE_ERROR, "取流失败：无返回")
+        raise RetryableError(ErrorCode.SOURCE_ERROR, "取流失败：无返回")
 
     # 多 P 且未指定 p 时可能返回 playlist，这里只取第一个（调用方总会带 ?p=N）
     if info.get("_type") == "playlist":

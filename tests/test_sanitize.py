@@ -137,3 +137,16 @@ def test_punct_not_converted_inside_math():
     assert "\\text{如果,那么}" in r.text
     # 正文里的逗号仍然会被转换
     assert "成立，则" in r.text
+
+
+def test_normalize_math_is_exported_safely_from_render():
+    """render.markdown 曾经另有一份不跳代码块的实现，把安全版本遮蔽了。"""
+    from transnote.render.markdown import normalize_math as via_markdown
+    from transnote.render.sanitize import normalize_math as via_sanitize
+
+    assert via_markdown is via_sanitize
+
+    src = "```python\nre.sub(r\"\\(\\d+\\)\", \"\", s)\n```\n\n行内 \\(x\\)"
+    out = via_markdown(src)
+    assert r"\(\d+\)" in out      # 代码块里的正则原样保留
+    assert "$x$" in out           # 代码块外的定界符被统一

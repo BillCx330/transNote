@@ -31,7 +31,17 @@ class AsrEngine(Protocol):
         audio: Path,
         duration_ms: int,
         on_progress: ProgressFn | None = None,
-    ) -> list[AsrChunk]: ...
+        *,
+        start_ms: int = 0,
+        on_chunk: Callable[[AsrChunk], None] | None = None,
+    ) -> list[AsrChunk]:
+        """转写整段音频。
+
+        start_ms>0：从音频中间续写（阶段内断点）；on_chunk：每产出一段就回调，
+        供调用方增量落盘。实现可以不支持这两项，但签名要一致——否则换引擎时
+        会在运行期报"unexpected keyword argument"。
+        """
+        ...
 
 
 def build_engine(

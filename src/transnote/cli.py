@@ -1,7 +1,7 @@
 """命令行入口。
 
-三个命令就够用：doctor 自检、grab 干活、status 看进度。
-UI 是 M3 的事——流水线的正确性只在批量跑几十个 P 时才暴露，UI 会掩盖问题。
+日常三条命令：doctor 自检、grab 干活、status 看进度；另外有 plan / estimate /
+retry / export / models / serve。图形界面在 `serve`（本地 Web，见 web/app.py）。
 """
 
 from __future__ import annotations
