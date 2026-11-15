@@ -92,6 +92,7 @@ _state: dict[str, Any] = {
     "run_done": 0,
     "run_failed": 0,
     "ep_times": [],           # 已完成单集的墙钟耗时
+    "run_cfg": None,          # 本次任务生效的配置（含高级选项覆盖）
     "logs": deque(maxlen=300),
 }
 
@@ -343,9 +344,14 @@ def _asr_speed(cfg: Config) -> float:
 
 
 def _priors_for(duration_ms: int) -> dict[str, float]:
-    """按本次配置给七个阶段估耗时。配置读不到就用内置默认值。"""
+    """按**本次任务生效的配置**给七个阶段估耗时。
+
+    注意不能直接用 `_cfg()`：高级选项（--frames / 换模型 / 关大模型）只作用于
+    这一次任务，写回不了配置文件。实跑开启按需截图时，先验仍按 frames=0.2s 算，
+    结果 frames 阶段一起跑就显示 97% 并停住 14 秒。
+    """
     try:
-        cfg = _cfg()
+        cfg = _state.get("run_cfg") or _cfg()
         return stage_priors(
             duration_ms,
             asr_speed=_asr_speed(cfg),
@@ -445,11 +451,12 @@ def _progress(frac: float, msg: str) -> None:
             _state["logs"].append(f"{datetime.now().strftime('%H:%M:%S')}  · {msg}")
 
 
-def _start(job: str, fn) -> None:
+def _start(job: str, fn, cfg: Config | None = None) -> None:
     with _lock:
         if _state["running"]:
             raise RuntimeError("已有任务在跑")
         _cancel.clear()
+        _state["run_cfg"] = cfg
         _state["running"] = True
         _state["job"] = job
         _state["course_title"] = ""
@@ -894,7 +901,7 @@ def grab(req: GrabReq) -> dict:
             _log(f"✗ P{r.idx} {r.error}")
 
     try:
-        _start(req.url, job)
+        _start(req.url, job, cfg_final)
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
     return {"ok": True}
@@ -943,7 +950,7 @@ def retry(req: RetryReq) -> dict:
         )
 
     try:
-        _start("重试", job)
+        _start("重试", job, cfg)
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
     return {"ok": True, "count": len(idxs)}

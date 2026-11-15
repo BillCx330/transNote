@@ -14,3 +14,8 @@ config.yml
 
 node_modules/
 dist/
+
+# 覆盖率工具产物
+.coverage
+coverage.xml
+htmlcov/

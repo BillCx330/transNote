@@ -131,3 +131,28 @@ def test_auth_error_exposes_hint(fresh):
     )
     data = web_app.running()
     assert "Cookie" in data["last_error"]["hint"] or "cookies" in data["last_error"]["hint"]
+
+
+def test_priors_follow_task_overrides(monkeypatch):
+    """高级选项只作用于本次任务，进度先验必须用"生效配置"而不是磁盘配置。
+
+    实跑开按需截图时，先验仍按 frames=0.2s 算，frames 阶段一到 97% 就停住。
+    """
+    from transnote.config import Config
+
+    base = Config(frames={"enabled": False}, llm={"enabled": False})
+    over = Config(frames={"enabled": True}, llm={"enabled": False})
+    monkeypatch.setattr(web_app, "_cfg", lambda: base)
+    monkeypatch.setattr(web_app, "_asr_speed", lambda _c: 8.0)
+
+    with web_app._lock:
+        web_app._state["run_cfg"] = None
+    assert web_app._priors_for(60_000)["frames"] == 0.2
+
+    with web_app._lock:
+        web_app._state["run_cfg"] = over
+    try:
+        assert web_app._priors_for(60_000)["frames"] == 25.0
+    finally:
+        with web_app._lock:
+            web_app._state["run_cfg"] = None
