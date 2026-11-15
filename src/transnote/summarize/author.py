@@ -476,8 +476,12 @@ def refine(
     threshold: int = 80,
     hints: list[str] | None = None,
     log=None,
+    issues_out: list[dict] | None = None,
 ) -> tuple[str, int, int]:
     """审校循环。返回 (最终稿, 最终得分, 实际轮数)。
+
+    `issues_out`：把每轮的结构化问题收集起来（上限 20 条/轮）。以前只打印第一条，
+    其余全丢——想统计"这类课最常犯什么错"就没有数据。
 
     收敛条件：拿到 pass 且分数达标，或轮数用完，或修改稿不可用（截断/跑偏）。
     """
@@ -501,6 +505,8 @@ def refine(
 
         cur = res["score"]
         issues = res["issues"]
+        if issues_out is not None:
+            issues_out.extend([x for x in issues if isinstance(x, dict)][:20])
         kinds = {str(x.get("type") or "") for x in issues if isinstance(x, dict)}
         first = next((x for x in issues if isinstance(x, dict)), {})
         detail = str(first.get("detail") or "").strip()[:60]
@@ -585,7 +591,15 @@ def author_note(
             written.extend(_headings(part))
         if on_progress:
             on_progress(0.72, "合并各段")
-        draft = merge_parts(client, course, episode, plan, parts)
+        merged = merge_parts(client, course, episode, plan, parts)
+        joined = "\n\n".join(parts)
+        # 合并是一次额外调用，可能把内容压掉或截断；以前直接采信。
+        # 现在跟"各段原样拼接"比一下：掉一半以上或没有小节标题，就用拼接稿。
+        if not _usable_revision(joined, merged) or len(merged) < len(joined) * 0.55:
+            _say(f"  合并稿疑似丢内容（{len(merged)}/{len(joined)} 字），改用各段拼接")
+            draft = joined
+        else:
+            draft = merged
 
     # 初稿先做一次机械质检：疑似漏写的小节直接进审校提示词，比等用户发现靠谱
     quality = analyze(draft, sections=sections or [], segments=usable, plan_sections=len(plan.sections))
@@ -593,13 +607,14 @@ def author_note(
         _say(f"  初稿疑似漏写：{'、'.join(quality.missing_sections[:3])}")
 
     score, rounds = 0, 0
+    review_issues: list[dict] = []
     if max_review_rounds > 0 and draft.strip():
         if on_progress:
             on_progress(0.86, "审校")
         draft, score, rounds = refine(
             client, draft, usable,
             max_rounds=max_review_rounds, threshold=quality_threshold,
-            hints=quality.missing_sections, log=log,
+            hints=quality.missing_sections, log=log, issues_out=review_issues,
         )
 
     # 最终稿再算一次：这才是要落盘、要跨版本比较的那份
@@ -622,5 +637,6 @@ def author_note(
             "quality_score": score,
             "review_rounds": rounds,
             "quality": quality.to_dict(),
+            "review": {"issues": review_issues[:40]},
         },
     )

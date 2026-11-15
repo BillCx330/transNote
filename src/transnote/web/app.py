@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import statistics
 import threading
 import time
 from collections import deque
@@ -320,11 +321,20 @@ def _log(msg: str) -> None:
             _state["stages"][m.group(1)] = "done"
 
 
-def _asr_speed(cfg: Config) -> float:
-    """本机实测的转写速度（音频秒 / 耗时秒）。
+def _cuda_ok() -> bool:
+    try:
+        from ..asr.faster_whisper import cuda_status
 
-    读 metrics 里 stage_transcribe 记下的指数滑动平均；没有实测就退回保守的
-    8×。GPU 与 CPU 能差 8 倍，用实测值能让"转写"阶段的先验耗时更接近现实。
+        return bool(cuda_status()[0])
+    except Exception:
+        return False
+
+
+def _asr_speed(cfg: Config) -> float:
+    """本机实测的转写速度（音频秒 / 耗时秒），**按当前设备取**。
+
+    以前取所有设备里的最大值：在 GPU 上跑过 20× 之后，改用 CPU 跑也会按 20× 估，
+    转写阶段的先验耗时直接差 8 倍。现在先按 device 精确匹配，匹配不到取中位数。
     """
     try:
         from ..store.db import Database
@@ -333,12 +343,23 @@ def _asr_speed(cfg: Config) -> float:
         db = Database(cfg.data_dir / "transnote.db")
         try:
             rows = db.conn.execute(
-                "SELECT value FROM metrics WHERE key LIKE ?", (prefix + "%",)
+                "SELECT key, value FROM metrics WHERE key LIKE ?", (prefix + "%",)
             ).fetchall()
         finally:
             db.close()
-        values = [float(r["value"]) for r in rows if r["value"]]
-        return max(values) if values else 8.0
+        by_device = {
+            str(r["key"]).rsplit(":", 1)[-1]: float(r["value"])
+            for r in rows
+            if r["value"]
+        }
+        if not by_device:
+            return 8.0
+        device = cfg.asr.device
+        if device == "auto":
+            device = "cuda" if _cuda_ok() else "cpu"
+        if device in by_device:
+            return by_device[device]
+        return statistics.median(by_device.values())
     except Exception:
         return 8.0
 

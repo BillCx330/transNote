@@ -156,3 +156,39 @@ def test_priors_follow_task_overrides(monkeypatch):
     finally:
         with web_app._lock:
             web_app._state["run_cfg"] = None
+
+
+def test_asr_speed_uses_current_device(tmp_path, monkeypatch):
+    """GPU 上跑过 20× 之后改用 CPU，不能还按 20× 估——那会把转写先验算成 1/8。"""
+    from transnote.config import Config
+    from transnote.store.db import Database
+
+    cfg = Config(app={"data_dir": tmp_path}, asr={"device": "cpu"})
+    db = Database(tmp_path / "transnote.db")
+    try:
+        db.set_metric("asr_speed:faster-whisper:small:cuda", 20.0)
+        db.set_metric("asr_speed:faster-whisper:small:cpu", 2.4)
+    finally:
+        db.close()
+
+    assert web_app._asr_speed(cfg) == 2.4
+
+    auto = Config(app={"data_dir": tmp_path}, asr={"device": "auto"})
+    monkeypatch.setattr(web_app, "_cuda_ok", lambda: False)
+    assert web_app._asr_speed(auto) == 2.4
+    monkeypatch.setattr(web_app, "_cuda_ok", lambda: True)
+    assert web_app._asr_speed(auto) == 20.0
+
+
+def test_asr_speed_falls_back_to_median(tmp_path):
+    from transnote.config import Config
+    from transnote.store.db import Database
+
+    cfg = Config(app={"data_dir": tmp_path}, asr={"device": "cuda"})
+    db = Database(tmp_path / "transnote.db")
+    try:
+        db.set_metric("asr_speed:faster-whisper:small:cpu", 2.0)
+        db.set_metric("asr_speed:faster-whisper:small:other", 4.0)
+    finally:
+        db.close()
+    assert web_app._asr_speed(cfg) == 3.0      # 中位数

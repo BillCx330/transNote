@@ -365,3 +365,49 @@ def test_no_visual_block_when_frames_disabled():
     author_note(client, "c", "e", _segs(), max_review_rounds=0)
     writes = [u for u in client.md_users if "结构：" in u]
     assert writes and "画面信息" not in writes[0]
+
+
+def test_refine_collects_all_issues():
+    """审校的结构化问题要能拿到：以前只打印第一条，其余丢掉。"""
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[
+            {"score": 60, "issues": [{"type": "遗漏", "detail": "a"}, {"type": "编造", "detail": "b"}],
+             "verdict": "revise", "revised": REVISED},
+            {"score": 70, "issues": [{"type": "重复", "detail": "c"}], "verdict": "revise",
+             "revised": REVISED},
+        ],
+    )
+    sink: list[dict] = []
+    refine(client, DRAFT, _segs(), max_rounds=2, threshold=95, issues_out=sink)
+    assert [x["type"] for x in sink] == ["遗漏", "编造", "重复"]
+
+
+def test_author_note_stores_review_issues():
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[{"score": 60, "issues": [{"type": "遗漏", "detail": "少了一节"}],
+                  "verdict": "revise", "revised": REVISED}],
+    )
+    summary = author_note(client, "c", "e", _segs(), max_review_rounds=1, quality_threshold=95)
+    issues = summary.usage["review"]["issues"]
+    assert issues and issues[0]["type"] == "遗漏"
+
+
+def test_short_merge_falls_back_to_concatenated_parts():
+    """合并调用可能把内容压掉：掉一半以上就改用各段拼接，而不是照样落盘。"""
+    class ShortMerge(FakeClient):
+        def chat_markdown(self, system, user, *, max_tokens=4000):
+            self.usage.calls += 1
+            self.md_calls += 1
+            self.md_users.append(user)
+            if "合并" in user or "片段1" in user:
+                return "## 1. 极简\n\n太短了。"
+            return self.draft
+
+    client = ShortMerge(draft=DRAFT)
+    summary = author_note(
+        client, "c", "e", _segs(n=60, pad=400), max_review_rounds=0, max_chars=3000
+    )
+    assert summary.markdown.count("## ") >= 2   # 拼接稿保留了各段小节，不是那条极简合并
+    assert "太短了" not in summary.markdown
