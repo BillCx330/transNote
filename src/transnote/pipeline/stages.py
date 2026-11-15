@@ -722,9 +722,13 @@ def stage_frames(ctx: Ctx) -> None:
         store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"], data)
         return
 
-    # 只保留"最终要的帧"：agent 可能取了几帧又放弃，图留在盘上会让人误会
-    wanted = {int(r.at_ms) for r in requests} if requests else set()
-    frames = [c for c in captured if c["at_ms"] in wanted] if wanted else captured
+    # 只保留"最终要的帧"：agent 可能取了几帧又放弃，图留在盘上会让人误会。
+    # requests 为空表示模型明确说"不需要"，此时 captured 也应为空；不要回退成全部。
+    if requests is None:
+        frames = captured
+    else:
+        wanted = {int(r.at_ms) for r in requests}
+        frames = [c for c in captured if c["at_ms"] in wanted]
     keep = {c["image"].rsplit("/", 1)[-1] for c in frames}
     for img in frame_dir.glob("frame_*.jpg"):
         if img.name not in keep:
