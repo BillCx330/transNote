@@ -179,12 +179,12 @@ data/courses/{bvid}/episodes/p001/
 | 文档 | 内容 |
 |---|---|
 | [00-current-status.md](docs/00-current-status.md) | **当前状态与规划（权威）** |
-| [01-research-and-design.md](docs/01-research-and-design.md) | 开源方案调研、许可证分析、总体架构 |
-| [02-decisions.md](docs/02-decisions.md) | 五项设计决策及其后果 |
-| [03-m0-plan.md](docs/03-m0-plan.md) | M0 详细方案、验收标准、实现状态 |
-| [04-acceptance.md](docs/04-acceptance.md) | 第一轮验收步骤 |
-| [05-retest.md](docs/05-retest.md) | 三个问题的复测清单与结果 |
-| [06-m1-summary.md](docs/06-m1-summary.md) | M1 结构化笔记的设计与实测 |
+| [02-decisions.md](docs/02-decisions.md) | ADR：关键决策与后果 |
+| [08-runbook.md](docs/08-runbook.md) | 处理流程、选项与场景手册 |
+| [09-handover.md](docs/09-handover.md) | **交接文档（含未完成清单）** |
+| [11-progress-and-quality.md](docs/11-progress-and-quality.md) | 改动说明、验证方案、实测数据 |
+
+> 历史文档（调研稿、M0/M1 方案、验收记录）已删，git 历史可查。
 
 ## 说明
 
