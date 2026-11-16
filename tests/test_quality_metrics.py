@@ -173,3 +173,34 @@ def test_frontmatter_is_not_counted_as_body():
     with_fm = "---\ntitle: x\ncoverage: 0.9\n---\n\n" + body
     assert analyze(with_fm).chars == analyze(body).chars
     assert analyze(with_fm).sections == analyze(body).sections
+
+
+def test_structure_checks_catch_broken_markdown():
+    md = (
+        "## 1. 代码\n\n```python\nprint(1)\n```\n\n"
+        "## 2. 空小节\n\n"
+        "## 3. 公式\n\n$$a+b\n\n"
+        "## 3. 公式\n\n重复标题\n"
+    )
+    r = analyze(md)
+    joined = "；".join(r.warnings)
+    assert "空小节" in joined
+    assert "$$" in joined
+    assert "重复小节标题" in joined
+    assert r.structure["dup_headings"] == 1
+
+
+def test_unclosed_code_fence_is_flagged():
+    md = "## 1. 代码没闭合\n\n```python\nprint(1)\n"
+    r = analyze(md)
+    assert any("代码围栏未闭合" in w for w in r.warnings)
+
+
+def test_low_conf_ratio_is_warned():
+
+    segs = [
+        _seg(f"a{i}", "这是一句转写内容 " * 4, i * 1000, ["low_conf"] if i < 4 else [])
+        for i in range(6)
+    ]
+    r = analyze("## 1. 内容\n\n正文。", segments=segs)
+    assert any("置信度" in w for w in r.warnings)

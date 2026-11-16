@@ -534,6 +534,9 @@ class GrabReq(BaseModel):
     frames_max: int | None = None       # 单集最多取几帧
     frames_steps: int | None = None     # 取帧循环最多几轮
     emoji: bool | None = None           # 标题前是否带 emoji
+    reasoning_effort: str | None = None  # 思考强度 low/medium/high
+    asr_model: str | None = None        # 转写模型（覆盖档位默认）
+    glossary: str | None = None         # 术语表：进 asr.initial_prompt
     timestamps: bool | None = None      # 笔记正文标时间
     raw_subtitle: bool | None = None    # 末尾附原始转写
     t2s: bool | None = None             # 繁转简
@@ -587,6 +590,20 @@ def _cfg_with_overrides(cfg: Config, req: GrabReq) -> Config:
         put("frames", agent_max_steps=max(1, min(20, req.frames_steps)))
     if req.emoji is not None:
         put("render", emoji_headings=req.emoji)
+    if req.reasoning_effort:
+        if req.reasoning_effort not in {"low", "medium", "high"}:
+            raise HTTPException(400, "reasoning_effort 只能是 low/medium/high")
+        put("llm", reasoning_effort=req.reasoning_effort)
+    if req.asr_model:
+        if req.asr_model not in {"tiny", "base", "small", "medium", "large-v3"}:
+            raise HTTPException(400, "asr_model 只能是 tiny/base/small/medium/large-v3")
+        q = dict(data["quality"])
+        ov = dict(q.get("overrides") or {})
+        ov["asr_model"] = req.asr_model
+        q["overrides"] = ov
+        data["quality"] = q
+    if req.glossary:
+        put("asr", initial_prompt=req.glossary.strip()[:500])
     if req.timestamps is not None:
         put("render", timestamps=req.timestamps)
     if req.raw_subtitle is not None:
@@ -638,6 +655,9 @@ def meta() -> dict:
             "frames_max": cfg.frames.max_per_episode,
             "frames_steps": cfg.frames.agent_max_steps,
             "emoji": cfg.render.emoji_headings,
+            "reasoning_effort": cfg.llm.reasoning_effort or "",
+            "asr_model": "",
+            "glossary": cfg.asr.initial_prompt or "",
             "timestamps": cfg.render.timestamps,
             "raw_subtitle": cfg.render.include_raw_subtitle,
             "t2s": cfg.normalize.t2s,

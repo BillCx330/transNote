@@ -510,3 +510,16 @@ def test_emoji_on_by_default():
     author_note(client, "c", "e", _segs(), max_review_rounds=0)
     write_prompt = next(u for u in client.md_users if "结构：" in u)
     assert "每个 `##` 标题前加" in write_prompt
+
+
+def test_merge_by_headings_unions_same_section():
+    from transnote.summarize.author import merge_by_headings
+
+    a = "## 1. 元组\n\n定义 A\n\n定义 B\n"
+    b = "## 1. 元组\n\n定义 B\n\n定义 C\n\n## 2. 列表\n\n定义 L\n"
+    out = merge_by_headings([a, b])
+
+    assert out.count("## 元组") == 1            # 同名小节不再重复（编号由渲染统一加）
+    assert "定义 A" in out and "定义 C" in out
+    assert out.count("定义 B") == 1              # 重复正文去重
+    assert "## 列表" in out

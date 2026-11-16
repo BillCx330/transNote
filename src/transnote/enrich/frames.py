@@ -106,6 +106,7 @@ FRAME_AGENT_SYSTEM = """你是课程视频的编辑助手，负责判断"哪些�
 每取一帧都要花钱和时间，上限 {max_frames} 帧。判断标准是"这帧能补上文字里缺的信息"，
 不是"这帧可能有内容"。范围没读全就先读，别猜时间点。
 
+转写里带？的句子置信度低，文字很可能听错了，优先确认这些地方的画面。
 结束（不再取帧）时，只输出一个 JSON，不要写别的：
 {{"frames": [{{"at_ms": 12345, "reason": "画面里是什么、补上了哪条文字里没有的信息"}}],
  "skipped": "一句话说明为什么没取或为什么只取这些"}}
@@ -141,7 +142,8 @@ def _transcript_lines(segments: list[Segment], from_ms: int, to_ms: int, limit: 
             continue
         if to_ms and seg.start_ms >= to_ms:
             break
-        line = f"[{_ts(seg.start_ms)}] {(seg.text or '').strip()}"
+        mark = "？" if "low_conf" in seg.flags else ""
+        line = f"[{_ts(seg.start_ms)}] {(seg.text or '').strip()}{mark}"
         if used + len(line) > limit:
             truncated = True
             break

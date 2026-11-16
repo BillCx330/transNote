@@ -38,6 +38,54 @@ _FUNC_CHARS = set("的了是在和就都也很与及或者我你他她它这那�
 _PARA_SKIP = ("#", "|", "```", ">", "-", "*", "!", "[", "1.", "2.", "3.", "4.", "5.")
 
 
+def _strip_fences(md: str) -> str:
+    out, in_fence = [], False
+    for ln in md.splitlines():
+        if ln.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            out.append(ln)
+    return "\n".join(out)
+
+
+def _structure_issues(md: str) -> tuple[list[str], dict[str, int]]:
+    """确定性结构检查：代码围栏、公式分隔符、空小节、重复小节标题。"""
+    lines = md.splitlines()
+    fences = sum(1 for ln in lines if ln.lstrip().startswith("```"))
+    body = _strip_fences(md)
+
+    info = {"fences": fences, "empty_sections": 0, "dup_headings": 0}
+    issues: list[str] = []
+    if fences % 2:
+        issues.append(f"代码围栏未闭合（{fences} 个 ```）")
+    if body.count("$$") % 2:
+        issues.append("公式块 $$ 未闭合")
+    if body.replace("$$", "").count("$") % 2:
+        issues.append("行内公式 $ 未闭合")
+
+    titles: list[str] = []
+    empty = 0
+    cur_title, buf = None, []
+    for ln in body.splitlines() + ["## __END__"]:
+        if ln.startswith("## "):
+            if cur_title is not None:
+                titles.append(cur_title)
+                if not any(x.strip() and not x.startswith("#") for x in buf):
+                    empty += 1
+            cur_title, buf = _heading_text(ln), []
+        elif cur_title is not None:
+            buf.append(ln)
+    info["empty_sections"] = empty
+    if empty:
+        issues.append(f"空小节 {empty} 个（有标题没内容）")
+    dup = len(titles) - len(set(titles))
+    info["dup_headings"] = dup
+    if dup:
+        issues.append(f"重复小节标题 {dup} 个")
+    return issues, info
+
+
 @dataclass
 class QualityReport:
     chars: int = 0
@@ -50,6 +98,7 @@ class QualityReport:
     char_ratio: float = 0.0
     missing_sections: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    structure: dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -63,6 +112,7 @@ class QualityReport:
             "char_ratio": round(self.char_ratio, 3),
             "missing_sections": self.missing_sections[:8],
             "warnings": self.warnings[:6],
+            "structure": self.structure,
         }
 
     def summary_line(self) -> str:
@@ -252,6 +302,14 @@ def analyze(
         report.char_ratio = report.chars / transcript_chars
 
     report.coverage, report.missing_sections = _coverage(md, sections or [], segments or [])
+
+    struct_issues, report.structure = _structure_issues(md)  # 用原文：围栏没闭合本身就是问题
+    report.warnings.extend(struct_issues)
+
+    # 转写置信度普遍偏低：后面的笔记都在沙子上盖楼
+    low = [s for s in (segments or []) if "low_conf" in s.flags]
+    if len(low) >= 3 and len(segments or []) and len(low) / len(segments) > 0.3:
+        report.warnings.append(f"转写置信度偏低 {len(low)}/{len(segments)} 段")
 
     # 下面这些是"看一眼就该管"的信号，写进日志和 summary.json
     if plan_sections and report.sections and report.sections < plan_sections - 1:

@@ -153,6 +153,8 @@ class LlmConfig(_Section):
     api_key_file: Path | None = Path("./secrets/llm_key.txt")
     vision_model: str = "deepseek-flash"  # 需支持图片输入；无独立 Key 时复用 llm 的
     temperature: float = 0.3
+    # 思考强度（实测 DeepSeek 接受：high 的思考量约为 low 的 3.5 倍）。None = 服务端默认。
+    reasoning_effort: Literal["low", "medium", "high"] | None = None
     timeout_s: int = 120
     max_transcript_chars: int = 40000  # 超过这个长度才分段撰写
     prompt_version: int = 26
@@ -300,6 +302,7 @@ class Config(_Section):
                 "prompt_version": self.llm.prompt_version,
                 "write_tools": self.llm.write_tools,
                 "emoji": self.render.emoji_headings,
+                "reasoning_effort": self.llm.reasoning_effort,
                 "max_transcript_chars": self.llm.max_transcript_chars,
                 "review_rounds": spec.review_rounds,
                 "review_threshold": spec.review_threshold,

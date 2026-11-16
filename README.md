@@ -97,6 +97,7 @@ transnote models                      # 列出当前 Key 可用的模型
 transnote status                      # 查看进度与失败项
 transnote quality <课程>               # 每集笔记质检指标（覆盖/重复/篇幅）
 transnote quality <课程> --json        # 改版前后对比用
+transnote eval-asr <分集链接> --models tiny,small --glossary "术语"  # 转写模型对比
 transnote export <课程>               # 合并导出 docx（先 pip install -e ".[docx]"）
 transnote grab <url> --p 3 --frames  # 只跑第 3 集，并按需截取画面
 ```

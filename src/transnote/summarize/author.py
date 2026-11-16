@@ -23,7 +23,7 @@ from ..domain.models import Segment
 from ..enrich.frames import _transcript_lines
 from ..llm.agent import Tool, ToolsUnsupported, run_agent
 from ..llm.client import _unwrap_outer_fence
-from .quality import analyze
+from .quality import _heading_text, analyze
 from .schema import NotePlan, NoteSummary, PlanSection
 
 WRITE_TOOLS_NOTE = """
@@ -519,6 +519,43 @@ def write_part(
     return _strip_h1(_write(client, prompt, tools, max_tokens=12000))
 
 
+def merge_by_headings(parts: list[str]) -> str:
+    """把多段笔记按 `##` 小节归一化合并：同名小节取并集、去重复行。
+
+    原来合并失败就直接拼接，长课会写出重复小节。这里做确定性合并：
+    不猜语义，只做标题归一化 + 正文去重，比拼接安全，也比再调一次模型便宜。
+    """
+    order: list[str] = []
+    bodies: dict[str, list[str]] = {}
+    prelude: list[str] = []
+    for part in parts:
+        cur: str | None = None
+        collected: list[str] = []
+        for ln in part.splitlines() + ["## __END__"]:
+            if ln.startswith("## "):
+                if cur is None:
+                    prelude.extend(collected)
+                else:
+                    bodies[cur].extend(collected)
+                if ln == "## __END__":
+                    break
+                cur = _heading_text(ln)
+                collected = []
+                if cur not in bodies:
+                    bodies[cur] = []
+                    order.append(cur)
+            else:
+                collected.append(ln)
+
+    out: list[str] = [x for x in dict.fromkeys(prelude) if x.strip()]
+    for title in order:
+        lines = [x for x in dict.fromkeys(bodies[title]) if x.strip()]
+        out.append(f"## {title}")
+        out.extend(lines)
+        out.append("")
+    return "\n".join(out).strip() + "\n"
+
+
 def merge_parts(client, course: str, episode: str, plan: NotePlan, parts: list[str]) -> str:
     joined = "\n\n".join(f"<片段{i}>\n{p}\n</片段{i}>" for i, p in enumerate(parts, start=1))
     md = client.chat_markdown(
@@ -761,7 +798,7 @@ def author_note(
         if on_progress:
             on_progress(0.72, "合并各段")
         merged = merge_parts(client, course, episode, plan, parts)
-        joined = "\n\n".join(parts)
+        joined = merge_by_headings(parts)
         # 合并是一次额外调用，可能把内容压掉或截断；以前直接采信。
         # 现在跟"各段原样拼接"比一下：掉一半以上或没有小节标题，就用拼接稿。
         if not _usable_revision(joined, merged) or len(merged) < len(joined) * 0.55:

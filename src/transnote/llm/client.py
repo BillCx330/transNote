@@ -83,7 +83,9 @@ class LlmClient:
         timeout_s: float = 120,
         temperature: float = 0.3,
         max_retries: int = 2,
+        reasoning_effort: str | None = None,
     ) -> None:
+        self.reasoning_effort = reasoning_effort
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
@@ -112,6 +114,8 @@ class LlmClient:
         self.close()
 
     def _post(self, payload: dict) -> dict:
+        if self.reasoning_effort:
+            payload = {**payload, "reasoning_effort": self.reasoning_effort}
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
@@ -360,4 +364,5 @@ def build_client(cfg) -> LlmClient | None:
         api_key=key,
         timeout_s=cfg.timeout_s,
         temperature=cfg.temperature,
+        reasoning_effort=getattr(cfg, "reasoning_effort", None),
     )

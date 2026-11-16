@@ -633,5 +633,102 @@ def quality(
         console.print("[dim]这些笔记是旧版本生成的（没有 quality 指标）；用 --from-stage summarize 重跑即可补齐。[/dim]")
 
 
+@app.command()
+def eval_asr(
+    url: str = typer.Argument(..., help="分集链接（要能取到视频流）"),
+    p: int = typer.Option(1, "--p", help="第几集"),
+    models: str = typer.Option("tiny,small", "--models", help="逗号分隔，如 tiny,small,medium"),
+    glossary: str = typer.Option("", "--glossary", help="术语表，逗号分隔；会做一次对照实验"),
+    terms: str = typer.Option("", "--terms", help="专名清单，逗号分隔；统计命中个数"),
+    config: Path = typer.Option(None, "--config", "-c"),
+) -> None:
+    """对比转写模型/术语表：同一段音频，算 CER 与专名命中。
+
+    参考答案取该集的字幕（需要先跑过一次）；没有字幕就只输出转写和专名命中。
+    用于回答"该不该换更大模型/要不要加术语表"这类问题——有数字才有对比。
+    """
+    import re as _re
+    import time as _time
+
+    from .asr.faster_whisper import FasterWhisperEngine
+    from .source.media import extract_audio
+    from .source.resolve import parse_target
+    from .source.ytdlp_adapter import get_streams
+    from .store.artifacts import ArtifactStore
+    from .store.db import Database
+
+    cfg = _load(config)
+    store = ArtifactStore(cfg.data_dir)
+    out_dir = cfg.data_dir / "_eval"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    wav = out_dir / f"eval_p{p}.wav"
+    if not wav.exists():
+        console.print("下载音频…")
+        streams = get_streams(url, cfg.source.cookie.file)
+        extract_audio(streams.audio_url, wav, expected_ms=0, timeout_s=600, proxy=cfg.source.proxy)
+
+    ref = ""
+    try:
+        bvid = parse_target(url).bvid
+    except Exception:
+        bvid = ""
+    db = Database(cfg.data_dir / "transnote.db")
+    try:
+        row = db.conn.execute(
+            "SELECT course_id, idx FROM episodes WHERE bvid=? ORDER BY idx LIMIT 1", (bvid,)
+        ).fetchone()
+    finally:
+        db.close()
+    if row:
+        man = store.read_json(row["course_id"], row["idx"], "acquire.json") or {}
+        cues = (man.get("subtitle") or {}).get("cues") or []
+        ref = "".join(c["text"] for c in cues)
+
+    punct = _re.compile(r"[\s，。！？、；：\"'“”‘’（）()\[\]【】《》…—·,.!?;:/\\|*#`~$^&+=<>-]+")
+    norm = lambda s: punct.sub("", s).lower()
+
+    def cer(a: str, b: str) -> float | None:
+        a, b = norm(a), norm(b)
+        if not a or not b:
+            return None
+        prev = list(range(len(b) + 1))
+        for i, ca in enumerate(a, 1):
+            cur = [i]
+            for j, cb in enumerate(b, 1):
+                cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+            prev = cur
+        return prev[-1] / len(a)
+
+    term_list = [x.strip() for x in terms.split(",") if x.strip()]
+    prompts = [("", None)]
+    if glossary.strip():
+        prompts.append(("术语表", glossary.strip()))
+
+    table = Table(box=None, padding=(0, 2))
+    for col in ("模型", "提示词", "耗时", "CER", "专名"):
+        table.add_column(col)
+    for model in [m.strip() for m in models.split(",") if m.strip()]:
+        for label, prompt in prompts:
+            eng = FasterWhisperEngine(
+                model=model, device=cfg.asr.device if cfg.asr.device != "auto" else "cuda",
+                compute_type="int8", language=cfg.asr.language,
+                initial_prompt=prompt, vad_enabled=cfg.asr.vad.enabled,
+            )
+            t0 = _time.time()
+            chunks = eng.transcribe(wav, 0)
+            dt = _time.time() - t0
+            text = "".join(c.text for c in chunks)
+            score = cer(ref, text)
+            hits = sum(1 for x in term_list if norm(x) in norm(text))
+            table.add_row(
+                model, label or "无", f"{dt:.1f}s",
+                "—" if score is None else f"{score*100:.1f}%",
+                f"{hits}/{len(term_list)}" if term_list else "—",
+            )
+            (out_dir / f"eval_{model}_{label or 'base'}.txt").write_text(text, encoding="utf-8")
+    console.print(table)
+    console.print(f"[dim]转写已存到 {out_dir}；CER 以该集字幕为参考（字幕本身也有错，仅供横向对比）[/dim]")
+
+
 if __name__ == "__main__":
     app()

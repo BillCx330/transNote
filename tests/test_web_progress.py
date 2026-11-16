@@ -205,3 +205,24 @@ def test_task_overrides_apply_emoji_and_frame_budget():
     assert cfg.render.emoji_headings is False
     assert cfg.frames.max_per_episode == 3
     assert cfg.frames.agent_max_steps == 20      # 夹在 1–20
+
+
+def test_task_overrides_for_asr_glossary_and_thinking():
+    from transnote.config import Config
+
+    base = Config()
+    req = web_app.GrabReq(
+        url="x", asr_model="large-v3", glossary="Copilot, GPT-4 Turbo",
+        reasoning_effort="high",
+    )
+    cfg = web_app._cfg_with_overrides(base, req)
+    assert cfg.quality.overrides.get("asr_model") == "large-v3"
+    assert cfg.asr.initial_prompt == "Copilot, GPT-4 Turbo"
+    assert cfg.llm.reasoning_effort == "high"
+
+    bad = web_app.GrabReq(url="x", reasoning_effort="max")
+    try:
+        web_app._cfg_with_overrides(base, bad)
+        raise AssertionError("应当拒绝非法 thinking 强度")
+    except Exception as e:
+        assert "reasoning_effort" in str(e)

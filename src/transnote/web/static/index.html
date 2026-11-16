@@ -234,6 +234,30 @@ table.grid{table-layout:fixed}table.grid th,table.grid td{overflow-wrap:anywhere
               <div class="row" style="margin-top:0"><input id="frames_max" type="number" min="1" max="30" placeholder="12"><input id="frames_steps" type="number" min="1" max="20" placeholder="8"></div>
             </div>
             <div>
+              <label for="asr_model">转写模型</label>
+              <select id="asr_model">
+                <option value="">跟随档位</option>
+                <option value="tiny">tiny（最快，中英混说差）</option>
+                <option value="base">base</option>
+                <option value="small">small（默认档位用它）</option>
+                <option value="medium">medium（更准，更慢）</option>
+                <option value="large-v3">large-v3（最准，最慢）</option>
+              </select>
+            </div>
+            <div>
+              <label for="glossary">术语表（改善专名转写）</label>
+              <input id="glossary" placeholder="Copilot, GPT-4 Turbo, DALL·E 3, pandas">
+            </div>
+            <div>
+              <label for="reasoning_effort">思考强度</label>
+              <select id="reasoning_effort">
+                <option value="">跟随服务端默认</option>
+                <option value="low">低（快、便宜）</option>
+                <option value="medium">中</option>
+                <option value="high">高（更深、更慢）</option>
+              </select>
+            </div>
+            <div>
               <label for="from_stage">重跑起点（上游仍走缓存）</label>
               <select id="from_stage">
                 <option value="">按缓存（默认）</option>
@@ -656,7 +680,7 @@ function openTierCompare(){
   $('#tiersModal').classList.add('open');
 }
 // 高级选项：初始化 / 恢复默认 / 改动计数
-const ADV_IDS=['review_rounds','asr_device','subtitle_lang','jobs','timeout','limit','frames_max','frames_steps','from_stage','no_llm','keep_audio','frames','timestamps','raw_subtitle','t2s','emoji','force'];
+const ADV_IDS=['review_rounds','asr_device','asr_model','glossary','subtitle_lang','jobs','timeout','limit','frames_max','frames_steps','reasoning_effort','from_stage','no_llm','keep_audio','frames','timestamps','raw_subtitle','t2s','emoji','force'];
 function applyDefaults(){
   const d=(meta&&meta.defaults)||{};
   const ti=TIERS.findIndex(t=>t.key===(d.quality||'balanced'));
@@ -671,6 +695,9 @@ function applyDefaults(){
   $('#limit').value='';
   $('#frames_max').value=d.frames_max??'';
   $('#frames_steps').value=d.frames_steps??'';
+  $('#reasoning_effort').value=d.reasoning_effort||'';
+  $('#asr_model').value='';
+  $('#glossary').value=d.glossary||'';
   $('#from_stage').value='';
   $('#no_llm').checked=!!d.no_llm;
   $('#keep_audio').checked=d.keep_audio!==false;
@@ -689,6 +716,8 @@ function advBody(){
     subtitle_lang:$('#subtitle_lang').value,jobs:+$('#jobs').value||1,timeout_s:+$('#timeout').value||0,
     limit:+$('#limit').value||null,from_stage:$('#from_stage').value||null,
     frames_max:+$('#frames_max').value||null,frames_steps:+$('#frames_steps').value||null,
+    reasoning_effort:$('#reasoning_effort').value||null,
+    asr_model:$('#asr_model').value||null,glossary:$('#glossary').value.trim()||null,
     emoji:$('#emoji').checked,
     subtitle_file:window.__subPath||null,
     no_llm:$('#no_llm').checked,keep_audio:$('#keep_audio').checked,frames:$('#frames').checked,timestamps:$('#timestamps').checked,
@@ -711,6 +740,9 @@ function updateBadge(){
   if(v.frames_max!==(d.frames_max??null))n++;
   if(v.frames_steps!==(d.frames_steps??null))n++;
   if(v.emoji!==(d.emoji!==false))n++;
+  if(v.reasoning_effort!==(d.reasoning_effort||''))n++;
+  if(v.asr_model)n++;
+  if(v.glossary!==(d.glossary||''))n++;
   if(v.timestamps!==!!d.timestamps)n++;
   if(v.raw_subtitle!==!!d.raw_subtitle)n++;
   if(v.t2s!==(d.t2s!==false))n++;
