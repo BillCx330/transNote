@@ -646,6 +646,9 @@ class FrameGrabber:
         """取帧。时间带内已有帧时抛 FrameSkipped（不是错误，是"不用重复取"）。"""
         at_ms = max(0, int(at_ms))
         cfg = self.ctx.cfg
+        # 上限是"这一集总共几张"，写作阶段补取也算数——否则界面填的 2 帧会被突破
+        if len(self.frames) >= cfg.frames.max_per_episode:
+            raise FrameSkipped(f"已达截图上限 {cfg.frames.max_per_episode} 帧，不再取。")
         hit = self._duplicate(at_ms)
         if hit is not None:
             raise FrameSkipped(

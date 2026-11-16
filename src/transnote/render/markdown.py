@@ -209,7 +209,8 @@ def render_note(
     )
     # 画面摘录：只放截图 + 视觉转文字；没有截图时完全不出现
     if structured and frames:
-        fl = ["", "## 🖼 画面摘录", ""]
+        head = "## 🖼 画面摘录" if cfg.render.emoji_headings else "## 画面摘录"
+        fl = ["", head, ""]
         for f in frames:
             at = int(f.get("at_ms") or 0)
             ts = ms_to_ts(at)

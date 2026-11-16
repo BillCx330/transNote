@@ -204,3 +204,26 @@ def test_different_screens_are_both_kept():
         duration_ms=90_000, grab=grab, max_frames=3, min_gap_ms=2500, max_steps=4,
     )
     assert len(out) == 2
+
+
+def test_grabber_respects_total_budget(tmp_path):
+    """截图上限是"这一集总共几张"：写作阶段补取也算，不能突破界面填的值。"""
+    from types import SimpleNamespace
+
+    from transnote.config import Config
+    from transnote.pipeline.stages import FrameGrabber
+
+    cfg = Config(app={"data_dir": tmp_path}, llm={"enabled": False}, frames={"max_per_episode": 1})
+    ctx = SimpleNamespace(
+        cfg=cfg,
+        course=SimpleNamespace(id="c"),
+        episode=SimpleNamespace(idx=1),
+        store=SimpleNamespace(episode_dir=lambda *a, **k: tmp_path),
+        log=lambda _m: None,
+    )
+    g = FrameGrabber(ctx, existing=[{"at_ms": 5_000, "text": "已有的一帧", "image": "x.jpg"}])
+    try:
+        g.capture(50_000, "写作时想补一帧")
+        raise AssertionError("应该被上限拦住")
+    except Exception as e:  # FrameSkipped
+        assert "上限" in str(e)

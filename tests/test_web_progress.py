@@ -192,3 +192,16 @@ def test_asr_speed_falls_back_to_median(tmp_path):
     finally:
         db.close()
     assert web_app._asr_speed(cfg) == 3.0      # 中位数
+
+
+def test_task_overrides_apply_emoji_and_frame_budget():
+    """界面上的数字要真的进配置：emoji 开关、截图上限、取帧轮数。"""
+    from transnote.config import Config
+
+    base = Config()
+    req = web_app.GrabReq(url="x", emoji=False, frames_max=3, frames_steps=99)
+    cfg = web_app._cfg_with_overrides(base, req)
+
+    assert cfg.render.emoji_headings is False
+    assert cfg.frames.max_per_episode == 3
+    assert cfg.frames.agent_max_steps == 20      # 夹在 1–20

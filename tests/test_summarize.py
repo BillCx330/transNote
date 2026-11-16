@@ -492,3 +492,21 @@ def test_worse_revision_rolls_back_to_best_draft():
     assert score == 79
     assert draft == DRAFT          # 回到第一稿，而不是被改坏的那版
     assert rounds == 2
+
+
+def test_emoji_can_be_turned_off():
+    """emoji 应当是可选项：关掉后提示词不要求、质检也不告警。"""
+    client = FakeClient(draft=DRAFT)
+    summary = author_note(client, "c", "e", _segs(), max_review_rounds=0, emoji=False)
+
+    write_prompt = next(u for u in client.md_users if "结构：" in u)
+    assert "不要使用 emoji" in write_prompt
+    assert "每个 `##` 标题前加" not in write_prompt
+    assert not any("emoji" in w for w in summary.usage["quality"]["warnings"])
+
+
+def test_emoji_on_by_default():
+    client = FakeClient(draft=DRAFT)
+    author_note(client, "c", "e", _segs(), max_review_rounds=0)
+    write_prompt = next(u for u in client.md_users if "结构：" in u)
+    assert "每个 `##` 标题前加" in write_prompt

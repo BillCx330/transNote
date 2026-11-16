@@ -67,6 +67,7 @@ def summarize(
             visual=visual,
             grab=grab,
             write_tools=cfg.llm.write_tools,
+            emoji=cfg.render.emoji_headings,
             log=log,
             on_progress=on_progress,
         )

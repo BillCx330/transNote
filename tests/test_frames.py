@@ -98,3 +98,15 @@ def test_chat_vision_payload(tmp_path: Path) -> None:
     url = content[1]["image_url"]["url"]
     assert url.startswith("data:image/jpeg;base64,")
     assert base64.b64decode(url.split(",", 1)[1]) == b"\xff\xd8\xff\xd9"
+
+
+def test_render_frame_section_without_emoji(tmp_path: Path) -> None:
+    """emoji 关掉后，「画面摘录」标题也不该带 🖼。"""
+    course, ep, doc, segs, secs, _cfg, summary = _build(timestamps=False)
+    cfg = Config(render={"emoji_headings": False})
+    md = render_note(
+        course, ep, doc, segs, secs, cfg, summary=summary,
+        frames=[{"at_ms": 50_000, "section_title": "概念", "image": "x.jpg", "text": "内容"}],
+    )
+    assert "画面摘录" in md
+    assert "🖼" not in md

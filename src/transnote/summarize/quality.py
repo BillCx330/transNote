@@ -228,6 +228,7 @@ def analyze(
     sections: list[Section] | None = None,
     segments: list[Segment] | None = None,
     plan_sections: int = 0,
+    require_emoji: bool = True,
 ) -> QualityReport:
     """算一份质量报告。纯函数，不联网、不调用模型。"""
     md = _strip_frontmatter(markdown or "")
@@ -255,7 +256,7 @@ def analyze(
     # 下面这些是"看一眼就该管"的信号，写进日志和 summary.json
     if plan_sections and report.sections and report.sections < plan_sections - 1:
         report.warnings.append(f"小节数 {report.sections} 少于规划 {plan_sections}")
-    if h2 and emoji < len(h2) * 0.8:
+    if require_emoji and h2 and emoji < len(h2) * 0.8:
         report.warnings.append(f"emoji 标题 {emoji}/{len(h2)}")
     if report.duplicate_ratio >= 0.15:
         report.warnings.append(f"疑似复述 {report.duplicate_ratio * 100:.0f}%")

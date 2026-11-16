@@ -531,6 +531,9 @@ class GrabReq(BaseModel):
     subtitle_lang: str | None = None    # zh / en / ja
     keep_audio: bool | None = None      # 保留 wav
     frames: bool | None = None          # 按需截图 + 视觉转文字
+    frames_max: int | None = None       # 单集最多取几帧
+    frames_steps: int | None = None     # 取帧循环最多几轮
+    emoji: bool | None = None           # 标题前是否带 emoji
     timestamps: bool | None = None      # 笔记正文标时间
     raw_subtitle: bool | None = None    # 末尾附原始转写
     t2s: bool | None = None             # 繁转简
@@ -578,6 +581,12 @@ def _cfg_with_overrides(cfg: Config, req: GrabReq) -> Config:
         put("asr", keep_audio=req.keep_audio)
     if req.frames is not None:
         put("frames", enabled=req.frames)
+    if req.frames_max is not None:
+        put("frames", max_per_episode=max(1, min(30, req.frames_max)))
+    if req.frames_steps is not None:
+        put("frames", agent_max_steps=max(1, min(20, req.frames_steps)))
+    if req.emoji is not None:
+        put("render", emoji_headings=req.emoji)
     if req.timestamps is not None:
         put("render", timestamps=req.timestamps)
     if req.raw_subtitle is not None:
@@ -626,6 +635,9 @@ def meta() -> dict:
             "subtitle_lang": "zh",
             "keep_audio": cfg.asr.keep_audio,
             "frames": cfg.frames.enabled,
+            "frames_max": cfg.frames.max_per_episode,
+            "frames_steps": cfg.frames.agent_max_steps,
+            "emoji": cfg.render.emoji_headings,
             "timestamps": cfg.render.timestamps,
             "raw_subtitle": cfg.render.include_raw_subtitle,
             "t2s": cfg.normalize.t2s,

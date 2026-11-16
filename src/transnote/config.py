@@ -137,6 +137,8 @@ class QualityConfig(_Section):
 class RenderConfig(_Section):
     export_dir: Path | None = Path("./notes")  # 额外导出一份到好找的目录
     timestamps: bool = False       # 笔记正文不标时间（要点里的跳转链接）
+    # 标题前的 emoji：纯装饰，不少人不要。关掉后写作提示词、审校、质检一起改口径。
+    emoji_headings: bool = True
     include_raw_subtitle: bool = False  # 是否在末尾附折叠的原始转写
     link_style: Literal["markdown", "wiki"] = "markdown"
     # markdown = 普通链接，任何编辑器都能点；wiki = Obsidian 双链 [[文件名|显示名]]
@@ -153,7 +155,7 @@ class LlmConfig(_Section):
     temperature: float = 0.3
     timeout_s: int = 120
     max_transcript_chars: int = 40000  # 超过这个长度才分段撰写
-    prompt_version: int = 25
+    prompt_version: int = 26
     # 写作阶段允许模型调工具（回看转写 / 补看一眼画面）。关掉就退回单次调用。
     write_tools: bool = True
 
@@ -297,6 +299,7 @@ class Config(_Section):
                 "frames": [self.frames.enabled, self.frames.mode],
                 "prompt_version": self.llm.prompt_version,
                 "write_tools": self.llm.write_tools,
+                "emoji": self.render.emoji_headings,
                 "max_transcript_chars": self.llm.max_transcript_chars,
                 "review_rounds": spec.review_rounds,
                 "review_threshold": spec.review_threshold,

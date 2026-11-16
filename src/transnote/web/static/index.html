@@ -230,6 +230,10 @@ table.grid{table-layout:fixed}table.grid th,table.grid td{overflow-wrap:anywhere
               <input id="limit" type="number" min="1" placeholder="不限">
             </div>
             <div>
+              <label for="frames_max">截图上限 / 取帧轮数（可选）</label>
+              <div class="row" style="margin-top:0"><input id="frames_max" type="number" min="1" max="30" placeholder="12"><input id="frames_steps" type="number" min="1" max="20" placeholder="8"></div>
+            </div>
+            <div>
               <label for="from_stage">重跑起点（上游仍走缓存）</label>
               <select id="from_stage">
                 <option value="">按缓存（默认）</option>
@@ -250,6 +254,7 @@ table.grid{table-layout:fixed}table.grid th,table.grid td{overflow-wrap:anywhere
             <label class="chk"><input type="checkbox" id="timestamps"><span>笔记标时间戳<br><span class="mini">文末加时间轴</span></span></label>
             <label class="chk"><input type="checkbox" id="raw_subtitle"><span>附原始转写<br><span class="mini">文末折叠附上</span></span></label>
             <label class="chk"><input type="checkbox" id="t2s"><span>繁转简<br><span class="mini">统一输出简体</span></span></label>
+            <label class="chk"><input type="checkbox" id="emoji"><span>标题带 emoji<br><span class="mini">纯装饰，可关</span></span></label>
             <label class="chk"><input type="checkbox" id="force"><span>忽略缓存重跑<br><span class="mini">改了选项没生效时用</span></span></label>
           </div>
           <div style="margin-top:10px"><button class="tiny" id="advreset">恢复默认</button></div>
@@ -651,7 +656,7 @@ function openTierCompare(){
   $('#tiersModal').classList.add('open');
 }
 // 高级选项：初始化 / 恢复默认 / 改动计数
-const ADV_IDS=['review_rounds','asr_device','subtitle_lang','jobs','timeout','limit','from_stage','no_llm','keep_audio','frames','timestamps','raw_subtitle','t2s','force'];
+const ADV_IDS=['review_rounds','asr_device','subtitle_lang','jobs','timeout','limit','frames_max','frames_steps','from_stage','no_llm','keep_audio','frames','timestamps','raw_subtitle','t2s','emoji','force'];
 function applyDefaults(){
   const d=(meta&&meta.defaults)||{};
   const ti=TIERS.findIndex(t=>t.key===(d.quality||'balanced'));
@@ -664,6 +669,8 @@ function applyDefaults(){
   $('#jobs').value=d.jobs??1;
   $('#timeout').value=d.timeout_s??0;
   $('#limit').value='';
+  $('#frames_max').value=d.frames_max??'';
+  $('#frames_steps').value=d.frames_steps??'';
   $('#from_stage').value='';
   $('#no_llm').checked=!!d.no_llm;
   $('#keep_audio').checked=d.keep_audio!==false;
@@ -671,6 +678,7 @@ function applyDefaults(){
   $('#timestamps').checked=!!d.timestamps;
   $('#raw_subtitle').checked=!!d.raw_subtitle;
   $('#t2s').checked=d.t2s!==false;
+  $('#emoji').checked=d.emoji!==false;
   $('#force').checked=false;   // 强制重跑永远是"这一次"的选择，不设默认
   refreshAllCsel();
   updateBadge();
@@ -680,6 +688,8 @@ function advBody(){
   return {review_rounds:rr===''?null:+rr,asr_device:$('#asr_device').value,
     subtitle_lang:$('#subtitle_lang').value,jobs:+$('#jobs').value||1,timeout_s:+$('#timeout').value||0,
     limit:+$('#limit').value||null,from_stage:$('#from_stage').value||null,
+    frames_max:+$('#frames_max').value||null,frames_steps:+$('#frames_steps').value||null,
+    emoji:$('#emoji').checked,
     subtitle_file:window.__subPath||null,
     no_llm:$('#no_llm').checked,keep_audio:$('#keep_audio').checked,frames:$('#frames').checked,timestamps:$('#timestamps').checked,
     raw_subtitle:$('#raw_subtitle').checked,t2s:$('#t2s').checked,force:$('#force').checked};
@@ -698,6 +708,9 @@ function updateBadge(){
   if(v.no_llm!==!!d.no_llm)n++;
   if(v.keep_audio!==(d.keep_audio!==false))n++;
   if(v.frames!==!!d.frames)n++;
+  if(v.frames_max!==(d.frames_max??null))n++;
+  if(v.frames_steps!==(d.frames_steps??null))n++;
+  if(v.emoji!==(d.emoji!==false))n++;
   if(v.timestamps!==!!d.timestamps)n++;
   if(v.raw_subtitle!==!!d.raw_subtitle)n++;
   if(v.t2s!==(d.t2s!==false))n++;

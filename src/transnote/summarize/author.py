@@ -93,6 +93,22 @@ class WriteTools:
 # 单次能塞进模型的字符上限。中文约 1 字 1 token，留一半余量给提示词和输出。
 PLAN_MAX_CHARS = 40_000
 
+EMOJI_ON = (
+    "- **每个 `##` 标题前加一个与内容相关的 emoji**，全篇 emoji 总数控制在 10 个以内；"
+    "正文句子里不要插 emoji。例：`## 📦 元组的概念与特点`"
+)
+EMOJI_ON_CHECK = (
+    "检查 emoji：**每个二级标题前应有一个**，总数为 0 或超过 10 都算问题；"
+    "正文句子中间不应出现 emoji。"
+)
+EMOJI_OFF = "- 不要使用 emoji（标题和正文都不要）。"
+EMOJI_OFF_CHECK = "不要因为缺少 emoji 扣分，也不要在修改稿里加 emoji。"
+
+
+def _emoji_rules(enabled: bool) -> tuple[str, str]:
+    return (EMOJI_ON, EMOJI_ON_CHECK) if enabled else (EMOJI_OFF, EMOJI_OFF_CHECK)
+
+
 SYSTEM = (
     "你是一位课程编辑，负责把课堂录像整理成可以独立阅读的笔记。\n"
     "判断标准只有一条：读者不看视频，能否靠这份笔记学会、并动手做出来。\n"
@@ -186,9 +202,7 @@ WRITE_PROMPT = """按下面的结构，把这一讲写成一份可以独立阅�
 - **篇幅跟着讲稿走，不跟着"完整感"走**：讲稿里有的内容要讲透，不要为了简洁省掉
   前提、推导和例子；但**不要用你自己的背景知识扩写**——讲稿没讲的概念，最多用一两句话
   说明"是什么"，并且标成「补充」。一集只有三四个信息点，把这三四点写清就够了
-- **每个 `##` 标题前加一个与内容相关的 emoji**，全篇 emoji 总数控制在 10 个以内；
-  `易错点`/`示例`/`提示` 这类标记也可以各配一个。正文句子里不要插 emoji。
-  例：`## 📦 元组的概念与特点`、`## ⚠️ 单元素元组的定义陷阱`
+{emoji_rule}
 
 关于「延伸」内容：
 老师脱离课本自己补充的解释、经验、踩坑，是本讲的精华，要按他讲的细致程度展开，
@@ -226,6 +240,7 @@ PART_PROMPT = """这是同一讲课程的第 {idx}/{total} 部分。请把这一
 - 老师自己补充的延伸讲解要展开写，不要压缩
 - 不要写时间戳，不要写"本节讲了"这类话
 - 不确定的不写，不要编造
+{emoji_rule}
 
 原文：
 {lines}
@@ -277,8 +292,7 @@ REVIEW_PROMPT = """你在审校一份课程笔记。请对照原始转写逐项�
    也不损失信息？后者说明例子是装饰而不是解释，删。
    有没有哪个 `##` 标题本身就是"举个例子""XX 类比"？有就并回所属知识点，删掉这个节标题。
    这些都属于稀释信息，删掉或压成一句融进正文。
-   另外检查 emoji：**每个二级标题前应有一个**，总数为 0 或超过 10 都算问题；
-   正文句子中间不应出现 emoji。
+   {emoji_check}
 
 输出 JSON：
 {{
@@ -462,7 +476,7 @@ def _write(client, prompt: str, tools: WriteTools | None, *, max_tokens: int = 1
 
 def write_note(
     client, course: str, episode: str, plan: NotePlan, segs: list[Segment], *,
-    visual: str = "", tools: WriteTools | None = None,
+    visual: str = "", tools: WriteTools | None = None, emoji_rule: str = EMOJI_ON,
 ) -> str:
     prompt = WRITE_PROMPT.format(
         course=course,
@@ -472,6 +486,7 @@ def write_note(
         plan_lines=_plan_lines(plan),
         type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
         visual_block=_visual_block(visual),
+        emoji_rule=emoji_rule,
         lines=_fmt(segs),
     )
     return _strip_h1(_write(client, prompt, tools))
@@ -480,7 +495,7 @@ def write_note(
 def write_part(
     client, course: str, episode: str, plan: NotePlan, segs: list[Segment],
     idx: int, total: int, *, already: list[str] | None = None, visual: str = "",
-    tools: WriteTools | None = None,
+    tools: WriteTools | None = None, emoji_rule: str = EMOJI_ON,
 ) -> str:
     written_block = ""
     if already:
@@ -498,6 +513,7 @@ def write_part(
         type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
         written_block=written_block,
         visual_block=_visual_block(visual),
+        emoji_rule=emoji_rule,
         lines=_fmt(segs),
     )
     return _strip_h1(_write(client, prompt, tools, max_tokens=12000))
@@ -522,6 +538,7 @@ def merge_parts(client, course: str, episode: str, plan: NotePlan, parts: list[s
 def review_once(
     client, draft: str, segs: list[Segment], *,
     hints: list[str] | None = None, carry: list[dict] | None = None,
+    emoji_check: str = EMOJI_ON_CHECK,
 ) -> dict:
     """审校一轮：返回 {score, issues, verdict, revised}。
 
@@ -554,7 +571,8 @@ def review_once(
     data = client.chat_json(
         SYSTEM,
         REVIEW_PROMPT.format(
-            draft=draft, lines=_fmt(segs), mechanical=mechanical, carry=carry_block
+            draft=draft, lines=_fmt(segs), mechanical=mechanical,
+            carry=carry_block, emoji_check=emoji_check,
         ),
         max_tokens=16000,
     )
@@ -584,6 +602,7 @@ def refine(
     hints: list[str] | None = None,
     log=None,
     issues_out: list[dict] | None = None,
+    emoji_check: str = EMOJI_ON_CHECK,
 ) -> tuple[str, int, int]:
     """审校循环。返回 (最终稿, 最终得分, 实际轮数)。
 
@@ -613,6 +632,7 @@ def refine(
                 hints=hints if i == 1 else None,
                 # 上一轮的问题从第二轮起带上，避免每轮从零开始
                 carry=carry if i > 1 else None,
+                emoji_check=emoji_check,
             )
         except Exception as e:
             _say(f"  审校第 {i} 轮失败（{type(e).__name__}: {e}），保留当前稿")
@@ -688,6 +708,7 @@ def author_note(
     visual: str = "",
     grab=None,
     write_tools: bool = True,
+    emoji: bool = True,
     log=None,
     on_progress=None,
 ) -> NoteSummary:
@@ -698,6 +719,7 @@ def author_note(
         if log:
             log(msg)
 
+    emoji_rule, emoji_check = _emoji_rules(emoji)
     tools: WriteTools | None = None
     if total_chars <= max_chars:
         if on_progress:
@@ -709,7 +731,10 @@ def author_note(
             on_progress(0.45, "撰写正文")
         # 短讲稿已经把全文给了模型，只可能缺"画面"这一路信息
         tools = WriteTools(grab=grab) if (grab and write_tools) else None
-        draft = write_note(client, course, episode, plan, usable, visual=visual, tools=tools)
+        draft = write_note(
+            client, course, episode, plan, usable,
+            visual=visual, tools=tools, emoji_rule=emoji_rule,
+        )
         if tools is not None and tools.used:
             _say(f"  写作时用了工具：{'、'.join(tools.used)}")
     else:
@@ -729,6 +754,7 @@ def author_note(
             part = write_part(
                 client, course, episode, plan, unit, i, len(units),
                 already=written[-8:], visual=visual, tools=tools,
+                emoji_rule=emoji_rule,
             )
             parts.append(part)
             written.extend(_headings(part))
@@ -745,7 +771,10 @@ def author_note(
             draft = merged
 
     # 初稿先做一次机械质检：疑似漏写的小节直接进审校提示词，比等用户发现靠谱
-    quality = analyze(draft, sections=sections or [], segments=usable, plan_sections=len(plan.sections))
+    quality = analyze(
+        draft, sections=sections or [], segments=usable,
+        plan_sections=len(plan.sections), require_emoji=emoji,
+    )
     if quality.missing_sections:
         _say(f"  初稿疑似漏写：{'、'.join(quality.missing_sections[:3])}")
 
@@ -758,10 +787,14 @@ def author_note(
             client, draft, usable,
             max_rounds=max_review_rounds, threshold=quality_threshold,
             hints=quality.missing_sections, log=log, issues_out=review_issues,
+            emoji_check=emoji_check,
         )
 
     # 最终稿再算一次：这才是要落盘、要跨版本比较的那份
-    quality = analyze(draft, sections=sections or [], segments=usable, plan_sections=len(plan.sections))
+    quality = analyze(
+        draft, sections=sections or [], segments=usable,
+        plan_sections=len(plan.sections), require_emoji=emoji,
+    )
     _say(f"  质检：{quality.summary_line()}")
 
     if on_progress:
