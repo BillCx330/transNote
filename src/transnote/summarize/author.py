@@ -605,13 +605,15 @@ def review_once(
                 "\n上一轮已经指出的问题（先逐条确认是否真的改掉了；没改就继续改，"
                 "不要换个说法蒙过去；已经改掉的就不要再报）：\n" + "\n".join(lines) + "\n"
             )
+    # 审校要返回完整修改稿，输出预算必须跟着草稿长度走。
+    # 10k 字的长稿给 16k 很容易在思考+正文上被截断，导致整轮审校白做。
     data = client.chat_json(
         SYSTEM,
         REVIEW_PROMPT.format(
             draft=draft, lines=_fmt(segs), mechanical=mechanical,
             carry=carry_block, emoji_check=emoji_check,
         ),
-        max_tokens=16000,
+        max_tokens=min(32000, max(16000, len(draft) * 2)),
     )
     out = {
         "score": int(data.get("score") or 0),
