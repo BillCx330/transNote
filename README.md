@@ -2,7 +2,7 @@
 
 把 B 站公开课程视频（多 P 合集 / UGC 合集）转成结构化学习笔记。本地运行，个人自用。
 
-> **当前状态**：M0、M1 已完成，M2/M3 未开始。
+> **当前状态**：M0–M3 已完成；Anki 导出与真实 185P 全量验收尚未完成。
 
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
@@ -74,15 +74,17 @@ transnote doctor        # 环境自检
 ```
 
 **大模型（可选但强烈建议）**：在网页「设置」里粘贴 Key（保存后做连通性测试），
-也可以放 `secrets/llm_key.txt`（已 gitignore）或设环境变量 `TRANSNOTE_LLM_KEY`。
-默认用 DeepSeek，改 `config.yaml` 的 `llm.base_url` / `llm.model` 可换别家。
+也可以按 preset 放 `secrets/llm_key.opencode.txt` / `secrets/llm_key.deepseek.txt`（已 gitignore；旧 `secrets/llm_key.txt` 仍兼容扁平配置）或设对应环境变量。
+默认配置提供两套可切换的供应商 preset：`deepseek` 直连与 `opencode`（OpenCode Go，
+OpenAI 兼容端点）。切默认改 `config.yaml` 的 `llm.active_preset`；单次任务在网页
+「模型供应商」或 CLI `--llm-preset` 临时切换。
 
 不配也能用，会自动降级成**抽取式摘要**——仍然有章节和要点，但质量明显弱一档。
 
 模型不写死：网页「模型」下拉会**自动从当前 API Key 拉取可用模型**（显示名称、是否支持图片、上下文长度），
 可直接选择；`transnote models` 看列表，`grab --model` 临时换，或改 `config.yaml` 的 `llm.model`。
-默认 `deepseek-flash`（开思考，笔记更细，tokens 约 2.5 倍）；想省钱换成 `deepseek-chat`——
-同一个后端模型，只是不开思考。
+`opencode` preset 默认用 `deepseek-v4.1-flash`（支持图片、tools、1M 上下文）；
+`deepseek` preset 默认 `deepseek-flash`（开思考，笔记更细，tokens 约 2.5 倍）。
 
 ## 命令
 
@@ -94,6 +96,8 @@ transnote grab <url> --limit 3        # 先跑前 3 个试水
 transnote grab <url> --p 1,2,5        # 只处理指定分集
 transnote grab <url> -s note.srt      # 手动导入字幕（跳过采集）
 transnote models                      # 列出当前 Key 可用的模型
+transnote models --llm-preset opencode # 查询另一套供应商的模型
+transnote grab <url> --llm-preset deepseek  # 单次任务临时换供应商
 transnote status                      # 查看进度与失败项
 transnote quality <课程>               # 每集笔记质检指标（覆盖/重复/篇幅）
 transnote quality <课程> --json        # 改版前后对比用

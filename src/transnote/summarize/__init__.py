@@ -49,7 +49,7 @@ def summarize(
         _say("使用抽取式摘要")
         return summarize_extractive(episode.title, sections, segments)
 
-    client = build_client(cfg.llm)
+    client = build_client(cfg.llm, session_id=f"transnote-{course.id}-{episode.id}")
     if client is None:
         _say("未找到 API Key（环境变量或 secrets/llm_key.txt），改用抽取式摘要")
         return summarize_extractive(episode.title, sections, segments)

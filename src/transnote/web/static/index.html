@@ -186,6 +186,9 @@ table.grid{table-layout:fixed}table.grid th,table.grid td{overflow-wrap:anywhere
         <button class="tiny" id="tieradd">＋ 自定义档位</button>
         <button class="tiny" id="tieredit" style="display:none">编辑自定义</button>
       </div>
+      <label for="llm_preset">模型供应商</label>
+      <select id="llm_preset" aria-label="模型供应商"><option value="">配置默认</option></select>
+      <div class="mini" id="llmPresetHint">切换供应商后模型列表会重新读取</div>
       <label for="model">模型</label>
       <select id="model" aria-label="模型"><option value="">配置默认</option></select>
       <input id="modelManual" placeholder="手动输入模型名（列表获取失败时）" style="display:none;margin-top:6px">
@@ -359,6 +362,8 @@ table.grid{table-layout:fixed}table.grid th,table.grid td{overflow-wrap:anywhere
 
     <section>
       <div class="sec-title">大模型 API Key <span id="llmBadge" class="tag">未配置</span></div>
+      <label for="llmPresetSel" style="margin-top:10px">要配置的供应商</label>
+      <select id="llmPresetSel"></select>
       <div class="mini" id="llmMeta">读取中…</div>
       <label for="llmInput" style="margin-top:10px">新的 API Key</label>
       <input id="llmInput" type="password" placeholder="sk-...">
@@ -369,7 +374,7 @@ table.grid{table-layout:fixed}table.grid th,table.grid td{overflow-wrap:anywhere
       </div>
       <div class="testresult" id="llmResult"></div>
       <div class="mini" style="margin-top:8px">
-        没有 Key 时会自动降级为抽取式摘要——能出笔记，但不是讲义；已配置时只显示掩码。
+        两套供应商各自保存 Key；任务里可临时切换。没有 Key 时会自动降级为抽取式摘要——能出笔记，但不是讲义；已配置时只显示掩码。
       </div>
     </section>
 
@@ -530,7 +535,15 @@ function wireCselLabels(){
 }
 document.addEventListener('click',()=>closeAllCsel());
 
-/* ---------- 模型列表：从当前 Key 自动拉取 ---------- */
+/* ---------- 模型供应商与模型列表：从当前 Key 自动拉取 ---------- */
+function buildLlmPresetOptions(){
+  const sel=$('#llm_preset');
+  const cur=sel.value||(meta.defaults&&meta.defaults.llm_preset)||meta.llm_preset||'';
+  const list=meta.llm_presets||[];
+  sel.innerHTML=`<option value="">配置默认${meta.llm_preset?'（'+esc(meta.llm_preset)+'）':''}</option>`+
+    list.map(p=>`<option value="${esc(p.key)}" data-sub="${esc(p.model||'')}">${esc(p.label||p.key)}</option>`).join('');
+  sel.value=list.some(p=>p.key===cur)?cur:'';
+}
 function buildModelOptions(sel,models,current){
   const prev=sel.value;
   const def=current||meta.model||'配置默认';
@@ -546,15 +559,17 @@ async function loadModels(force){
   const sel=$('#model'),hint=$('#modelHint'),manual=$('#modelManual');
   if(MODELS&&!force){buildModelOptions(sel,MODELS.models,MODELS.current);refreshAllCsel();return}
   hint.textContent='正在读取可用模型…';
-  const r=await j('/api/models');
+  const preset=$('#llm_preset').value||'';
+  const r=await j('/api/models'+(preset?'?preset='+encodeURIComponent(preset):''));
   if(!r.ok){
-    MODELS=null;buildModelOptions(sel,[],meta.model);
+    MODELS=null;buildModelOptions(sel,[],r.current||meta.model);
     hint.textContent='模型列表获取失败：'+(r.detail||r.error||'')+'；可手动输入';
     manual.style.display='block';refreshAllCsel();return;
   }
   MODELS=r;manual.style.display='none';
   buildModelOptions(sel,r.models||[],r.current);
-  hint.textContent=`共 ${(r.models||[]).length} 个可用模型 · 来自当前 API Key`;
+  const label=(meta.llm_presets||[]).find(p=>p.key===(r.preset||''))?.label;
+  hint.textContent=`共 ${(r.models||[]).length} 个可用模型 · 来自当前 API Key`+(label?` · ${label}`:'');
   refreshAllCsel();
 }
 function currentModel(){
@@ -566,6 +581,9 @@ async function loadMeta(opts){
   const keep=(opts&&opts.keepTier)?window.__tierKey:null;
   meta=await j('/api/meta');
   TIERS=(meta.tiers||[]).slice();
+  buildLlmPresetOptions();
+  const _p=(meta.llm_presets||[]).find(x=>x.key===(meta.llm_preset||''));
+  $('#llmPresetHint').textContent=_p?`默认：${_p.label||_p.key} · ${_p.model||''}`:'使用配置里的默认供应商';
   buildTierSlider();
   if(keep){
     const i=TIERS.findIndex(t=>t.key===keep);
@@ -680,11 +698,13 @@ function openTierCompare(){
   $('#tiersModal').classList.add('open');
 }
 // 高级选项：初始化 / 恢复默认 / 改动计数
-const ADV_IDS=['review_rounds','asr_device','asr_model','glossary','subtitle_lang','jobs','timeout','limit','frames_max','frames_steps','reasoning_effort','from_stage','no_llm','keep_audio','frames','timestamps','raw_subtitle','t2s','emoji','force'];
+const ADV_IDS=['llm_preset','review_rounds','asr_device','asr_model','glossary','subtitle_lang','jobs','timeout','limit','frames_max','frames_steps','reasoning_effort','from_stage','no_llm','keep_audio','frames','timestamps','raw_subtitle','t2s','emoji','force'];
 function applyDefaults(){
   const d=(meta&&meta.defaults)||{};
   const ti=TIERS.findIndex(t=>t.key===(d.quality||'balanced'));
   selectTier(ti>=0?ti:0,false);
+  $('#llm_preset').value=d.llm_preset||'';
+  MODELS=null;
   $('#model').value='';
   $('#modelManual').value='';$('#modelManual').style.display='none';
   $('#review_rounds').value='';  // 跟随档位；只有显式选择才覆盖
@@ -713,6 +733,7 @@ function applyDefaults(){
 function advBody(){
   const rr=$('#review_rounds').value;
   return {review_rounds:rr===''?null:+rr,asr_device:$('#asr_device').value,
+    llm_preset:$('#llm_preset').value||null,
     subtitle_lang:$('#subtitle_lang').value,jobs:+$('#jobs').value||1,timeout_s:+$('#timeout').value||0,
     limit:+$('#limit').value||null,from_stage:$('#from_stage').value||null,
     frames_max:+$('#frames_max').value||null,frames_steps:+$('#frames_steps').value||null,
@@ -727,6 +748,7 @@ function updateBadge(){
   const d=(meta&&meta.defaults)||{},v=advBody();
   let n=0;
   const curTier=TIERS.find(t=>t.key===window.__tierKey);
+  if(v.llm_preset!==(d.llm_preset||''))n++;
   if(v.review_rounds!==null&&(!curTier||v.review_rounds!==curTier.review_rounds))n++;
   if(v.asr_device!==(d.asr_device||'auto'))n++;
   if(v.subtitle_lang!==(d.subtitle_lang||'zh'))n++;
@@ -1000,6 +1022,38 @@ function setResult(sel,ok,msg){
   const el=$(sel);el.className='testresult '+(ok?'ok':'bad');el.textContent=msg;el.style.display='block';
 }
 function clearResult(sel){const el=$(sel);el.className='testresult';el.textContent='';el.style.display='none'}
+let LLM_STATUSES=[];
+function renderLlmStatus(){
+  const sel=$('#llmPresetSel');
+  const l=LLM_STATUSES.find(x=>(x.preset||'')===(sel.value||''))||LLM_STATUSES[0]||{};
+  const lb=$('#llmBadge');
+  lb.textContent=l.configured?'已配置':'未配置';
+  lb.className=l.configured?'tag changed':'tag';
+  const lp=[];
+  if(l.label)lp.push(l.label);
+  if(l.configured){
+    lp.push(l.key_preview||'Key 已保存');
+    if(l.source==='env')lp.push(`来自环境变量 ${l.env}（优先于文件）`);
+    else if(l.path)lp.push('文件 '+l.path);
+    lp.push('模型 '+l.model);
+  }else{
+    lp.push('未配置：将使用抽取式摘要（能出笔记，但不是讲义）');
+  }
+  $('#llmMeta').textContent=lp.join(' · ');
+}
+function fillLlmPresetSelect(statuses,current){
+  const sel=$('#llmPresetSel');
+  const prev=sel.value;
+  sel.innerHTML=statuses.map(s=>{
+    const key=s.preset||'';
+    const label=s.label||key||'默认';
+    return `<option value="${esc(key)}">${esc(label)}${s.model?' · '+esc(s.model):''}</option>`;
+  }).join('');
+  const pick=statuses.some(s=>(s.preset||'')===(prev||''))?prev:(statuses.some(s=>(s.preset||'')===(current||''))?current:(statuses[0]?.preset||''));
+  sel.value=pick||'';
+  refreshAllCsel();
+  renderLlmStatus();
+}
 async function loadSettings(){
   const s=await j('/api/settings');
   const c=s.cookie||{};
@@ -1019,20 +1073,8 @@ async function loadSettings(){
   }
   $('#cookieMeta').textContent=parts.join(' · ');
 
-  const l=s.llm||{};
-  const lb=$('#llmBadge');
-  lb.textContent=l.configured?'已配置':'未配置';
-  lb.className=l.configured?'tag changed':'tag';
-  const lp=[];
-  if(l.configured){
-    lp.push(l.key_preview||'Key 已保存');
-    if(l.source==='env')lp.push(`来自环境变量 ${l.env}（优先于文件）`);
-    else if(l.path)lp.push('文件 '+l.path);
-    lp.push('模型 '+l.model);
-  }else{
-    lp.push('未配置：将使用抽取式摘要（能出笔记，但不是讲义）');
-  }
-  $('#llmMeta').textContent=lp.join(' · ');
+  LLM_STATUSES=(s.llm_presets && s.llm_presets.length)?s.llm_presets:[s.llm||{}];
+  fillLlmPresetSelect(LLM_STATUSES,(s.llm||{}).preset||'');
 }
 function fillCustomForm(){
   const c=TIERS.find(t=>t.key==='custom');
@@ -1124,12 +1166,14 @@ $('#clearCookie').onclick=async()=>{
   if(r.ok)setResult('#cookieResult',true,'已清除');
   await loadSettings();
 };
+$('#llmPresetSel').onchange=()=>{renderLlmStatus();clearResult('#llmResult')};
 $('#saveLlm').onclick=async()=>{
   const key=$('#llmInput').value.trim();
   if(!key){setResult('#llmResult',false,'请先填写 API Key');return}
+  const preset=$('#llmPresetSel').value||null;
   $('#saveLlm').disabled=true;
   try{
-    const r=await j('/api/settings/llm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api_key:key})});
+    const r=await j('/api/settings/llm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api_key:key,preset})});
     if(!r.ok){setResult('#llmResult',false,r.detail||'保存失败');return}
     const t=r.test||{};
     const msg=(t.ok?'已保存，连通性正常':'已保存，但连通性测试失败：'+(t.detail||''))+(r.warning?'\n'+r.warning:'');
@@ -1140,13 +1184,15 @@ $('#saveLlm').onclick=async()=>{
   finally{$('#saveLlm').disabled=false}
 };
 $('#testLlm').onclick=async()=>{
-  const r=await j('/api/settings/llm/test',{method:'POST'});
+  const preset=$('#llmPresetSel').value||'';
+  const r=await j('/api/settings/llm/test'+(preset?'?preset='+encodeURIComponent(preset):''),{method:'POST'});
   const t=r.test||r;
   setResult('#llmResult',!!t.ok,t.ok?('连通正常：'+(t.detail||'')):(r.detail||t.detail||'测试失败'));
 };
 $('#clearLlm').onclick=async()=>{
-  if(!confirm('清除已保存的 API Key？清除后会退回抽取式摘要。'))return;
-  const r=await j('/api/settings/llm',{method:'DELETE'});
+  const preset=$('#llmPresetSel').value||'';
+  if(!confirm('清除这套供应商已保存的 API Key？清除后会退回抽取式摘要。'))return;
+  const r=await j('/api/settings/llm'+(preset?'?preset='+encodeURIComponent(preset):''),{method:'DELETE'});
   setResult('#llmResult',!!r.ok,r.warning||'已清除');
   await loadSettings();
 };
@@ -1169,7 +1215,13 @@ $('#url').onblur=peekUrl;
 $('#url').oninput=()=>{clearTimeout(peekTimer);peekTimer=setTimeout(peekUrl,900)};
 $('#all').onchange=syncAllWarn;
 ADV_IDS.forEach(id=>{const el=$('#'+id);el.onchange=updateBadge;el.oninput=updateBadge});
-$('#advreset').onclick=applyDefaults;
+$('#llm_preset').addEventListener('change',()=>{
+  MODELS=null;$('#model').value='';$('#modelManual').value='';
+  const p=(meta.llm_presets||[]).find(x=>x.key===($('#llm_preset').value||meta.llm_preset));
+  $('#llmPresetHint').textContent=p?`${p.label||p.key} · ${p.model||''}`:'使用配置里的默认供应商';
+  loadModels(true);
+});
+$('#advreset').onclick=()=>{applyDefaults();loadModels(true)};
 $('#jump').oninput=renderChips;
 $('#prevEp').onclick=()=>stepEpisode(-1);
 $('#nextEp').onclick=()=>stepEpisode(1);

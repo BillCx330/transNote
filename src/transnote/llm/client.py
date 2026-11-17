@@ -11,10 +11,12 @@ import json
 import mimetypes
 import re
 import time
+import uuid
 from dataclasses import dataclass, field
 
 import httpx
 
+from .. import __version__
 from ..errors import ErrorCode, FatalError, TransNoteError
 
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
@@ -84,6 +86,7 @@ class LlmClient:
         temperature: float = 0.3,
         max_retries: int = 2,
         reasoning_effort: str | None = None,
+        session_id: str | None = None,
     ) -> None:
         self.reasoning_effort = reasoning_effort
         self.base_url = base_url.rstrip("/")
@@ -93,6 +96,9 @@ class LlmClient:
         self.temperature = temperature
         self.max_retries = max_retries
         self.usage = Usage()
+        # OpenCode Go 要求稳定会话头；其它供应商会忽略这个自定义头。
+        # 同一集的所有调用复用同一个 id，便于服务端做路由与 prompt 缓存。
+        self.session_id = session_id or f"transnote-{uuid.uuid4().hex}"
         # 复用连接：每集要发 4–6 次请求，每次新建 Client 都要一次 TLS 握手。
         # 200 集就是上千次多余的握手，弱网下非常明显。
         self._http: httpx.Client | None = None
@@ -119,6 +125,8 @@ class LlmClient:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
+            "User-Agent": f"transNote/{__version__}",
+            "x-opencode-session": self.session_id,
         }
         last: Exception | None = None
         for attempt in range(self.max_retries + 1):
@@ -353,8 +361,12 @@ class LlmClient:
         self.usage.completion_tokens += int(u.get("completion_tokens") or 0)
 
 
-def build_client(cfg) -> LlmClient | None:
-    """有 key 就建客户端，没有就返回 None（上层走抽取式）。"""
+def build_client(cfg, *, session_id: str | None = None) -> LlmClient | None:
+    """有 key 就建客户端，没有就返回 None（上层走抽取式）。
+
+    `session_id` 建议按单集传入（如 `transnote-<bvid>-<cid>`）：OpenCode Go
+    要求稳定的 `x-opencode-session`，同一集复用还能吃到 prompt 缓存。
+    """
     key = cfg.api_key
     if not key:
         return None
@@ -365,4 +377,5 @@ def build_client(cfg) -> LlmClient | None:
         timeout_s=cfg.timeout_s,
         temperature=cfg.temperature,
         reasoning_effort=getattr(cfg, "reasoning_effort", None),
+        session_id=session_id,
     )

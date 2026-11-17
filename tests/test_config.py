@@ -59,3 +59,62 @@ def test_vad_max_segment_has_lower_bound(tmp_path: Path) -> None:
     with pytest.raises(Exception) as exc:
         Config.load(p)
     assert "max_segment_ms" in str(exc.value)
+
+
+def test_llm_preset_switches_flat_fields_and_expands_paths(tmp_path: Path) -> None:
+    p = _write(
+        tmp_path,
+        """
+llm:
+  active_preset: opencode
+  presets:
+    opencode:
+      base_url: https://opencode.example/v1
+      model: deepseek-v4.1-flash
+      vision_model: deepseek-v4.1-flash
+      api_key_file: ./secrets/opencode.txt
+      timeout_s: 300
+    deepseek:
+      base_url: https://api.deepseek.com/v1
+      model: deepseek-flash
+      vision_model: deepseek-flash
+      api_key_file: ./secrets/deepseek.txt
+      timeout_s: 120
+""",
+    )
+    cfg = Config.load(p)
+
+    assert cfg.llm.active_preset == "opencode"
+    assert cfg.llm.base_url == "https://opencode.example/v1"
+    assert cfg.llm.model == "deepseek-v4.1-flash"
+    assert cfg.llm.timeout_s == 300
+    assert cfg.llm.api_key_file == (tmp_path / "secrets" / "opencode.txt").resolve()
+    # preset 里的路径也要展开，否则网页切换到另一套时会拿到相对路径
+    assert cfg.llm.presets["deepseek"].api_key_file == (
+        tmp_path / "secrets" / "deepseek.txt"
+    ).resolve()
+
+    switched = cfg.with_llm_preset("deepseek")
+    assert switched.llm.base_url == "https://api.deepseek.com/v1"
+    assert switched.llm.model == "deepseek-flash"
+    assert switched.llm.active_preset == "deepseek"
+    assert switched.llm.api_key_file == (tmp_path / "secrets" / "deepseek.txt").resolve()
+
+    # 供应商不同时，即使模型名相同也不能复用旧笔记
+    assert cfg.stage_fingerprint()["summarize"]["base_url"] == "https://opencode.example/v1"
+
+
+def test_unknown_llm_preset_is_rejected_with_options(tmp_path: Path) -> None:
+    p = _write(
+        tmp_path,
+        """
+llm:
+  active_preset: nope
+  presets:
+    opencode: {model: deepseek-v4.1-flash}
+""",
+    )
+    with pytest.raises(Exception) as exc:
+        Config.load(p)
+    assert "nope" in str(exc.value)
+    assert "opencode" in str(exc.value)

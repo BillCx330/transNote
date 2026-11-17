@@ -146,3 +146,39 @@ def test_frontend_progress_payload_fields_match_backend():
         "episodes_done", "episodes_total", "remaining_episodes", "eta_s",
     ):
         assert key in payload["progress"], key
+
+
+def test_llm_preset_then_explicit_override_wins(tmp_path):
+    """换供应商 preset 后，用户手填的模型仍然必须赢。"""
+    from transnote.config import Config
+    from transnote.web.app import GrabReq, _cfg_with_overrides
+
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        """
+llm:
+  active_preset: opencode
+  presets:
+    opencode:
+      base_url: https://opencode.example/v1
+      model: deepseek-v4.1-flash
+      vision_model: deepseek-v4.1-flash
+      api_key_file: ./secrets/opencode.txt
+      timeout_s: 300
+    deepseek:
+      base_url: https://api.deepseek.com/v1
+      model: deepseek-flash
+      vision_model: deepseek-flash
+      api_key_file: ./secrets/deepseek.txt
+      timeout_s: 120
+""",
+        encoding="utf-8",
+    )
+    cfg = Config.load(cfg_path)
+    switched = _cfg_with_overrides(
+        cfg, GrabReq(url="x", llm_preset="deepseek", model="deepseek-chat")
+    )
+    assert switched.llm.active_preset == "deepseek"
+    assert switched.llm.base_url == "https://api.deepseek.com/v1"
+    assert switched.llm.model == "deepseek-chat"
+    assert switched.llm.api_key_file == (tmp_path / "secrets" / "deepseek.txt").resolve()

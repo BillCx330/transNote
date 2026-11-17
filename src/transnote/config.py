@@ -145,8 +145,26 @@ class RenderConfig(_Section):
     template: str = "note.md.j2"
 
 
+class LlmPreset(_Section):
+    """一套可切换的大模型接入配置。
+
+    只放供应商相关的字段：地址、模型、密钥位置、超时、思考强度。
+    提示词版本、分段长度这些与供应商无关的项留在 LlmConfig 顶层。
+    """
+
+    label: str = ""
+    base_url: str = "https://api.deepseek.com/v1"
+    model: str = "deepseek-flash"
+    vision_model: str = "deepseek-flash"
+    api_key_env: str = "TRANSNOTE_LLM_KEY"
+    api_key_file: Path | None = Path("./secrets/llm_key.txt")
+    timeout_s: int = 120
+    reasoning_effort: Literal["low", "medium", "high"] | None = None
+
+
 class LlmConfig(_Section):
     enabled: bool = True
+    # 单套接入的扁平字段：老配置继续可用；active_preset 有值时由 preset 覆盖。
     base_url: str = "https://api.deepseek.com/v1"
     model: str = "deepseek-flash"
     api_key_env: str = "TRANSNOTE_LLM_KEY"
@@ -160,6 +178,9 @@ class LlmConfig(_Section):
     prompt_version: int = 26
     # 写作阶段允许模型调工具（回看转写 / 补看一眼画面）。关掉就退回单次调用。
     write_tools: bool = True
+    # 两套供应商配置，切换时只覆盖上面的扁平字段，不复制整份 config.yaml。
+    active_preset: str | None = None
+    presets: dict[str, LlmPreset] = Field(default_factory=dict)
 
     @property
     def api_key(self) -> str | None:
@@ -218,9 +239,32 @@ class Config(_Section):
             rate_limit.pop("max_concurrency", None)
 
         cfg = cls(**raw, base_dir=cfg_path.parent.resolve())
+        cfg = cfg.with_llm_preset(cfg.llm.active_preset)
         cfg = cfg.with_absolute_paths()
         _ = cfg.quality_spec  # 提前校验档位名/覆盖字段，启动即报错而不是跑到一半
         return cfg
+
+    def with_llm_preset(self, name: str | None) -> "Config":
+        """切换到指定 LLM preset。显式覆盖由调用方在此之后叠加。"""
+        if not name:
+            return self
+        preset = self.llm.presets.get(name)
+        if preset is None:
+            options = "、".join(sorted(self.llm.presets)) or "（未配置）"
+            raise ValueError(f"llm.active_preset={name!r} 不存在；可选：{options}")
+        llm = self.llm.model_copy(
+            update={
+                "active_preset": name,
+                "base_url": preset.base_url,
+                "model": preset.model,
+                "vision_model": preset.vision_model,
+                "api_key_env": preset.api_key_env,
+                "api_key_file": preset.api_key_file,
+                "timeout_s": preset.timeout_s,
+                "reasoning_effort": preset.reasoning_effort,
+            }
+        )
+        return self.model_copy(update={"llm": llm})
 
     def with_absolute_paths(self) -> "Config":
         """把相对路径按配置文件目录展开。"""
@@ -231,6 +275,12 @@ class Config(_Section):
             data["render"]["export_dir"] = str(self._abspath(self.render.export_dir))
         if self.llm.api_key_file:
             data["llm"]["api_key_file"] = str(self._abspath(self.llm.api_key_file))
+        # preset 里的密钥路径也要展开：否则在网页上切换到第二套时会拿到相对路径，
+        # 从别的目录启动就读不到文件。
+        for preset in (data.get("llm", {}).get("presets") or {}).values():
+            key_file = preset.get("api_key_file")
+            if key_file:
+                preset["api_key_file"] = str(self._abspath(Path(key_file)))
         data["base_dir"] = str(self.base_dir)
         return Config(**data)
 
@@ -292,10 +342,13 @@ class Config(_Section):
                 "width": self.frames.width,
                 "quality": self.frames.jpeg_quality,
                 "vision_model": self.llm.vision_model,
+                "vision_base_url": self.llm.base_url,
                 "vision_max_tokens": self.frames.vision_max_tokens,
             },
             "summarize": {
                 "enabled": self.llm.enabled,
+                "preset": self.llm.active_preset or "",
+                "base_url": self.llm.base_url,
                 "model": self.llm.model,
                 # 正文会引用画面文字，开关/模式变了要重写
                 "frames": [self.frames.enabled, self.frames.mode],

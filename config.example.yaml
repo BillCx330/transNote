@@ -63,6 +63,28 @@ render:
 
 llm:
   enabled: true            # 关掉则全部走抽取式摘要
+  # 两套供应商配置，用 active_preset 切换；下面的扁平字段是兜底（老配置直接可用）。
+  # 切到 OpenCode Go：active_preset: opencode，并把 Key 放到 llm_key.opencode.txt。
+  active_preset: deepseek
+  presets:
+    opencode:
+      label: OpenCode Go
+      base_url: https://opencode.ai/inference/go/openai/v1
+      model: deepseek-v4.1-flash
+      vision_model: deepseek-v4.1-flash
+      api_key_env: TRANSNOTE_LLM_KEY_OPENCODE
+      api_key_file: ./secrets/llm_key.opencode.txt
+      timeout_s: 300
+      reasoning_effort: null
+    deepseek:
+      label: DeepSeek 直连
+      base_url: https://api.deepseek.com/v1
+      model: deepseek-flash
+      vision_model: deepseek-flash
+      api_key_env: TRANSNOTE_LLM_KEY_DEEPSEEK
+      api_key_file: ./secrets/llm_key.deepseek.txt
+      timeout_s: 120
+      reasoning_effort: null
   base_url: https://api.deepseek.com/v1
   model: deepseek-flash         # 开思考；想省可换 deepseek-chat（同一模型，不开思考）
   api_key_env: TRANSNOTE_LLM_KEY          # 优先读环境变量

@@ -617,7 +617,12 @@ class FrameGrabber:
         self.ctx = ctx
         self.frames: list[dict] = [dict(x) for x in (existing or [])]
         self._streams = None
-        self._client = build_client(ctx.cfg.llm)
+        # 测试里常用 SimpleNamespace，未必带 id；退到 idx 即可，session 只要求稳定。
+        course_key = getattr(ctx.course, "id", "course")
+        episode_key = getattr(ctx.episode, "id", None) or getattr(ctx.episode, "idx", "ep")
+        self._client = build_client(
+            ctx.cfg.llm, session_id=f"transnote-{course_key}-{episode_key}"
+        )
         self._dir = ctx.store.episode_dir(ctx.course.id, ctx.episode.idx, create=True) / "frames"
         self._dir.mkdir(parents=True, exist_ok=True)
 

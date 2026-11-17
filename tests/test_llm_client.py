@@ -29,9 +29,11 @@ class FakeHttp:
     def __init__(self, script: list) -> None:
         self.script = list(script)
         self.payloads: list[dict] = []
+        self.headers: list[dict] = []
 
     def post(self, url, *, json=None, headers=None, **kwargs):  # noqa: A002
         self.payloads.append(json)
+        self.headers.append(headers or {})
         item = self.script.pop(0)
         if isinstance(item, Exception):
             raise item
@@ -100,3 +102,25 @@ def test_chat_tools_converts_tool_rejection():
     c, _ = _client([FakeResponse(400, {"error": "tools is not supported"})])
     with pytest.raises(ToolsUnsupported):
         c.chat_tools([{"role": "user", "content": "hi"}], [{"type": "function"}])
+
+
+def test_sends_opencode_session_and_user_agent():
+    """OpenCode Go 不带 x-opencode-session 会 400，且要求非通用 UA。"""
+    c, http = _client([_ok()])
+    c.chat_json("s", "u")
+    headers = http.headers[0]
+    assert headers["x-opencode-session"].startswith("transnote-")
+    assert headers["User-Agent"].startswith("transNote/")
+
+
+def test_accepts_explicit_session_id():
+    c = LlmClient(
+        "https://example.com/v1",
+        "deepseek-flash",
+        "sk-test",
+        session_id="transnote-BV1x-p001",
+    )
+    http = FakeHttp([_ok()])
+    c._client = lambda: http  # type: ignore[method-assign]
+    c.chat_json("s", "u")
+    assert http.headers[0]["x-opencode-session"] == "transnote-BV1x-p001"

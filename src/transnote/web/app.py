@@ -251,18 +251,35 @@ def cookie_status(cfg: Config) -> dict:
     }
 
 
-def llm_status(cfg: Config) -> dict:
-    env_key = os.environ.get(cfg.llm.api_key_env)
-    key = cfg.llm.api_key
+def _with_preset(cfg: Config, preset: str | None) -> Config:
+    """按请求切换 LLM preset；非法名字返回 400，而不是 500。"""
+    if not preset:
+        return cfg
+    try:
+        return cfg.with_llm_preset(preset)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+def llm_status(cfg: Config, preset: str | None = None) -> dict:
+    resolved = _with_preset(cfg, preset or cfg.llm.active_preset)
+    env_key = os.environ.get(resolved.llm.api_key_env)
+    key = resolved.llm.api_key
     source = "env" if env_key and env_key.strip() else ("file" if key else None)
+    active = resolved.llm.active_preset or ""
+    label = ""
+    if active and active in resolved.llm.presets:
+        label = resolved.llm.presets[active].label or active
     return {
         "configured": bool(key),
         "source": source,
         "key_preview": _mask(key or ""),
-        "model": cfg.llm.model,
-        "base_url": cfg.llm.base_url,
-        "path": str(cfg.llm.api_key_file) if cfg.llm.api_key_file else None,
-        "env": cfg.llm.api_key_env,
+        "preset": active,
+        "label": label,
+        "model": resolved.llm.model,
+        "base_url": resolved.llm.base_url,
+        "path": str(resolved.llm.api_key_file) if resolved.llm.api_key_file else None,
+        "env": resolved.llm.api_key_env,
     }
 
 
@@ -270,7 +287,10 @@ def verify_llm(base_url: str, key: str) -> dict:
     try:
         r = httpx.get(
             f"{base_url.rstrip('/')}/models",
-            headers={"Authorization": f"Bearer {key}"},
+            headers={
+                "Authorization": f"Bearer {key}",
+                "User-Agent": "transNote/0.1",
+            },
             timeout=12,
         )
     except Exception as e:
@@ -521,6 +541,7 @@ class GrabReq(BaseModel):
     from_stage: str | None = None     # 从某阶段起重跑（上游仍走缓存）
     subtitle_file: str | None = None  # 已上传字幕的服务端路径
     model: str | None = None
+    llm_preset: str | None = None     # opencode / deepseek；None = 配置里的 active
     jobs: int = 1
     timeout_s: float = 0
     force: bool = False               # 忽略缓存，全部阶段重跑
@@ -552,6 +573,8 @@ LANG_PRESETS: dict[str, list[str]] = {
 
 def _cfg_with_overrides(cfg: Config, req: GrabReq) -> Config:
     """把本次任务的选项叠加到配置上。未指定的项沿用配置文件。"""
+    # 先切供应商 preset，再叠显式选项：用户手改的模型/术语表必须赢过预设。
+    cfg = _with_preset(cfg, req.llm_preset)
     data = cfg.model_dump()
     data["base_dir"] = str(cfg.base_dir)
 
@@ -638,14 +661,26 @@ def _tier_payload(tier) -> dict:
 def meta() -> dict:
     cfg = _cfg()
     spec = cfg.quality_spec
+    presets = [
+        {
+            "key": name,
+            "label": preset.label or name,
+            "model": preset.model,
+            "base_url": preset.base_url,
+        }
+        for name, preset in cfg.llm.presets.items()
+    ]
     return {
         "tiers": [_tier_payload(t) for t in list_tiers(cfg.data_dir)],
         "model": cfg.llm.model,
+        "llm_preset": cfg.llm.active_preset or "",
+        "llm_presets": presets,
         "host": cfg.app.host,
         "port": cfg.app.port,
         # 高级选项的默认值：前端用它初始化 + 「恢复默认」
         "defaults": {
             "quality": cfg.quality.profile,
+            "llm_preset": cfg.llm.active_preset or "",
             "no_llm": not cfg.llm.enabled,
             "review_rounds": spec.review_rounds,
             "asr_device": cfg.asr.device,
@@ -673,7 +708,10 @@ def get_settings() -> dict:
     cfg = _cfg()
     return {
         "cookie": cookie_status(cfg),
-        "llm": llm_status(cfg),
+        "llm": llm_status(cfg, cfg.llm.active_preset),
+        "llm_presets": [
+            llm_status(cfg, name) for name in cfg.llm.presets
+        ],
         "paths": {
             "data_dir": str(cfg.data_dir),
             "export_dir": str(cfg.render.export_dir) if cfg.render.export_dir else None,
@@ -726,12 +764,16 @@ def clear_cookie() -> dict:
 
 class LlmKeyReq(BaseModel):
     api_key: str
+    preset: str | None = None
 
 
 @app.post("/api/settings/llm")
 def save_llm_key(req: LlmKeyReq) -> dict:
-    """保存 API Key，并做一次连通性测试（失败也会保存，由用户决定是否保留）。"""
-    cfg = _cfg()
+    """保存 API Key，并做一次连通性测试（失败也会保存，由用户决定是否保留）。
+
+    `preset` 为空时写当前 active preset；传具体名字则写那一套。
+    """
+    cfg = _with_preset(_cfg(), req.preset)
     key = (req.api_key or "").strip()
     if len(key) < 8:
         raise HTTPException(400, "API Key 看起来不完整")
@@ -742,27 +784,40 @@ def save_llm_key(req: LlmKeyReq) -> dict:
     warning = None
     if os.environ.get(cfg.llm.api_key_env, "").strip():
         warning = f"环境变量 {cfg.llm.api_key_env} 优先于文件，本次仍会使用环境变量里的 Key"
-    return {"ok": True, "test": test, "warning": warning, "status": llm_status(cfg)}
+    return {
+        "ok": True,
+        "test": test,
+        "warning": warning,
+        "status": llm_status(cfg, cfg.llm.active_preset),
+    }
 
 
 @app.post("/api/settings/llm/test")
-def test_llm_key() -> dict:
-    cfg = _cfg()
+def test_llm_key(preset: str | None = None) -> dict:
+    cfg = _with_preset(_cfg(), preset)
     key = cfg.llm.api_key
     if not key:
         return {"ok": False, "detail": "还没有配置 API Key"}
-    return {"ok": True, "test": verify_llm(cfg.llm.base_url, key)}
+    return {
+        "ok": True,
+        "test": verify_llm(cfg.llm.base_url, key),
+        "status": llm_status(cfg, cfg.llm.active_preset),
+    }
 
 
 @app.delete("/api/settings/llm")
-def clear_llm_key() -> dict:
-    cfg = _cfg()
+def clear_llm_key(preset: str | None = None) -> dict:
+    cfg = _with_preset(_cfg(), preset)
     if cfg.llm.api_key_file:
         cfg.llm.api_key_file.unlink(missing_ok=True)
     warning = None
     if os.environ.get(cfg.llm.api_key_env, "").strip():
         warning = f"环境变量 {cfg.llm.api_key_env} 仍在生效，清除文件不会关闭大模型"
-    return {"ok": True, "warning": warning, "status": llm_status(cfg)}
+    return {
+        "ok": True,
+        "warning": warning,
+        "status": llm_status(cfg, cfg.llm.active_preset),
+    }
 
 
 class TierReq(BaseModel):
@@ -1153,16 +1208,24 @@ def frame(course_id: str, idx: int, name: str) -> FileResponse:
 
 
 @app.get("/api/models")
-def list_models() -> dict:
-    """从当前 API Key 自动拉取可用模型，供网页下拉选择。"""
-    cfg = _cfg()
+def list_models(preset: str | None = None) -> dict:
+    """从当前 API Key 自动拉取可用模型，供网页下拉选择。
+
+    兼容两种元数据格式：
+    - 常见 OpenAI 代理：input_modalities / context_window / max_output_tokens
+    - OpenCode Go：modalities.input / limit.context / limit.output
+    """
+    cfg = _with_preset(_cfg(), preset)
     key = cfg.llm.api_key
     if not key:
         return {"ok": False, "error": "未配置 API Key（设置里可粘贴）"}
     try:
         r = httpx.get(
             f"{cfg.llm.base_url.rstrip('/')}/models",
-            headers={"Authorization": f"Bearer {key}"},
+            headers={
+                "Authorization": f"Bearer {key}",
+                "User-Agent": "transNote/0.1",
+            },
             timeout=15,
         )
         r.raise_for_status()
@@ -1174,17 +1237,30 @@ def list_models() -> dict:
         mid = str(m.get("id") or "").strip()
         if not mid:
             continue
-        mods = list(m.get("input_modalities") or [])
+        limit = m.get("limit") if isinstance(m.get("limit"), dict) else {}
+        modalities = m.get("modalities") if isinstance(m.get("modalities"), dict) else {}
+        caps = m.get("capabilities") if isinstance(m.get("capabilities"), dict) else {}
+        tools = caps.get("tools") if isinstance(caps.get("tools"), dict) else {}
+        reasoning = caps.get("reasoning") if isinstance(caps.get("reasoning"), dict) else {}
+        mods = list(m.get("input_modalities") or modalities.get("input") or [])
         models.append(
             {
                 "id": mid,
                 "name": str(m.get("name") or mid),
                 "input_modalities": mods,
-                "context_window": int(m.get("context_window") or 0),
-                "max_output_tokens": int(m.get("max_output_tokens") or 0),
+                "context_window": int(m.get("context_window") or limit.get("context") or 0),
+                "max_output_tokens": int(m.get("max_output_tokens") or limit.get("output") or 0),
+                "supports_tools": bool(tools.get("supported")),
+                "supports_reasoning": bool(reasoning.get("supported")),
             }
         )
-    return {"ok": True, "models": models, "current": cfg.llm.model}
+    return {
+        "ok": True,
+        "models": models,
+        "current": cfg.llm.model,
+        "preset": getattr(cfg.llm, "active_preset", "") or "",
+        "base_url": cfg.llm.base_url,
+    }
 
 
 @app.get("/api/health")

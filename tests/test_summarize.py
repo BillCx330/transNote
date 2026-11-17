@@ -281,7 +281,7 @@ def test_auth_error_is_not_swallowed(monkeypatch):
     from transnote.summarize import summarize as summarize_fn
     import transnote.summarize as summarize_mod
 
-    monkeypatch.setattr(summarize_mod, "build_client", lambda _cfg: _FakeLlmClient())
+    monkeypatch.setattr(summarize_mod, "build_client", lambda _cfg, **_k: _FakeLlmClient())
 
     def boom(*_a, **_k):
         raise FatalError(ErrorCode.AUTH_REQUIRED, "cookie expired")
@@ -298,7 +298,7 @@ def test_other_llm_failures_still_degrade(monkeypatch):
     from transnote.summarize import summarize as summarize_fn
     import transnote.summarize as summarize_mod
 
-    monkeypatch.setattr(summarize_mod, "build_client", lambda _cfg: _FakeLlmClient())
+    monkeypatch.setattr(summarize_mod, "build_client", lambda _cfg, **_k: _FakeLlmClient())
 
     def boom(*_a, **_k):
         raise FatalError(ErrorCode.LLM_FAILED, "500")

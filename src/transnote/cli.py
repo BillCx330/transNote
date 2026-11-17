@@ -163,7 +163,12 @@ def doctor(config: Path = typer.Option(None, "--config", "-c", help="配置文�
         table.add_row("大模型", "[dim]已关闭[/dim]", "摘要将使用抽取式")
     elif key:
         masked = f"{key[:5]}…{key[-4:]}" if len(key) > 12 else "已配置"
-        table.add_row("大模型", "[green]就绪[/green]", f"{cfg.llm.model} @ {cfg.llm.base_url}（{masked}）")
+        preset = cfg.llm.active_preset or "扁平配置"
+        table.add_row(
+            "大模型",
+            "[green]就绪[/green]",
+            f"{preset} · {cfg.llm.model} @ {cfg.llm.base_url}（{masked}）",
+        )
     else:
         table.add_row("大模型", "[yellow]无 Key[/yellow]", "摘要将使用抽取式（效果弱但不需要网络）")
 
@@ -197,6 +202,7 @@ def grab(
     no_llm: bool = typer.Option(False, "--no-llm", help="不用大模型，改用抽取式摘要"),
     frames: bool = typer.Option(None, "--frames/--no-frames", help="按需截图并用视觉模型转文字"),
     model: str = typer.Option(None, "--model", "-m", help="本次使用的模型（默认读 config 的 llm.model）"),
+    llm_preset: str = typer.Option(None, "--llm-preset", help="本次使用的供应商 preset（如 opencode/deepseek）"),
     all_pages: bool = typer.Option(False, "--all", help="处理整个合集（默认只处理链接里 ?p= 指定的那一集）"),
     jobs: int = typer.Option(1, "--jobs", "-j", help="并发分集数（ASR 为 GPU 密集任务，建议 1–2）"),
     timeout_s: float = typer.Option(0, "--timeout", help="单阶段超时秒数，0=自动按视频时长（防 hang，不是限制作业）"),
@@ -208,6 +214,12 @@ def grab(
 ) -> None:
     """抓取并生成文字稿。"""
     cfg = _load(config)
+    if llm_preset:
+        try:
+            cfg = cfg.with_llm_preset(llm_preset)
+        except ValueError as e:
+            console.print(f"[red]{e}[/red]")
+            raise typer.Exit(2) from e
     if quality or model or frames is not None:
         data = cfg.model_dump()
         data["base_dir"] = str(cfg.base_dir)
@@ -254,9 +266,18 @@ def grab(
 
 
 @app.command()
-def models(config: Path = typer.Option(None, "--config", "-c")) -> None:
+def models(
+    config: Path = typer.Option(None, "--config", "-c"),
+    llm_preset: str = typer.Option(None, "--llm-preset", help="查询哪套供应商（默认 active_preset）"),
+) -> None:
     """列出当前 API Key 可用的模型。换模型用 grab --model，或改 config 的 llm.model。"""
     cfg = _load(config)
+    if llm_preset:
+        try:
+            cfg = cfg.with_llm_preset(llm_preset)
+        except ValueError as e:
+            console.print(f"[red]{e}[/red]")
+            raise typer.Exit(2) from e
     key = cfg.llm.api_key
     if not key:
         console.print("[yellow]没有配置 API Key，无法查询模型列表[/yellow]")
