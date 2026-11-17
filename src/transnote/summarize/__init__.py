@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 from ..config import Config
 from ..domain.models import Course, Episode, Section, Segment
 from ..errors import AUTH_ERRORS, ErrorCode, TransNoteError
@@ -27,6 +29,27 @@ __all__ = [
 ]
 
 
+def _tag_settings(summary: NoteSummary, cfg: Config) -> NoteSummary:
+    """把"这稿是用什么生成"写进 usage，方便跨版本/跨供应商比较。"""
+    glossary = cfg.asr.initial_prompt or ""
+    summary.usage.setdefault(
+        "settings",
+        {
+            "llm_preset": cfg.llm.active_preset or "",
+            "base_url": cfg.llm.base_url,
+            "model": cfg.llm.model,
+            "prompt_version": cfg.llm.prompt_version,
+            "asr_model": cfg.quality_spec.asr_model,
+            "glossary_chars": len(glossary),
+            "glossary_hash": (
+                hashlib.sha1(glossary.encode("utf-8")).hexdigest()[:12] if glossary else ""
+            ),
+            "course_profile": cfg.course_profile,
+        },
+    )
+    return summary
+
+
 def summarize(
     cfg: Config,
     course: Course,
@@ -47,12 +70,12 @@ def summarize(
 
     if force_extractive or not cfg.llm.enabled:
         _say("使用抽取式摘要")
-        return summarize_extractive(episode.title, sections, segments)
+        return _tag_settings(summarize_extractive(episode.title, sections, segments), cfg)
 
     client = build_client(cfg.llm, session_id=f"transnote-{course.id}-{episode.id}")
     if client is None:
         _say("未找到 API Key（环境变量或 secrets/llm_key.txt），改用抽取式摘要")
-        return summarize_extractive(episode.title, sections, segments)
+        return _tag_settings(summarize_extractive(episode.title, sections, segments), cfg)
 
     try:
         summary = author_note(
@@ -77,16 +100,16 @@ def summarize(
         if e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID:
             raise
         _say(f"大模型生成失败（{e}），改用抽取式摘要")
-        return summarize_extractive(episode.title, sections, segments)
+        return _tag_settings(summarize_extractive(episode.title, sections, segments), cfg)
     except Exception as e:
         _say(f"大模型生成失败（{type(e).__name__}: {e}），改用抽取式摘要")
-        return summarize_extractive(episode.title, sections, segments)
+        return _tag_settings(summarize_extractive(episode.title, sections, segments), cfg)
     finally:
         client.close()
 
     if summary.mode == "none" or not summary.markdown.strip():
         _say("大模型没有产出有效正文，改用抽取式摘要")
-        return summarize_extractive(episode.title, sections, segments)
+        return _tag_settings(summarize_extractive(episode.title, sections, segments), cfg)
 
     u = summary.usage
     score = u.get("quality_score") or 0
@@ -95,4 +118,4 @@ def summarize(
         f"自评 {score} 分，{u.get('calls', 0)} 次调用，"
         f"{u.get('prompt_tokens', 0) + u.get('completion_tokens', 0)} tokens"
     )
-    return summary
+    return _tag_settings(summary, cfg)

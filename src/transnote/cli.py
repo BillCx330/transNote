@@ -203,6 +203,10 @@ def grab(
     frames: bool = typer.Option(None, "--frames/--no-frames", help="按需截图并用视觉模型转文字"),
     model: str = typer.Option(None, "--model", "-m", help="本次使用的模型（默认读 config 的 llm.model）"),
     llm_preset: str = typer.Option(None, "--llm-preset", help="本次使用的供应商 preset（如 opencode/deepseek）"),
+    course_profile: str = typer.Option(
+        "auto", "--profile",
+        help="课程类型预设：auto/programming/math/language/general/none",
+    ),
     all_pages: bool = typer.Option(False, "--all", help="处理整个合集（默认只处理链接里 ?p= 指定的那一集）"),
     jobs: int = typer.Option(1, "--jobs", "-j", help="并发分集数（ASR 为 GPU 密集任务，建议 1–2）"),
     timeout_s: float = typer.Option(0, "--timeout", help="单阶段超时秒数，0=自动按视频时长（防 hang，不是限制作业）"),
@@ -214,6 +218,9 @@ def grab(
 ) -> None:
     """抓取并生成文字稿。"""
     cfg = _load(config)
+    if course_profile not in {"auto", "programming", "math", "language", "general", "none"}:
+        console.print(f"[red]--profile 只能是 auto/programming/math/language/general/none[/red]")
+        raise typer.Exit(2)
     if llm_preset:
         try:
             cfg = cfg.with_llm_preset(llm_preset)
@@ -245,7 +252,8 @@ def grab(
     try:
         report = run_course(
             cfg, url, only=only, limit=limit, subtitle_file=subtitle_file,
-            force=force, from_stage=from_stage, no_llm=no_llm, all_pages=all_pages,
+            force=force, from_stage=from_stage, no_llm=no_llm,
+            course_profile=course_profile, all_pages=all_pages,
             jobs=jobs, timeout_s=timeout_s, log=_log, progress=_progress,
         )
     except TransNoteError as e:
@@ -356,6 +364,10 @@ def status(
 @app.command()
 def retry(
     course: str = typer.Argument(..., help="课程 ID 前缀，或标题里的片段"),
+    course_profile: str = typer.Option(
+        "auto", "--profile",
+        help="课程类型预设：auto/programming/math/language/general/none",
+    ),
     config: Path = typer.Option(None, "--config", "-c"),
 ) -> None:
     """只重跑失败的单集，已完成的不动。"""
@@ -374,7 +386,10 @@ def retry(
     idxs = sorted(f["idx"] for f in row["failed"])
     console.print(f"重试 {row['title'][:30]} 的 {len(idxs)} 个失败分集：{idxs}")
     try:
-        report = run_course(cfg, row["source_url"], only=idxs, log=_log, progress=_progress)
+        report = run_course(
+            cfg, row["source_url"], only=idxs, course_profile=course_profile,
+            log=_log, progress=_progress,
+        )
     except TransNoteError as e:
         console.print(f"[red]{e.user_text()}[/red]")
         raise typer.Exit(1) from e

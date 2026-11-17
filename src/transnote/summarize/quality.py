@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+import ast
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -83,6 +85,103 @@ def _structure_issues(md: str) -> tuple[list[str], dict[str, int]]:
     info["dup_headings"] = dup
     if dup:
         issues.append(f"重复小节标题 {dup} 个")
+    return issues, info
+
+
+def _fenced_blocks(md: str):
+    """按行提取围栏代码块，并标记是否位于「画面摘录」。
+
+    画面摘录是视觉模型从截图里读出来的片段，经常只有半截代码（从屏幕中间开始），
+    对它做语法检查只会制造噪声；正文里的代码块才要求能解析。
+    """
+    lang = ""
+    lines: list[str] = []
+    start = 0
+    in_visual = False
+    in_fence = False
+    for i, ln in enumerate(md.splitlines(), start=1):
+        stripped = ln.lstrip()
+        if stripped.startswith("## "):
+            in_visual = "画面摘录" in _heading_text(ln)
+            continue
+        if stripped.startswith("```"):
+            if in_fence:
+                yield lang, "\n".join(lines), start, in_visual
+                lang, lines, start, in_fence = "", [], 0, False
+            else:
+                lang = stripped[3:].strip().lower()
+                start = i + 1
+                in_fence = True
+            continue
+        if in_fence:
+            lines.append(ln)
+    if in_fence:
+        yield lang, "\n".join(lines), start, in_visual
+
+
+def _python_issues(code: str) -> list[str]:
+    issues: list[str] = []
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as e:
+        return [f"Python 代码无法解析（第 {e.lineno} 行：{e.msg}）"]
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if not isinstance(node.func, ast.Name) or node.func.id != "print":
+            continue
+        if not node.args or not isinstance(node.args[0], ast.Constant):
+            continue
+        value = node.args[0].value
+        if not isinstance(value, str) or "{" not in value or "}" not in value:
+            continue
+        # print("x={x}") 是漏了 f；print("{}".format(x)) 是合法写法。
+        if ".format(" in value:
+            continue
+        issues.append(f"print 字符串含 {{...}} 但漏了 f 前缀（第 {node.lineno} 行）")
+    return issues
+
+
+def _syntax_issues(md: str) -> tuple[list[str], dict[str, int]]:
+    r"""代码块与 LaTeX 的确定性检查。
+
+    这些是"机器一定能查"的问题，不该丢给审校模型：
+    - Python 代码块能否 ast.parse；
+    - print("...{x}...") 是否漏 f；
+    - JSON 代码块能否 json.loads；
+    - LaTeX \begin/\end、\left/\right 是否配对。
+    """
+    info = {"code_blocks": 0, "code_errors": 0, "latex_errors": 0}
+    issues: list[str] = []
+    for lang, code, start, in_visual in _fenced_blocks(md):
+        info["code_blocks"] += 1
+        if in_visual:
+            continue
+        if lang in {"python", "py"}:
+            found = _python_issues(code)
+            if found:
+                info["code_errors"] += len(found)
+                issues.extend(
+                    f"代码块第 {start} 行起：{msg}" for msg in found[:2]
+                )
+        elif lang == "json":
+            try:
+                json.loads(code)
+            except json.JSONDecodeError as e:
+                info["code_errors"] += 1
+                issues.append(f"JSON 代码块无法解析（第 {start + e.lineno - 1} 行：{e.msg}）")
+
+    body = _strip_fences(md)
+    begin = len(re.findall(r"\\begin\{", body))
+    end = len(re.findall(r"\\end\{", body))
+    left = len(re.findall(r"\\left(?![a-zA-Z])", body))
+    right = len(re.findall(r"\\right(?![a-zA-Z])", body))
+    if begin != end:
+        info["latex_errors"] += 1
+        issues.append(f"LaTeX 环境不配对（begin {begin} / end {end}）")
+    if left != right:
+        info["latex_errors"] += 1
+        issues.append(f"LaTeX \\left/\\right 不配对（{left} / {right}）")
     return issues, info
 
 
@@ -305,6 +404,10 @@ def analyze(
 
     struct_issues, report.structure = _structure_issues(md)  # 用原文：围栏没闭合本身就是问题
     report.warnings.extend(struct_issues)
+
+    syntax_issues, syntax_info = _syntax_issues(md)
+    report.structure.update(syntax_info)
+    report.warnings.extend(syntax_issues)
 
     # 转写置信度普遍偏低：后面的笔记都在沙子上盖楼
     low = [s for s in (segments or []) if "low_conf" in s.flags]

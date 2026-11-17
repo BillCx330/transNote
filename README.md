@@ -86,6 +86,10 @@ OpenAI 兼容端点）。切默认改 `config.yaml` 的 `llm.active_preset`；�
 `opencode` preset 默认用 `deepseek-v4.1-flash`（支持图片、tools、1M 上下文）；
 `deepseek` preset 默认 `deepseek-flash`（开思考，笔记更细，tokens 约 2.5 倍）。
 
+**课程类型预设**：网页「课程类型」或 `--profile auto` 会按标题识别编程/数学/语言/通识。
+`balanced` 档下，编程/数学课自动升级为 `medium` 转写 + 自动术语表 + `high` 思考强度；
+手选的转写模型/术语表/思考强度优先于预设。`draft`/`fast` 仍保持 tiny，不会被悄悄拖慢。
+
 ## 命令
 
 ```bash

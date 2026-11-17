@@ -218,6 +218,8 @@ class Config(_Section):
     llm: LlmConfig = Field(default_factory=LlmConfig)
     frames: FramesConfig = Field(default_factory=FramesConfig)
 
+    # 运行期来源标记：本次任务套用了哪个课程类型预设（不写进 config.yaml）。
+    course_profile: str = ""
     base_dir: Path = Field(default=Path("."), exclude=True)
 
     @classmethod

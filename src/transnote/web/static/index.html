@@ -189,6 +189,16 @@ table.grid{table-layout:fixed}table.grid th,table.grid td{overflow-wrap:anywhere
       <label for="llm_preset">模型供应商</label>
       <select id="llm_preset" aria-label="模型供应商"><option value="">配置默认</option></select>
       <div class="mini" id="llmPresetHint">切换供应商后模型列表会重新读取</div>
+      <label for="course_profile">课程类型</label>
+      <select id="course_profile" aria-label="课程类型">
+        <option value="auto">自动识别</option>
+        <option value="programming">编程（medium + 术语表）</option>
+        <option value="math">数学（medium + 术语表）</option>
+        <option value="language">语言（small + 术语表）</option>
+        <option value="general">通识（不套预设）</option>
+        <option value="none">不套预设</option>
+      </select>
+      <div class="mini" id="profileHint">粘贴链接后会显示识别结果；预设只覆盖未手动指定的项</div>
       <label for="model">模型</label>
       <select id="model" aria-label="模型"><option value="">配置默认</option></select>
       <input id="modelManual" placeholder="手动输入模型名（列表获取失败时）" style="display:none;margin-top:6px">
@@ -698,12 +708,13 @@ function openTierCompare(){
   $('#tiersModal').classList.add('open');
 }
 // 高级选项：初始化 / 恢复默认 / 改动计数
-const ADV_IDS=['llm_preset','review_rounds','asr_device','asr_model','glossary','subtitle_lang','jobs','timeout','limit','frames_max','frames_steps','reasoning_effort','from_stage','no_llm','keep_audio','frames','timestamps','raw_subtitle','t2s','emoji','force'];
+const ADV_IDS=['llm_preset','course_profile','review_rounds','asr_device','asr_model','glossary','subtitle_lang','jobs','timeout','limit','frames_max','frames_steps','reasoning_effort','from_stage','no_llm','keep_audio','frames','timestamps','raw_subtitle','t2s','emoji','force'];
 function applyDefaults(){
   const d=(meta&&meta.defaults)||{};
   const ti=TIERS.findIndex(t=>t.key===(d.quality||'balanced'));
   selectTier(ti>=0?ti:0,false);
   $('#llm_preset').value=d.llm_preset||'';
+  $('#course_profile').value=d.course_profile||'auto';
   MODELS=null;
   $('#model').value='';
   $('#modelManual').value='';$('#modelManual').style.display='none';
@@ -733,7 +744,7 @@ function applyDefaults(){
 function advBody(){
   const rr=$('#review_rounds').value;
   return {review_rounds:rr===''?null:+rr,asr_device:$('#asr_device').value,
-    llm_preset:$('#llm_preset').value||null,
+    llm_preset:$('#llm_preset').value||null,course_profile:$('#course_profile').value||'auto',
     subtitle_lang:$('#subtitle_lang').value,jobs:+$('#jobs').value||1,timeout_s:+$('#timeout').value||0,
     limit:+$('#limit').value||null,from_stage:$('#from_stage').value||null,
     frames_max:+$('#frames_max').value||null,frames_steps:+$('#frames_steps').value||null,
@@ -749,6 +760,7 @@ function updateBadge(){
   let n=0;
   const curTier=TIERS.find(t=>t.key===window.__tierKey);
   if(v.llm_preset!==(d.llm_preset||''))n++;
+  if(v.course_profile!==(d.course_profile||'auto'))n++;
   if(v.review_rounds!==null&&(!curTier||v.review_rounds!==curTier.review_rounds))n++;
   if(v.asr_device!==(d.asr_device||'auto'))n++;
   if(v.subtitle_lang!==(d.subtitle_lang||'zh'))n++;
@@ -1008,6 +1020,9 @@ async function peekUrl(){
     $('#peek').innerHTML=`<b>${esc(d.title.slice(0,34))}</b> · ${d.total} 集 · ${esc(d.up)}
       <span class="peekscope">${esc(d.scope)}</span>`;
     $('#peek').style.display='block';
+    if(($('#course_profile').value||'auto')==='auto'&&d.profile){
+      $('#profileHint').textContent=`识别为 ${d.profile_label} · 预设将用 ${d.profile_asr} + 术语表`;
+    }
     syncAllWarn();
   }catch(e){$('#peek').style.display='none'}
 }
@@ -1220,6 +1235,13 @@ $('#llm_preset').addEventListener('change',()=>{
   const p=(meta.llm_presets||[]).find(x=>x.key===($('#llm_preset').value||meta.llm_preset));
   $('#llmPresetHint').textContent=p?`${p.label||p.key} · ${p.model||''}`:'使用配置里的默认供应商';
   loadModels(true);
+});
+$('#course_profile').addEventListener('change',()=>{
+  const key=$('#course_profile').value||'auto';
+  const p=(meta.course_profiles||[]).find(x=>x.key===key);
+  $('#profileHint').textContent=key==='auto'
+    ?'粘贴链接后会显示识别结果；预设只覆盖未手动指定的项'
+    :(key==='none'?'不套预设，沿用当前档位':(p?`${p.label} · ASR ${p.asr_model}${p.reasoning_effort?' · 思考 '+p.reasoning_effort:''}`:'已选择'));
 });
 $('#advreset').onclick=()=>{applyDefaults();loadModels(true)};
 $('#jump').oninput=renderChips;

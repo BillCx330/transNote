@@ -542,6 +542,7 @@ class GrabReq(BaseModel):
     subtitle_file: str | None = None  # 已上传字幕的服务端路径
     model: str | None = None
     llm_preset: str | None = None     # opencode / deepseek；None = 配置里的 active
+    course_profile: str = "auto"      # auto/programming/math/language/general/none
     jobs: int = 1
     timeout_s: float = 0
     force: bool = False               # 忽略缓存，全部阶段重跑
@@ -670,17 +671,31 @@ def meta() -> dict:
         }
         for name, preset in cfg.llm.presets.items()
     ]
+    from ..course_profile import PROFILES
+
+    course_profiles = [
+        {
+            "key": key,
+            "label": p.label,
+            "asr_model": p.asr_model,
+            "reasoning_effort": p.reasoning_effort,
+        }
+        for key, p in PROFILES.items()
+        if key != "general"
+    ]
     return {
         "tiers": [_tier_payload(t) for t in list_tiers(cfg.data_dir)],
         "model": cfg.llm.model,
         "llm_preset": cfg.llm.active_preset or "",
         "llm_presets": presets,
+        "course_profiles": course_profiles,
         "host": cfg.app.host,
         "port": cfg.app.port,
         # 高级选项的默认值：前端用它初始化 + 「恢复默认」
         "defaults": {
             "quality": cfg.quality.profile,
             "llm_preset": cfg.llm.active_preset or "",
+            "course_profile": "auto",
             "no_llm": not cfg.llm.enabled,
             "review_rounds": spec.review_rounds,
             "asr_device": cfg.asr.device,
@@ -964,6 +979,8 @@ def grab(req: GrabReq) -> dict:
 
     if req.from_stage and req.from_stage not in STAGES:
         raise HTTPException(400, f"未知阶段：{req.from_stage}")
+    if req.course_profile not in {"auto", "programming", "math", "language", "general", "none"}:
+        raise HTTPException(400, "course_profile 只能是 auto/programming/math/language/general/none")
     sub_file = _upload_path(cfg, req.subtitle_file)
     limit = max(1, req.limit) if req.limit else None
 
@@ -991,6 +1008,7 @@ def grab(req: GrabReq) -> dict:
             limit=limit,
             subtitle_file=sub_file,
             from_stage=req.from_stage,
+            course_profile=req.course_profile,
             all_pages=req.all_pages,
             jobs=jobs,
             timeout_s=timeout_s,
@@ -1029,6 +1047,7 @@ def cancel() -> dict:
 class RetryReq(BaseModel):
     course_id: str
     idxs: list[int] | None = None   # 指定要重跑的单集；None = 全部失败项
+    course_profile: str = "auto"
 
 
 @app.post("/api/retry")
@@ -1053,7 +1072,8 @@ def retry(req: RetryReq) -> dict:
     def job() -> None:
         _log(f"重试 {len(idxs)} 个分集：{idxs}")
         run_course(
-            cfg, url, only=idxs, should_stop=_cancel.is_set,
+            cfg, url, only=idxs, course_profile=req.course_profile,
+            should_stop=_cancel.is_set,
             on_event=_event, log=_log, progress=_progress,
         )
 
@@ -1109,6 +1129,10 @@ def peek(url: str) -> dict:
                 if n > 1:
                     scope += "；只想要某一集：在下方「指定单集」填集数"
                 count = n
+    from ..course_profile import PROFILES, infer_profile
+
+    profile_key = infer_profile(course.title, [p.title for p in course.pages])
+    profile = PROFILES.get(profile_key, PROFILES["general"])
     return {
         "ok": True,
         "title": course.title,
@@ -1118,6 +1142,10 @@ def peek(url: str) -> dict:
         "scope": scope,
         "count": count,
         "from_history": from_history,
+        "profile": profile_key,
+        "profile_label": profile.label,
+        "profile_asr": profile.asr_model,
+        "profile_reasoning": profile.reasoning_effort,
     }
 
 

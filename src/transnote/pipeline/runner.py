@@ -272,6 +272,7 @@ def run_course(
     force: bool = False,
     from_stage: str | None = None,
     no_llm: bool = False,
+    course_profile: str | None = None,
     all_pages: bool = False,
     jobs: int = 1,
     timeout_s: float = 0,
@@ -298,6 +299,17 @@ def run_course(
         if subtitle_file:
             log(f"手动字幕：{subtitle_file}（只用于第 1 个处理的分集）")
         log(f"课程：{course.title} ｜ {course.up_name} ｜ {len(course.pages)} 个分集 ｜ 结构 {course.structure}")
+
+        if course_profile:
+            from ..course_profile import apply_course_profile
+
+            cfg, profile_info = apply_course_profile(cfg, course, course_profile)
+            if profile_info is not None:
+                log(f"课程类型：{profile_info.summary}")
+                if not any(
+                    [profile_info.asr_model, profile_info.glossary, profile_info.reasoning_effort]
+                ):
+                    log("  当前档位/显式选项优先，预设只用于识别，不改参数")
 
         db.upsert_course(course)
         episodes = _make_episodes(course)
