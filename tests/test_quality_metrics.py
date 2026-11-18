@@ -204,3 +204,13 @@ def test_low_conf_ratio_is_warned():
     ]
     r = analyze("## 1. 内容\n\n正文。", segments=segs)
     assert any("置信度" in w for w in r.warnings)
+
+
+def test_list_heavy_note_flags_duplicate_metric_as_not_applicable():
+    md = "## 1. 📋 问答\n\n" + "\n".join(
+        f"- 这是第 {i} 条回答，内容足够长，用于说明列表型笔记不适合用段落重复率判断。"
+        for i in range(24)
+    )
+    r = analyze(md)
+    assert r.paragraphs == 0
+    assert any("重复检测不适用" in w for w in r.warnings)

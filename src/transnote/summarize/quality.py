@@ -394,7 +394,10 @@ def analyze(
         subsections=len(h3),
         emoji_headings=emoji,
     )
-    report.duplicate_ratio = _duplicate_ratio(_paragraphs(md))
+    paragraphs = _paragraphs(md)
+    report.duplicate_ratio = _duplicate_ratio(paragraphs)
+    if report.paragraphs == 0 and report.chars > 500:
+        report.warnings.append("正文以列表/短句为主，重复检测不适用")
 
     transcript_chars = sum(len(s.text) for s in (segments or []) if "noise" not in s.flags)
     if transcript_chars:
