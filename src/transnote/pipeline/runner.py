@@ -288,6 +288,7 @@ def run_course(
         cookie_file=cfg.source.cookie.file if cfg.source.cookie.mode == "file" else None,
         rate=RateLimiter(cfg.source.rate_limit.min_interval_ms, cfg.source.rate_limit.bucket_size),
     )
+    profile_info = None
 
     # 从这里到 return 的所有异常路径都必须关闭连接：Web 是常驻进程，
     # 泄漏的连接会一直占着 sqlite 的文件锁，也会让 --p 写错这种小错
@@ -389,6 +390,16 @@ def run_course(
                 pass
 
         emit("course", {"title": course.title, "total": total, "course_id": course.id})
+        if profile_info is not None:
+            # 进度先验要知道实际 ASR 模型（编程课可能从 small 升到 medium）
+            emit(
+                "profile",
+                {
+                    "key": profile_info.key,
+                    "asr_model": cfg.quality_spec.asr_model,
+                    "glossary_chars": len(profile_info.glossary or ""),
+                },
+            )
 
         def process(i: int, ep: Episode) -> EpisodeResult | None:
             if stop.is_set():

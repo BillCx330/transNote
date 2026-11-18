@@ -94,6 +94,7 @@ _state: dict[str, Any] = {
     "run_failed": 0,
     "ep_times": [],           # 已完成单集的墙钟耗时
     "run_cfg": None,          # 本次任务生效的配置（含高级选项覆盖）
+    "profile_asr_model": None,  # 课程类型预设实际升级到的 ASR 模型（进度先验用）
     "logs": deque(maxlen=300),
 }
 
@@ -350,7 +351,7 @@ def _cuda_ok() -> bool:
         return False
 
 
-def _asr_speed(cfg: Config) -> float:
+def _asr_speed(cfg: Config, model: str | None = None) -> float:
     """本机实测的转写速度（音频秒 / 耗时秒），**按当前设备取**。
 
     以前取所有设备里的最大值：在 GPU 上跑过 20× 之后，改用 CPU 跑也会按 20× 估，
@@ -359,7 +360,7 @@ def _asr_speed(cfg: Config) -> float:
     try:
         from ..store.db import Database
 
-        prefix = f"asr_speed:{cfg.asr.provider}:{cfg.quality_spec.asr_model}:"
+        prefix = f"asr_speed:{cfg.asr.provider}:{model or cfg.quality_spec.asr_model}:"
         db = Database(cfg.data_dir / "transnote.db")
         try:
             rows = db.conn.execute(
@@ -395,7 +396,7 @@ def _priors_for(duration_ms: int) -> dict[str, float]:
         cfg = _state.get("run_cfg") or _cfg()
         return stage_priors(
             duration_ms,
-            asr_speed=_asr_speed(cfg),
+            asr_speed=_asr_speed(cfg, _state.get("profile_asr_model")),
             frames=cfg.frames.enabled,
             llm=cfg.llm.enabled and bool(cfg.llm.api_key),
         )
@@ -417,6 +418,9 @@ def _event(kind: str, payload: dict) -> None:
             _state["run_done"] = 0
             _state["run_failed"] = 0
             _state["ep_times"] = []
+            _state["profile_asr_model"] = None
+        elif kind == "profile":
+            _state["profile_asr_model"] = str(payload.get("asr_model") or "") or None
         elif kind == "episode_start":
             duration_ms = int(payload.get("duration_ms") or 0)
             _state["episode"] = {

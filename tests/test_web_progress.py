@@ -46,6 +46,15 @@ def fresh(monkeypatch):
         web_app._cancel.clear()
 
 
+def test_profile_event_updates_asr_model_for_priors(fresh):
+    web_app._event("course", {"title": "编程课", "total": 2, "course_id": "BVx"})
+    web_app._event("profile", {"key": "programming", "asr_model": "medium"})
+    assert web_app._state["profile_asr_model"] == "medium"
+
+    web_app._event("course", {"title": "下一门", "total": 1, "course_id": "BVy"})
+    assert web_app._state["profile_asr_model"] is None
+
+
 def test_stage_progress_drives_episode_progress(fresh):
     web_app._event("course", {"title": "线性代数", "total": 2, "course_id": "BVx"})
     web_app._event(
@@ -143,7 +152,7 @@ def test_priors_follow_task_overrides(monkeypatch):
     base = Config(frames={"enabled": False}, llm={"enabled": False})
     over = Config(frames={"enabled": True}, llm={"enabled": False})
     monkeypatch.setattr(web_app, "_cfg", lambda: base)
-    monkeypatch.setattr(web_app, "_asr_speed", lambda _c: 8.0)
+    monkeypatch.setattr(web_app, "_asr_speed", lambda _c, _model=None: 8.0)
 
     with web_app._lock:
         web_app._state["run_cfg"] = None
