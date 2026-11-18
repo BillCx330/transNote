@@ -46,6 +46,13 @@ def test_infer_math_language_and_general() -> None:
     general = _course("影视飓风 1800 万粉丝 Q&A", ["第一期 Q&A"])
     assert infer_profile(general.title, [p.title for p in general.pages]) == "general"
 
+    # 50 集 AI 资讯合集里偶尔出现「代码」，不能把整门课判成编程
+    news = _course(
+        "54分钟提速变8分钟！Gemini 4 Hydrogen 实测，效果跟得上吗？",
+        ["实测", "代码生成对比", "前端工具", "日常使用"],
+    )
+    assert infer_profile(news.title, [p.title for p in news.pages]) == "general"
+
 
 def test_balanced_programming_upgrades_asr_and_glossary() -> None:
     cfg = Config(
@@ -85,6 +92,16 @@ def test_explicit_options_win_over_profile() -> None:
     assert new.quality_spec.asr_model == "small"
     assert new.asr.initial_prompt == "我自己的术语表"
     assert new.llm.reasoning_effort == "low"
+
+
+def test_general_does_not_add_an_asr_override() -> None:
+    cfg = Config(quality={"profile": "balanced"}, asr={"initial_prompt": None})
+    course = _course("影视飓风 1800 万粉丝 Q&A", ["第一期 Q&A"])
+    new, info = apply_course_profile(cfg, course, "auto")
+    assert info is not None
+    assert info.key == "general"
+    assert "asr_model" not in new.quality.overrides
+    assert new.quality_spec.asr_model == "small"
 
 
 def test_none_profile_changes_nothing() -> None:

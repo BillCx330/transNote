@@ -115,15 +115,28 @@ class ProfileInfo:
 
 
 def infer_profile(title: str, episode_titles: list[str] | tuple[str, ...] = ()) -> str:
-    """按课程标题 + 分集标题里的关键词判断课程类型。"""
-    text = " ".join([title or "", *episode_titles]).lower()
+    """按课程标题 + 分集标题里的关键词判断课程类型。
+
+    标题的权重远高于分集：一个 50 集的 AI 资讯合集里偶尔出现「代码/开发」，
+    不应该把整门课判成编程课。只有标题没有线索时，才看分集关键词，
+    并且要求足够多的命中（>= 8 分）才下结论。
+    """
+    title_text = (title or "").lower()
+    title_scores = {
+        key: sum(len(kw) for kw in PROFILES[key].keywords if kw.lower() in title_text)
+        for key in ("programming", "math", "language")
+    }
+    if title_scores and max(title_scores.values()) > 0:
+        return max(title_scores, key=title_scores.get)
+
+    text = " ".join(episode_titles).lower()
     scores: dict[str, int] = {}
     for key in ("programming", "math", "language"):
         hits = [kw for kw in PROFILES[key].keywords if kw.lower() in text]
         # 长关键词更有区分度（"线性代数" 比 "函数" 更可信）
         scores[key] = sum(len(kw) for kw in hits)
     best = max(scores, key=scores.get) if scores else "general"
-    return best if scores.get(best, 0) > 0 else "general"
+    return best if scores.get(best, 0) >= 8 else "general"
 
 
 def _latin_terms(texts: list[str] | tuple[str, ...]) -> list[str]:
@@ -198,6 +211,7 @@ def apply_course_profile(cfg, course, name: str | None):
         cfg.quality.profile == "balanced"
         and "asr_model" not in overrides
         and p.asr_model
+        and p.asr_model != cfg.quality_spec.asr_model
     ):
         overrides["asr_model"] = p.asr_model
         changes["asr_model"] = p.asr_model
