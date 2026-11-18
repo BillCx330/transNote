@@ -134,6 +134,16 @@ def test_frontend_progress_ids_exist():
     assert missing == [], missing
 
 
+def test_frontend_protects_math_from_markdown_escaping():
+    """marked 会把公式里的 \\ 当转义；矩阵换行符必须原样交给 KaTeX。"""
+    from pathlib import Path
+
+    html = Path("src/transnote/web/static/index.html").read_text(encoding="utf-8")
+    assert "function protectMath" in html
+    assert "protectMath(body)" in html
+    assert ".katex-display{overflow-x:auto" in html
+
+
 def test_frontend_progress_payload_fields_match_backend():
     """/api/running 的 progress 字段是前端直接读的契约，缺一个就显示 undefined。"""
     import transnote.web.app as web_app

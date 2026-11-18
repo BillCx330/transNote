@@ -138,6 +138,8 @@ table.grid{table-layout:fixed}table.grid th,table.grid td{overflow-wrap:anywhere
 #eptitle{font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #log{height:230px;min-height:120px;overflow:auto;resize:vertical;background:#1f1f1c;color:#d8d8d0;border-radius:6px;padding:10px;font:12px/1.65 ui-monospace,Consolas,monospace;white-space:pre-wrap}
 #note{background:#fff;border:1px solid var(--line);border-radius:8px;padding:22px;min-height:180px;max-height:68vh;overflow:auto}
+#note .katex-display{overflow-x:auto;overflow-y:hidden;padding:2px 0;max-width:100%}
+#note .katex{max-width:100%}
 #note h1{font-size:22px}#note h2{font-size:17px;margin-top:26px;border-bottom:1px solid var(--line);padding-bottom:6px}#note h3{font-size:15px;margin-top:18px}
 #note code{background:#f2f1ec;padding:1px 4px;border-radius:3px;font-size:12px}#note pre{background:#f7f7f4;padding:12px;border-radius:6px;overflow:auto}#note pre code{background:none;padding:0}
 #note table{border-collapse:collapse;margin:10px 0}#note th,#note td{border:1px solid var(--line);padding:6px 10px}
@@ -490,6 +492,23 @@ function sanitizeHtml(html){
   return t.innerHTML;
 }
 
+/* marked 会把公式里的 \\ 当成 Markdown 转义，矩阵的换行符会从 \\ 变成 \，
+   KaTeX 收到只剩一个反斜杠就会把整行挤成一行。先把数学片段整体藏起来，
+   parse 完再放回去，让反斜杠原样交给 KaTeX。 */
+function protectMath(md){
+  const store=[];
+  const re=/\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<!\\)\$(?!\$)[^$\n]+?(?<!\\)\$/g;
+  const text=String(md??'').replace(re, m=>{
+    const i=store.length;
+    store.push(m);
+    return `@@TRANSNOTE_MATH_${i}@@`;
+  });
+  return {
+    text,
+    restore: html=>html.replace(/@@TRANSNOTE_MATH_(\d+)@@/g,(_,i)=>store[+i]??''),
+  };
+}
+
 /* ---------- 统一风格的自定义下拉（原生 select 保留值绑定，不显示方形控件） ---------- */
 function closeAllCsel(except){
   document.querySelectorAll('.csel.open').forEach(w=>{if(w!==except)w.classList.remove('open')});
@@ -774,9 +793,9 @@ function updateBadge(){
   if(v.frames_max!==(d.frames_max??null))n++;
   if(v.frames_steps!==(d.frames_steps??null))n++;
   if(v.emoji!==(d.emoji!==false))n++;
-  if(v.reasoning_effort!==(d.reasoning_effort||''))n++;
-  if(v.asr_model)n++;
-  if(v.glossary!==(d.glossary||''))n++;
+  if((v.reasoning_effort||'')!==(d.reasoning_effort||''))n++;
+  if((v.asr_model||'')!==(d.asr_model||''))n++;
+  if((v.glossary||'')!==(d.glossary||''))n++;
   if(v.timestamps!==!!d.timestamps)n++;
   if(v.raw_subtitle!==!!d.raw_subtitle)n++;
   if(v.t2s!==(d.t2s!==false))n++;
@@ -961,7 +980,12 @@ async function selectEpisode(idx){
   if(fm.duration)bits.push(fm.duration);
   if(fm.generated_at)bits.push('生成于 '+fm.generated_at.slice(0,16).replace('T',' '));
   $('#notemeta').textContent=bits.join(' · ');
-  $('#note').innerHTML=window.marked?sanitizeHtml(marked.parse(body)):'<pre>'+esc(body)+'</pre>';
+  if(window.marked){
+    const prot=protectMath(body);
+    $('#note').innerHTML=sanitizeHtml(prot.restore(marked.parse(prot.text)));
+  }else{
+    $('#note').innerHTML='<pre>'+esc(body)+'</pre>';
+  }
   $('#note').querySelectorAll('img').forEach(img=>{
     const src=img.getAttribute('src')||'';
     if(src.startsWith('frames/')){
