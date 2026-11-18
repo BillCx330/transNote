@@ -485,6 +485,10 @@ def plan(
 def estimate(
     url: str = typer.Argument(..., help="B 站链接"),
     quality: str = typer.Option("balanced", "--quality", "-q"),
+    course_profile: str = typer.Option(
+        "auto", "--profile",
+        help="课程类型预设：auto/programming/math/language/general/none",
+    ),
     config: Path = typer.Option(None, "--config", "-c"),
 ) -> None:
     """开工前估算耗时：合集越大越该先跑这个。跑过一次后按本机实测速度修正。"""
@@ -493,8 +497,11 @@ def estimate(
     from .source.bili_api import BiliClient
     from .source.resolve import build_course, parse_target
 
+    if course_profile not in {"auto", "programming", "math", "language", "general", "none"}:
+        console.print("[red]--profile 只能是 auto/programming/math/language/general/none[/red]")
+        raise typer.Exit(2)
     try:
-        spec = resolve_profile(quality)
+        resolve_profile(quality)  # 提前校验档位名
     except ValueError as e:
         console.print(f"[red]{e}[/red]")
         raise typer.Exit(2) from e
@@ -505,6 +512,20 @@ def estimate(
     except TransNoteError as e:
         console.print(f"[red]{e.user_text()}[/red]")
         raise typer.Exit(1) from e
+
+    # estimate 也要按"本次档位 + 课程类型预设"算；否则 185P 会按 small 估，
+    # 实际 medium 慢一倍，开跑后 ETA 对不上。
+    data = cfg.model_dump()
+    data["base_dir"] = str(cfg.base_dir)
+    data["quality"] = {**data["quality"], "profile": quality}
+    cfg = Config(**data)
+    if course_profile != "none":
+        from .course_profile import apply_course_profile
+
+        cfg, profile_info = apply_course_profile(cfg, course, course_profile)
+        if profile_info is not None:
+            console.print(f"课程类型：{profile_info.summary}")
+    spec = cfg.quality_spec
 
     gpu_ok = False
     try:

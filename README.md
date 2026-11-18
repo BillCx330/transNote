@@ -94,7 +94,7 @@ OpenAI 兼容端点）。切默认改 `config.yaml` 的 `llm.active_preset`；�
 
 ```bash
 transnote plan <url>                  # 只列分集清单，不下载。200P 合集先跑这个
-transnote estimate <url> -q balanced  # 估算耗时
+transnote estimate <url> -q balanced --profile auto  # 估算耗时（含课程类型预设）
 transnote grab <url>                  # 处理整个合集
 transnote grab <url> --limit 3        # 先跑前 3 个试水
 transnote grab <url> --p 1,2,5        # 只处理指定分集
