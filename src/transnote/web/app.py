@@ -562,7 +562,8 @@ class GrabReq(BaseModel):
     emoji: bool | None = None           # 标题前是否带 emoji
     reasoning_effort: str | None = None  # 思考强度 low/medium/high
     asr_model: str | None = None        # 转写模型（覆盖档位默认）
-    glossary: str | None = None         # 术语表：进 asr.initial_prompt
+    glossary: str | None = None         # 手动术语表：进 asr.initial_prompt
+    glossary_mode: str | None = None    # off/title/subtitle/title+subtitle
     timestamps: bool | None = None      # 笔记正文标时间
     raw_subtitle: bool | None = None    # 末尾附原始转写
     t2s: bool | None = None             # 繁转简
@@ -632,6 +633,10 @@ def _cfg_with_overrides(cfg: Config, req: GrabReq) -> Config:
         data["quality"] = q
     if req.glossary:
         put("asr", initial_prompt=req.glossary.strip()[:500])
+    if req.glossary_mode:
+        if req.glossary_mode not in {"off", "title", "subtitle", "title+subtitle"}:
+            raise HTTPException(400, "glossary_mode 只能是 off/title/subtitle/title+subtitle")
+        put("asr", glossary_mode=req.glossary_mode)
     if req.timestamps is not None:
         put("render", timestamps=req.timestamps)
     if req.raw_subtitle is not None:
@@ -712,6 +717,7 @@ def meta() -> dict:
             "reasoning_effort": cfg.llm.reasoning_effort or "",
             "asr_model": "",
             "glossary": cfg.asr.initial_prompt or "",
+            "glossary_mode": cfg.asr.glossary_mode,
             "timestamps": cfg.render.timestamps,
             "raw_subtitle": cfg.render.include_raw_subtitle,
             "t2s": cfg.normalize.t2s,
@@ -1052,13 +1058,21 @@ class RetryReq(BaseModel):
     course_id: str
     idxs: list[int] | None = None   # 指定要重跑的单集；None = 全部失败项
     course_profile: str = "auto"
+    glossary_mode: str | None = None
 
 
 @app.post("/api/retry")
 def retry(req: RetryReq) -> dict:
     if req.course_profile not in {"auto", "programming", "math", "language", "general", "none"}:
         raise HTTPException(400, "course_profile 只能是 auto/programming/math/language/general/none")
+    if req.glossary_mode and req.glossary_mode not in {"off", "title", "subtitle", "title+subtitle"}:
+        raise HTTPException(400, "glossary_mode 只能是 off/title/subtitle/title+subtitle")
     cfg = _cfg()
+    if req.glossary_mode:
+        data = cfg.model_dump()
+        data["base_dir"] = str(cfg.base_dir)
+        data["asr"] = {**data["asr"], "glossary_mode": req.glossary_mode}
+        cfg = Config(**data)
     rows = course_status(cfg)
     row = next((r for r in rows if r["course_id"] == req.course_id), None)
     if row is None:

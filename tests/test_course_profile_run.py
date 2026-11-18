@@ -75,6 +75,39 @@ def test_run_course_applies_profile_to_ctx(fake_course, tmp_path):
     assert used.llm.reasoning_effort == "high"
 
 
+def test_refresh_glossary_from_acquire_changes_transcribe_key(tmp_path):
+    from types import SimpleNamespace
+
+    from transnote.pipeline.runner import refresh_glossary_from_acquire, stage_key
+
+    cfg = Config(
+        app={"data_dir": tmp_path},
+        base_dir=tmp_path,
+        asr={"glossary_mode": "title+subtitle", "initial_prompt": "Python"},
+    )
+    course = Course(
+        id="BVx", source_url="u", bvid="BVx", title="Python 课",
+        up_name="up", cover_url="", structure="pages", pages=[],
+    )
+    episode = SimpleNamespace(idx=1, bvid="BVx", cid=1, title="元组")
+    store = SimpleNamespace(
+        read_json=lambda *_a, **_k: {
+            "subtitle": {"cues": [
+                {"text": "这里用 tuple 保存数据"},
+                {"text": "tuple 是不可变的"},
+            ]}
+        }
+    )
+    ctx = SimpleNamespace(
+        cfg=cfg, course=course, episode=episode, store=store, log=lambda _m: None
+    )
+    before = stage_key(ctx, "transcribe", "prev")
+    refresh_glossary_from_acquire(ctx)
+    after = stage_key(ctx, "transcribe", "prev")
+    assert "tuple" in (ctx.cfg.asr.initial_prompt or "")
+    assert before != after
+
+
 def test_run_course_can_disable_profile(fake_course, tmp_path):
     cfg = Config(
         app={"data_dir": tmp_path},

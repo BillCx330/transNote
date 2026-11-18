@@ -81,33 +81,68 @@ def _make_episodes(course: Course) -> list[Episode]:
     return eps
 
 
+def stage_key(ctx: Ctx, stage: str, prev: str) -> str:
+    """算一个阶段的幂等键；下游键包含上游键。"""
+    fp = _fp(ctx.cfg, stage)
+    # 手动导入的字幕必须参与指纹：否则先用 --subtitle-file 跑过一遍，
+    # 之后直接抓取时会误判"已存在"而复用旧产物。
+    if stage == "acquire" and ctx.subtitle_file:
+        p = ctx.subtitle_file
+        try:
+            stamp = p.stat().st_mtime_ns
+        except OSError:
+            stamp = 0
+        fp += f"|manual:{p.name}:{stamp}"
+    # 抽取式摘要是"降级产物"，不能冒充大模型结果被长期缓存
+    if stage == "summarize":
+        fp += f"|extractive={ctx.force_extractive}"
+    return artifact_key(ctx.episode.bvid, ctx.episode.cid, stage, f"{fp}|{prev}")
+
+
 def stage_plan(ctx: Ctx) -> list[tuple[str, str]]:
     """按依赖顺序串出每个阶段的幂等键。
 
     下游的键包含上游的键，所以上游一变（配置或产物），下游自动失效。
     这样不需要"清缓存"这种手动操作，也不会出现"用了旧字幕的新笔记"。
     """
-    ep = ctx.episode
     plan: list[tuple[str, str]] = []
     prev = ""
     for stage in STAGES:
-        fp = _fp(ctx.cfg, stage)
-        # 手动导入的字幕必须参与指纹：否则先用 --subtitle-file 跑过一遍，
-        # 之后直接抓取时会误判"已存在"而复用旧产物。
-        if stage == "acquire" and ctx.subtitle_file:
-            p = ctx.subtitle_file
-            try:
-                stamp = p.stat().st_mtime_ns
-            except OSError:
-                stamp = 0
-            fp += f"|manual:{p.name}:{stamp}"
-        # 抽取式摘要是"降级产物"，不能冒充大模型结果被长期缓存
-        if stage == "summarize":
-            fp += f"|extractive={ctx.force_extractive}"
-        key = artifact_key(ep.bvid, ep.cid, stage, f"{fp}|{prev}")
+        key = stage_key(ctx, stage, prev)
         plan.append((stage, key))
         prev = key
     return plan
+
+
+def refresh_glossary_from_acquire(ctx: Ctx) -> None:
+    """采集到字幕后，把课程专名补进术语表。
+
+    字幕是这门课自己的用词，比外部通用表更贴近 ASR 的上下文。
+    必须在 acquire 之后、transcribe 之前改 cfg：transcribe 的幂等键会包含
+    最终术语表，改了术语表不会错误复用旧转写。
+    """
+    if ctx.cfg.asr.glossary_mode not in {"subtitle", "title+subtitle"}:
+        return
+    manifest = ctx.store.read_json(ctx.course.id, ctx.episode.idx, FILE_OF_STAGE["acquire"]) or {}
+    cues = (manifest.get("subtitle") or {}).get("cues") or []
+    if not cues:
+        return
+    base = ctx.cfg.asr.initial_prompt or ""
+    texts = [str(c.get("text") or "") for c in cues if isinstance(c, dict)]
+    from ..course_profile import augment_glossary_from_subtitles
+
+    merged = augment_glossary_from_subtitles(
+        base, ctx.course.title, ctx.episode.title, texts
+    )
+    if merged == base:
+        return
+    data = ctx.cfg.model_dump()
+    data["base_dir"] = str(ctx.cfg.base_dir)
+    data["asr"] = {**data["asr"], "initial_prompt": merged}
+    ctx.cfg = Config(**data)
+    before = len([x for x in base.split("、") if x])
+    after = len([x for x in merged.split("、") if x])
+    ctx.log(f"  术语表：从字幕补充 {after - before} 项（{after} 项）")
 
 
 def _run_stage(ctx: Ctx, stage: str, key: str, *, force: bool) -> bool:
@@ -173,7 +208,14 @@ def run_episode(
     # 超时按**阶段**计时，不是按整集累计。
     # 整集累计会误杀：83 分钟的课转写+两轮审校就要十几分钟，正常跑完后
     # 只剩秒级的 render，却因为"整集超 900s"被判失败——成果差一步渲染就丢了。
-    for i, (stage, key) in enumerate(stage_plan(ctx)):
+    # 先读一次已有 acquire（断点续跑/从 transcribe 起重跑时也能拿到字幕术语）。
+    refresh_glossary_from_acquire(ctx)
+    prev = ""
+    for i, stage in enumerate(STAGES):
+        key = stage_key(ctx, stage, prev)
+        prev = key
+        if i < start_idx:
+            continue
         stage_deadline = time.monotonic() + timeout_s if timeout_s > 0 else None
         # 用户点了「停止」：在当前阶段间隙退出。已有成品的单集保持 done，
         # 避免"停止一次，合集进度从 100% 掉到 0%"这种吓人的假象。
@@ -225,6 +267,8 @@ def run_episode(
                     payload["mode"] = manifest.get("mode")
                 ctx.event("stage_done", payload)
                 done.append(stage)
+                if stage == "acquire":
+                    refresh_glossary_from_acquire(ctx)
                 break
             except TransNoteError as e:
                 if not e.retryable or attempt >= attempts_allowed:

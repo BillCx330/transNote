@@ -93,6 +93,11 @@ def test_retry_rejects_bad_course_profile(tmp_path, monkeypatch):
             json={"course_id": "BVx", "course_profile": "bad"},
         )
         assert r.status_code == 400
+        r2 = client.post(
+            "/api/retry",
+            json={"course_id": "BVx", "glossary_mode": "bad"},
+        )
+        assert r2.status_code == 400
 
 
 def test_export_rejects_path_like_course_id(tmp_path, monkeypatch):

@@ -39,7 +39,8 @@ asr:
   provider: faster-whisper # 模型由 quality 档位决定
   device: auto             # auto | cpu | cuda；auto 会在缺 CUDA 库时自动退回 cpu
   language: zh
-  initial_prompt: null     # 实测会把 tiny 带偏，繁简交给 opencc 兜底
+  initial_prompt: null     # 手动术语表；自动术语表按 glossary_mode 生成
+  glossary_mode: title+subtitle  # off | title | subtitle | title+subtitle；走 faster-whisper hotwords
   keep_audio: true         # 转写后保留 wav。200P 约 8GB；关掉后重跑会自动重采
   vad:
     enabled: true          # 静音段跳过（关掉更慢，且容易在长静音处复读）

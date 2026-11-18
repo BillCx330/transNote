@@ -203,6 +203,10 @@ def grab(
     frames: bool = typer.Option(None, "--frames/--no-frames", help="按需截图并用视觉模型转文字"),
     model: str = typer.Option(None, "--model", "-m", help="本次使用的模型（默认读 config 的 llm.model）"),
     llm_preset: str = typer.Option(None, "--llm-preset", help="本次使用的供应商 preset（如 opencode/deepseek）"),
+    glossary_mode: str = typer.Option(
+        None, "--glossary-mode",
+        help="术语表来源：off/title/subtitle/title+subtitle（默认读配置）",
+    ),
     course_profile: str = typer.Option(
         "auto", "--profile",
         help="课程类型预设：auto/programming/math/language/general/none",
@@ -221,13 +225,16 @@ def grab(
     if course_profile not in {"auto", "programming", "math", "language", "general", "none"}:
         console.print(f"[red]--profile 只能是 auto/programming/math/language/general/none[/red]")
         raise typer.Exit(2)
+    if glossary_mode and glossary_mode not in {"off", "title", "subtitle", "title+subtitle"}:
+        console.print("[red]--glossary-mode 只能是 off/title/subtitle/title+subtitle[/red]")
+        raise typer.Exit(2)
     if llm_preset:
         try:
             cfg = cfg.with_llm_preset(llm_preset)
         except ValueError as e:
             console.print(f"[red]{e}[/red]")
             raise typer.Exit(2) from e
-    if quality or model or frames is not None:
+    if quality or model or frames is not None or glossary_mode:
         data = cfg.model_dump()
         data["base_dir"] = str(cfg.base_dir)
         if quality:
@@ -236,6 +243,8 @@ def grab(
             data["llm"] = {**data["llm"], "model": model}
         if frames is not None:
             data["frames"] = {**data["frames"], "enabled": frames}
+        if glossary_mode:
+            data["asr"] = {**data["asr"], "glossary_mode": glossary_mode}
         cfg = Config(**data)
         _ = cfg.quality_spec
 
@@ -368,13 +377,25 @@ def retry(
         "auto", "--profile",
         help="课程类型预设：auto/programming/math/language/general/none",
     ),
+    glossary_mode: str = typer.Option(
+        None, "--glossary-mode",
+        help="术语表来源：off/title/subtitle/title+subtitle（默认读配置）",
+    ),
     config: Path = typer.Option(None, "--config", "-c"),
 ) -> None:
     """只重跑失败的单集，已完成的不动。"""
     if course_profile not in {"auto", "programming", "math", "language", "general", "none"}:
         console.print("[red]--profile 只能是 auto/programming/math/language/general/none[/red]")
         raise typer.Exit(2)
+    if glossary_mode and glossary_mode not in {"off", "title", "subtitle", "title+subtitle"}:
+        console.print("[red]--glossary-mode 只能是 off/title/subtitle/title+subtitle[/red]")
+        raise typer.Exit(2)
     cfg = _load(config)
+    if glossary_mode:
+        data = cfg.model_dump()
+        data["base_dir"] = str(cfg.base_dir)
+        data["asr"] = {**data["asr"], "glossary_mode": glossary_mode}
+        cfg = Config(**data)
     from .pipeline.runner import run_course, status as get_status
 
     rows = get_status(cfg)

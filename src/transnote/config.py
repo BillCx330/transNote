@@ -106,6 +106,9 @@ class AsrConfig(_Section):
     language: str = "zh"
     keep_audio: bool = True
     initial_prompt: str | None = None
+    # 术语表来源：off=不用；title=课程/分集标题；subtitle=从已有字幕提取；
+    # title+subtitle=两者合并（默认）。热词最终传给 faster-whisper 的 hotwords。
+    glossary_mode: Literal["off", "title", "subtitle", "title+subtitle"] = "title+subtitle"
     # 提示词能引导 Whisper 输出简体，但实测在 tiny 上会把内容带偏
     # （"真正八年"→"37年"），且解码耗时翻倍。默认关闭，
     # 繁简统一交给 normalize 里的 opencc 兜底——那个是确定性的。
@@ -322,6 +325,7 @@ class Config(_Section):
                 "vad_enabled": self.asr.vad.enabled,
                 "vad_max_ms": self.asr.vad.max_segment_ms,
                 "initial_prompt": self.asr.initial_prompt,
+                "glossary_mode": self.asr.glossary_mode,
             },
             "normalize": {"rules": self.normalize.rule_version, "t2s": self.normalize.t2s},
             "segment": {

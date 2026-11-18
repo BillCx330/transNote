@@ -53,6 +53,15 @@ def test_grab_rejects_unknown_llm_preset(tmp_path):
     assert "nope" in r.output
 
 
+def test_grab_rejects_bad_glossary_mode(tmp_path):
+    r = CliRunner().invoke(
+        app,
+        ["grab", "https://example.com/BVx", "--glossary-mode", "bad", "--config", _config(tmp_path)],
+    )
+    assert r.exit_code == 2
+    assert "glossary-mode" in r.output
+
+
 def test_retry_rejects_bad_profile_before_db(tmp_path):
     r = CliRunner().invoke(
         app,

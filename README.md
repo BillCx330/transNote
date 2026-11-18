@@ -90,6 +90,10 @@ OpenAI 兼容端点）。切默认改 `config.yaml` 的 `llm.active_preset`；�
 `balanced` 档下，编程/数学课自动升级为 `medium` 转写 + 自动术语表 + `high` 思考强度；
 手选的转写模型/术语表/思考强度优先于预设。`draft`/`fast` 仍保持 tiny，不会被悄悄拖慢。
 
+**术语表**：自动术语表来自课程/分集标题；如果这一集有字幕，还会从字幕补充课程专名。
+`asr.glossary_mode` 可选 `off/title/subtitle/title+subtitle`；最终作为 faster-whisper 的
+`hotwords` 传入（不会被后续音频很快冲掉）。ASR 噪声词会被过滤，手填「术语表」优先。
+
 ## 命令
 
 ```bash

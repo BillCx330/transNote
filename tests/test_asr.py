@@ -108,6 +108,30 @@ def test_vad_settings_reach_the_model(monkeypatch, tmp_path: Path) -> None:
     assert captured["vad_parameters"]["max_speech_duration_s"] == 12
 
 
+def test_glossary_is_sent_as_hotwords(monkeypatch, tmp_path: Path) -> None:
+    """术语表走 hotwords，避免 initial_prompt 很快被后续音频冲掉。"""
+    captured: dict = {}
+
+    class FakeModel:
+        def transcribe(self, audio_input, **kwargs):
+            captured.update(kwargs)
+            return iter([]), None
+
+    eng = FasterWhisperEngine(model="tiny", initial_prompt="Python、PyCharm、tuple")
+    monkeypatch.setattr(eng, "_load", lambda: FakeModel())
+    monkeypatch.setattr(
+        "transnote.asr.faster_whisper._read_wav",
+        lambda _p: np.zeros(16000, dtype=np.float32),
+    )
+    wav = tmp_path / "a.wav"
+    wav.write_bytes(b"")
+
+    eng.transcribe(wav, 1000)
+
+    assert captured["hotwords"] == "Python、PyCharm、tuple"
+    assert "initial_prompt" not in captured
+
+
 def test_resume_still_offsets_when_audio_is_decodable(monkeypatch, tmp_path: Path) -> None:
     """正常续写（能解码）必须继续按 start_ms 裁剪并偏移。"""
     seen: dict = {}

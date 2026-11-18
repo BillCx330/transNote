@@ -90,6 +90,16 @@ _STOP_LATIN = {
     "the", "and", "for", "with", "from", "course", "video", "part", "episode",
     "full", "hd", "p", "bv", "www", "com", "http", "https", "mp", "ai",
     "min", "max", "sec", "hour", "hr", "vs", "ep", "vol", "no",
+    "data", "code", "file", "text", "image", "audio", "app", "main",
+    "true", "false", "none", "null", "name", "id", "ad", "nice", "ok",
+    "pc", "english", "chinese", "hello", "world", "please", "thanks",
+    "right", "wrong", "first", "second", "third", "using", "value", "result",
+    "print", "boss", "carbon", "flash", "cloud", "bug", "code", "note",
+}
+_ACRONYM_ALLOW = {
+    "AI", "API", "SQL", "CPU", "GPU", "LLM", "HTTP", "URL", "SDK", "IDE",
+    "CLI", "PDF", "CSV", "JSON", "HTML", "CSS", "JS", "TS", "GPT", "RAG",
+    "NLP", "CV", "ML", "DL", "VR", "AR", "USB", "IP", "DNS", "SSH",
 }
 _LATIN = re.compile(r"[A-Za-z][A-Za-z0-9+#.\-]{1,}")
 
@@ -158,6 +168,69 @@ def _latin_terms(texts: list[str] | tuple[str, ...]) -> list[str]:
     return out
 
 
+def _term_frequencies(texts: list[str] | tuple[str, ...]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for raw in _LATIN.findall(" ".join(texts)):
+        for part in ([raw] if raw.endswith(("++", "+#")) else raw.split("+")):
+            term = part.strip(".-")
+            key = term.lower()
+            if len(key) < 2 or key in _STOP_LATIN or re.fullmatch(r"[a-z]\d+", key):
+                continue
+            if key.startswith("bv"):
+                continue
+            counts[term] = counts.get(term, 0) + 1
+    return counts
+
+
+def augment_glossary_from_subtitles(
+    base: str,
+    title: str = "",
+    episode_title: str = "",
+    cue_texts: list[str] | tuple[str, ...] = (),
+    *,
+    limit: int = 500,
+) -> str:
+    """从已有字幕里提取课程专名，补到标题术语表后面。
+
+    字幕是这门课自己的用词，比网上通用术语表更贴近 ASR 的实际上下文。
+    只加英文/缩写/产品名，中文通用词不在这里硬塞。
+    """
+    counts = _term_frequencies([title, episode_title, *cue_texts])
+    if not counts:
+        return base
+    existing = {x.strip().lower() for x in (base or "").split("、") if x.strip()}
+    # 重复出现 >=2 次的词优先；只出现一次但像专名（含大写/数字/较长）也保留
+    ranked = sorted(
+        counts.items(),
+        key=lambda kv: (-kv[1], -len(kv[0]), kv[0].lower()),
+    )
+    picked: list[str] = []
+    for term, n in ranked:
+        key = term.lower()
+        if key in existing:
+            continue
+        # 字幕里的英文噪声很多（ASR 会把听错的名字拼成 JMINEXHDEN）。
+        # 保守规则：重复出现 >=2 次的词可收；只出现一次时只收
+        # 内部有大写（ChatGPT / PyCharm）、已知缩写（GPT / API）或
+        # 字母+版本号（GPT6.1）的专名。
+        if n >= 2 and len(term) >= 4:
+            looks_named = True
+        elif term.isupper():
+            looks_named = term in _ACRONYM_ALLOW
+        elif any(ch.isdigit() for ch in term):
+            looks_named = bool(re.fullmatch(r"[A-Z]{2,5}\d(?:\.\d+)?", term))
+        else:
+            looks_named = any(ch.isupper() for ch in term[1:]) and len(term) >= 3
+        if not looks_named:
+            continue
+        picked.append(term)
+        existing.add(key)
+    if not picked:
+        return base
+    merged = "、".join([x for x in [base.strip("、"), "、".join(picked)] if x])
+    return merged[:limit].rstrip("、")
+
+
 def build_glossary(
     profile: str,
     title: str = "",
@@ -223,7 +296,10 @@ def apply_course_profile(cfg, course, name: str | None):
     data["quality"] = quality
 
     asr = dict(data.get("asr") or {})
-    glossary = build_glossary(key, course.title, [p.title for p in course.pages])
+    mode = str(asr.get("glossary_mode") or "title+subtitle")
+    glossary = ""
+    if mode in {"title", "title+subtitle"}:
+        glossary = build_glossary(key, course.title, [p.title for p in course.pages])
     if glossary and not str(asr.get("initial_prompt") or "").strip():
         asr["initial_prompt"] = glossary
         changes["glossary"] = glossary

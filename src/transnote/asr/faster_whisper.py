@@ -239,7 +239,10 @@ class FasterWhisperEngine:
                 "min_silence_duration_ms": 500,
             },
             condition_on_previous_text=False,
-            initial_prompt=self.initial_prompt or None,
+            # 术语表走 hotwords，而不是 initial_prompt：
+            # faster-whisper 会把 hotwords 放在上一段上下文里，形成持续偏置，
+            # 不会被后续音频很快冲掉；initial_prompt 更适合"上一段文本"的续写提示。
+            hotwords=self.initial_prompt or None,
         )
         # 必须立刻消费生成器：CUDA 相关错误是在迭代时抛出的，不是调用时。
         # 同时在这里报进度，否则用户在长音频上会看到进度条一直停在 0%。

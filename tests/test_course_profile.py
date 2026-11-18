@@ -36,6 +36,46 @@ def test_infer_programming_and_glossary() -> None:
     assert glossary.count("Python") == 1
 
 
+def test_subtitle_glossary_adds_course_specific_terms() -> None:
+    from transnote.course_profile import augment_glossary_from_subtitles
+
+    base = "Python、PyCharm"
+    merged = augment_glossary_from_subtitles(
+        base,
+        "Python 编程课",
+        "元组",
+        [
+            "打开 PyCharm 新建项目",
+            "这里用 tuple 保存数据",
+            "tuple 是不可变的",
+            "20min 后我们看 P1",
+            "English name id nice CHINESE",
+        ],
+    )
+    assert "tuple" in merged
+    for junk in ("min", "P1", "name", "id", "nice", "English", "CHINESE"):
+        assert junk not in merged.split("、"), junk
+    assert merged.count("PyCharm") == 1
+    assert len(merged) <= 500
+
+
+def test_profile_respects_glossary_mode() -> None:
+    course = _course("Python 编程课", ["Python 基础"])
+    cfg = Config(quality={"profile": "balanced"}, asr={"glossary_mode": "off"})
+    new, info = apply_course_profile(cfg, course, "programming")
+    assert info is not None
+    assert new.asr.initial_prompt is None
+    assert new.quality_spec.asr_model == "medium"
+
+    cfg2 = Config(quality={"profile": "balanced"}, asr={"glossary_mode": "title"})
+    new2, _ = apply_course_profile(cfg2, course, "programming")
+    assert "Python" in (new2.asr.initial_prompt or "")
+
+    cfg3 = Config(quality={"profile": "balanced"}, asr={"glossary_mode": "subtitle"})
+    new3, _ = apply_course_profile(cfg3, course, "programming")
+    assert new3.asr.initial_prompt is None
+
+
 def test_infer_math_language_and_general() -> None:
     math = _course("【矩阵】入门到精通！线性代数", ["矩阵运算", "行列式"])
     assert infer_profile(math.title, [p.title for p in math.pages]) == "math"
