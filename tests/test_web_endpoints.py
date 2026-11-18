@@ -1,0 +1,117 @@
+"""Web 端点：成功路径 + 非法输入。"""
+
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from transnote.config import Config
+
+
+def _cfg(tmp_path):
+    return Config(
+        app={"data_dir": tmp_path},
+        base_dir=tmp_path,
+        render={"export_dir": tmp_path / "notes"},
+        llm={
+            "active_preset": "opencode",
+            "presets": {
+                "opencode": {
+                    "label": "OpenCode Go",
+                    "base_url": "https://opencode.example/v1",
+                    "model": "deepseek-v4.1-flash",
+                    "vision_model": "deepseek-v4.1-flash",
+                    "api_key_file": str(tmp_path / "keys" / "opencode.txt"),
+                    "timeout_s": 300,
+                },
+                "deepseek": {
+                    "label": "DeepSeek",
+                    "base_url": "https://api.deepseek.com/v1",
+                    "model": "deepseek-flash",
+                    "vision_model": "deepseek-flash",
+                    "api_key_file": str(tmp_path / "keys" / "deepseek.txt"),
+                    "timeout_s": 120,
+                },
+            },
+        },
+    )
+
+
+def test_settings_llm_key_is_saved_per_preset(tmp_path, monkeypatch):
+    import transnote.web.app as web_app
+
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(web_app, "_cfg", lambda: cfg)
+    monkeypatch.setattr(web_app, "verify_llm", lambda *_a, **_k: {"ok": True, "detail": "ok"})
+
+    with TestClient(web_app.app) as client:
+        r = client.post(
+            "/api/settings/llm",
+            json={"api_key": "oc_sk_test_1234567890", "preset": "opencode"},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["status"]["preset"] == "opencode"
+        assert (tmp_path / "keys" / "opencode.txt").read_text(encoding="utf-8") == "oc_sk_test_1234567890"
+        assert not (tmp_path / "keys" / "deepseek.txt").exists()
+
+        s = client.get("/api/settings").json()
+        assert {x["preset"] for x in s["llm_presets"]} == {"opencode", "deepseek"}
+
+        bad = client.post(
+            "/api/settings/llm",
+            json={"api_key": "oc_sk_test_1234567890", "preset": "nope"},
+        )
+        assert bad.status_code == 400
+
+
+def test_subtitle_upload_accepts_srt_and_rejects_bad_extension(tmp_path, monkeypatch):
+    import transnote.web.app as web_app
+
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(web_app, "_cfg", lambda: cfg)
+
+    with TestClient(web_app.app) as client:
+        good = client.post(
+            "/api/subtitle",
+            json={"name": "note.srt", "text": "1\n00:00:00,000 --> 00:00:01,000\nhi\n"},
+        )
+        assert good.status_code == 200, good.text
+        assert good.json()["path"].startswith(str(tmp_path))
+
+        bad = client.post("/api/subtitle", json={"name": "x.exe", "text": "x"})
+        assert bad.status_code == 400
+
+
+def test_export_rejects_path_like_course_id(tmp_path, monkeypatch):
+    import transnote.web.app as web_app
+
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(web_app, "_cfg", lambda: cfg)
+
+    with TestClient(web_app.app) as client:
+        r = client.get("/api/export/docx", params={"course_id": "../../secrets"})
+        assert r.status_code == 400
+
+
+def test_export_docx_builds_a_file(tmp_path, monkeypatch):
+    import transnote.web.app as web_app
+    from transnote.render.markdown import course_folder_name
+
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(web_app, "_cfg", lambda: cfg)
+    monkeypatch.setattr(
+        web_app,
+        "course_status",
+        lambda _cfg: [{"course_id": "BVx", "title": "测试课", "source_url": "u"}],
+    )
+    folder = course_folder_name("测试课", "BVx")
+    note = tmp_path / "notes" / folder / "001-第一讲.md"
+    note.parent.mkdir(parents=True)
+    note.write_text("# 第一讲\n\n这是正文。\n", encoding="utf-8")
+
+    with TestClient(web_app.app) as client:
+        r = client.get("/api/export/docx", params={"course_id": "BVx"})
+        assert r.status_code == 200, r.text
+        assert r.headers["content-type"].startswith(
+            "application/vnd.openxmlformats-officedocument"
+        )
+        assert (tmp_path / "exports" / f"{folder}.docx").is_file()
