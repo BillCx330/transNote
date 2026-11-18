@@ -89,6 +89,7 @@ PROFILE_CHOICES = ("auto", "programming", "math", "language", "general", "none")
 _STOP_LATIN = {
     "the", "and", "for", "with", "from", "course", "video", "part", "episode",
     "full", "hd", "p", "bv", "www", "com", "http", "https", "mp", "ai",
+    "min", "max", "sec", "hour", "hr", "vs", "ep", "vol", "no",
 }
 _LATIN = re.compile(r"[A-Za-z][A-Za-z0-9+#.\-]{1,}")
 
@@ -148,6 +149,9 @@ def _latin_terms(texts: list[str] | tuple[str, ...]) -> list[str]:
         for part in parts:
             key = part.lower().strip(".-")
             if len(key) < 2 or key in _STOP_LATIN or key in seen:
+                continue
+            # P1 / P46 / BV1... / 20min 这类编号和时长不是术语
+            if re.fullmatch(r"[a-z]\d+", key) or key.startswith("bv"):
                 continue
             seen.add(key)
             out.append(part)

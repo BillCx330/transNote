@@ -371,6 +371,22 @@ def _coverage(md: str, sections: list[Section], segments: list[Segment]) -> tupl
     return covered / considered, missing
 
 
+def _math_format_issues(body: str, content_type: str) -> list[str]:
+    """数学笔记把公式写成裸文本（A^T / a_ij / |A|）时提示。
+
+    这类问题不会让渲染器报错，只会让预览里出现一堆 ^/_——必须当成格式问题。
+    """
+    if content_type != "math":
+        return []
+    dollars = body.count("$")
+    sup = len(re.findall(r"[A-Za-z0-9)\]}]\s*\^\s*[\w{(]", body))
+    sub = len(re.findall(r"[A-Za-z)]_\s*[\w{]", body))
+    raw = sup + sub
+    if raw >= 3 and dollars < max(4, raw // 2):
+        return [f"数学公式未用 LaTeX 定界符（{raw} 处 ^/_，$ 仅 {dollars} 个）"]
+    return []
+
+
 def analyze(
     markdown: str,
     *,
@@ -378,9 +394,14 @@ def analyze(
     segments: list[Segment] | None = None,
     plan_sections: int = 0,
     require_emoji: bool = True,
+    content_type: str = "",
 ) -> QualityReport:
     """算一份质量报告。纯函数，不联网、不调用模型。"""
-    md = _strip_frontmatter(markdown or "")
+    raw_md = markdown or ""
+    if not content_type:
+        m = re.search(r'^\s*content_type:\s*"?([A-Za-z_-]+)"?', raw_md, re.M)
+        content_type = m.group(1) if m else ""
+    md = _strip_frontmatter(raw_md)
     body = _body(md)
     lines = body.splitlines()
     h2 = [ln for ln in lines if ln.startswith("## ")]
@@ -411,6 +432,10 @@ def analyze(
     syntax_issues, syntax_info = _syntax_issues(md)
     report.structure.update(syntax_info)
     report.warnings.extend(syntax_issues)
+
+    math_issues = _math_format_issues(body, content_type)
+    report.structure.update({"math_format_errors": len(math_issues)})
+    report.warnings.extend(math_issues)
 
     # 转写置信度普遍偏低：后面的笔记都在沙子上盖楼
     low = [s for s in (segments or []) if "low_conf" in s.flags]

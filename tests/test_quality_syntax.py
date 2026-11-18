@@ -65,6 +65,25 @@ def test_visual_ocr_fragments_skip_syntax_check() -> None:
     assert report.structure.get("code_blocks") == 1
 
 
+def test_math_note_with_bare_notation_is_flagged() -> None:
+    md = """## 1. 🧮 转置
+
+若 A=(a_ij)，则 A^T=(a_ji)，且 |A^T|=|A|。
+"""
+    report = analyze(md, content_type="math")
+    assert any("LaTeX 定界符" in w for w in report.warnings)
+    assert report.structure.get("math_format_errors") == 1
+
+
+def test_math_note_with_latex_is_clean() -> None:
+    md = """## 1. 🧮 转置
+
+若 $A=(a_{ij})$，则 $A^{T}=(a_{ji})$，且 $|A^{T}|=|A|$。
+"""
+    report = analyze(md, content_type="math")
+    assert not any("LaTeX 定界符" in w for w in report.warnings)
+
+
 def test_clean_note_has_no_syntax_warnings() -> None:
     md = """## 1. 🧪 正常代码
 

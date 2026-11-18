@@ -109,6 +109,14 @@ def _emoji_rules(enabled: bool) -> tuple[str, str]:
     return (EMOJI_ON, EMOJI_ON_CHECK) if enabled else (EMOJI_OFF, EMOJI_OFF_CHECK)
 
 
+MATH_CHECK = (
+    "\n数学格式额外检查：所有数学记号必须用 `$...$` 包裹（块级公式用 `$$...$$`）。"
+    "看到裸写的 `A^T`、`a_ij`、`|A|`、`A^{-1}`、`\\sum`、`(a_ij)` 一律算结构问题，"
+    "在 revised 里改成 `$A^{T}$`、`$a_{ij}$`、`$|A|$`、`$A^{-1}$`、`$\\sum$`。"
+    "这是硬性格式要求，不要因为“公式很简单”就省略定界符。\n"
+)
+
+
 SYSTEM = (
     "你是一位课程编辑，负责把课堂录像整理成可以独立阅读的笔记。\n"
     "判断标准只有一条：读者不看视频，能否靠这份笔记学会、并动手做出来。\n"
@@ -131,6 +139,9 @@ TYPE_GUIDE = {
     "math": (
         "符号第一次出现要说明含义；定理先给条件再给结论；"
         "推导不能跳步；例题给完整解法而不只是答案。"
+        "**每一个数学记号都必须放进 `$...$`**：包括单字母 A、上下标 a_{ij}、"
+        "转置 A^{T}、行列式 |A|、逆矩阵 A^{-1}、求和 \\sum、分块矩阵。"
+        "禁止裸写 A^T、a_ij、|A|、A^{-1} 这种纯文本公式。"
     ),
     "language": "每个语言点给 2-3 个例句并标注使用场景；区分书面语和口语；标出易混点。",
     "tool": "按步骤写，每一步写清「操作」和「预期结果」；标注版本差异和替代做法。",
@@ -292,7 +303,7 @@ REVIEW_PROMPT = """你在审校一份课程笔记。请对照原始转写逐项�
    也不损失信息？后者说明例子是装饰而不是解释，删。
    有没有哪个 `##` 标题本身就是"举个例子""XX 类比"？有就并回所属知识点，删掉这个节标题。
    这些都属于稀释信息，删掉或压成一句融进正文。
-   {emoji_check}
+   {emoji_check}{math_check}
 
 输出 JSON：
 {{
@@ -576,6 +587,7 @@ def review_once(
     client, draft: str, segs: list[Segment], *,
     hints: list[str] | None = None, carry: list[dict] | None = None,
     emoji_check: str = EMOJI_ON_CHECK,
+    math_check: str = "",
 ) -> dict:
     """审校一轮：返回 {score, issues, verdict, revised}。
 
@@ -611,7 +623,7 @@ def review_once(
         SYSTEM,
         REVIEW_PROMPT.format(
             draft=draft, lines=_fmt(segs), mechanical=mechanical,
-            carry=carry_block, emoji_check=emoji_check,
+            carry=carry_block, emoji_check=emoji_check, math_check=math_check,
         ),
         max_tokens=min(32000, max(16000, len(draft) * 2)),
     )
@@ -642,6 +654,7 @@ def refine(
     log=None,
     issues_out: list[dict] | None = None,
     emoji_check: str = EMOJI_ON_CHECK,
+    math_check: str = "",
 ) -> tuple[str, int, int]:
     """审校循环。返回 (最终稿, 最终得分, 实际轮数)。
 
@@ -672,6 +685,7 @@ def refine(
                 # 上一轮的问题从第二轮起带上，避免每轮从零开始
                 carry=carry if i > 1 else None,
                 emoji_check=emoji_check,
+                math_check=math_check,
             )
         except Exception as e:
             _say(f"  审校第 {i} 轮失败（{type(e).__name__}: {e}），保留当前稿")
@@ -809,10 +823,12 @@ def author_note(
         else:
             draft = merged
 
+    math_check = MATH_CHECK if plan.content_type == "math" else ""
     # 初稿先做一次机械质检：疑似漏写的小节直接进审校提示词，比等用户发现靠谱
     quality = analyze(
         draft, sections=sections or [], segments=usable,
         plan_sections=len(plan.sections), require_emoji=emoji,
+        content_type=plan.content_type,
     )
     if quality.missing_sections:
         _say(f"  初稿疑似漏写：{'、'.join(quality.missing_sections[:3])}")
@@ -826,13 +842,14 @@ def author_note(
             client, draft, usable,
             max_rounds=max_review_rounds, threshold=quality_threshold,
             hints=quality.missing_sections, log=log, issues_out=review_issues,
-            emoji_check=emoji_check,
+            emoji_check=emoji_check, math_check=math_check,
         )
 
     # 最终稿再算一次：这才是要落盘、要跨版本比较的那份
     quality = analyze(
         draft, sections=sections or [], segments=usable,
         plan_sections=len(plan.sections), require_emoji=emoji,
+        content_type=plan.content_type,
     )
     _say(f"  质检：{quality.summary_line()}")
 
