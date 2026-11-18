@@ -81,6 +81,20 @@ def test_subtitle_upload_accepts_srt_and_rejects_bad_extension(tmp_path, monkeyp
         assert bad.status_code == 400
 
 
+def test_retry_rejects_bad_course_profile(tmp_path, monkeypatch):
+    import transnote.web.app as web_app
+
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(web_app, "_cfg", lambda: cfg)
+
+    with TestClient(web_app.app) as client:
+        r = client.post(
+            "/api/retry",
+            json={"course_id": "BVx", "course_profile": "bad"},
+        )
+        assert r.status_code == 400
+
+
 def test_export_rejects_path_like_course_id(tmp_path, monkeypatch):
     import transnote.web.app as web_app
 

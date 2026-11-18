@@ -371,6 +371,9 @@ def retry(
     config: Path = typer.Option(None, "--config", "-c"),
 ) -> None:
     """只重跑失败的单集，已完成的不动。"""
+    if course_profile not in {"auto", "programming", "math", "language", "general", "none"}:
+        console.print("[red]--profile 只能是 auto/programming/math/language/general/none[/red]")
+        raise typer.Exit(2)
     cfg = _load(config)
     from .pipeline.runner import run_course, status as get_status
 

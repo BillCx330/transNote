@@ -1052,6 +1052,8 @@ class RetryReq(BaseModel):
 
 @app.post("/api/retry")
 def retry(req: RetryReq) -> dict:
+    if req.course_profile not in {"auto", "programming", "math", "language", "general", "none"}:
+        raise HTTPException(400, "course_profile 只能是 auto/programming/math/language/general/none")
     cfg = _cfg()
     rows = course_status(cfg)
     row = next((r for r in rows if r["course_id"] == req.course_id), None)
