@@ -124,3 +124,34 @@ def test_accepts_explicit_session_id():
     c._client = lambda: http  # type: ignore[method-assign]
     c.chat_json("s", "u")
     assert http.headers[0]["x-opencode-session"] == "transnote-BV1x-p001"
+
+
+def test_total_timeout_aborts_a_hung_request():
+    """服务端慢速心跳会重置 read timeout；总时长看门狗必须能关闭连接。"""
+    import threading
+    import time
+
+    class HungHttp:
+        def __init__(self) -> None:
+            self.closed = threading.Event()
+
+        def post(self, *_a, **_kw):
+            self.closed.wait(2)
+            raise RuntimeError("client closed")
+
+        def close(self) -> None:
+            self.closed.set()
+
+    c = LlmClient(
+        "https://example.com/v1",
+        "deepseek-flash",
+        "sk-test",
+        timeout_s=0.1,
+        max_retries=0,
+    )
+    c._http = HungHttp()  # type: ignore[assignment]
+    started = time.monotonic()
+    with pytest.raises(TransNoteError) as exc:
+        c.chat_json("s", "u")
+    assert exc.value.code == ErrorCode.LLM_FAILED
+    assert time.monotonic() - started < 1.5

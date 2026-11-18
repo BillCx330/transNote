@@ -10,6 +10,7 @@ import base64
 import json
 import mimetypes
 import re
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -102,16 +103,29 @@ class LlmClient:
         # 复用连接：每集要发 4–6 次请求，每次新建 Client 都要一次 TLS 握手。
         # 200 集就是上千次多余的握手，弱网下非常明显。
         self._http: httpx.Client | None = None
+        self._http_lock = threading.Lock()
 
     def _client(self) -> httpx.Client:
-        if self._http is None:
-            self._http = httpx.Client(timeout=self.timeout_s)
-        return self._http
+        with self._http_lock:
+            if self._http is None:
+                self._http = httpx.Client(timeout=self.timeout_s)
+            return self._http
+
+    def _abort_request(self) -> None:
+        """看门狗：超过总时长后主动关闭连接，避免服务端慢速心跳把 read timeout 拖死。"""
+        with self._http_lock:
+            http, self._http = self._http, None
+        if http is not None:
+            try:
+                http.close()
+            except Exception:
+                pass
 
     def close(self) -> None:
-        if self._http is not None:
-            self._http.close()
-            self._http = None
+        with self._http_lock:
+            http, self._http = self._http, None
+        if http is not None:
+            http.close()
 
     def __enter__(self) -> "LlmClient":
         return self
@@ -130,8 +144,17 @@ class LlmClient:
         }
         last: Exception | None = None
         for attempt in range(self.max_retries + 1):
+            # read timeout 会被服务端慢速分块/心跳重置；这里再加一道总时长看门狗。
+            timer = threading.Timer(max(0.1, float(self.timeout_s)), self._abort_request)
+            timer.daemon = True
+            timer.start()
             try:
-                r = self._client().post(f"{self.base_url}/chat/completions", json=payload, headers=headers)
+                try:
+                    r = self._client().post(
+                        f"{self.base_url}/chat/completions", json=payload, headers=headers
+                    )
+                finally:
+                    timer.cancel()
                 if r.status_code == 429 or r.status_code >= 500:
                     raise httpx.HTTPStatusError(f"HTTP {r.status_code}", request=r.request, response=r)
                 if r.status_code >= 400:
@@ -144,7 +167,7 @@ class LlmClient:
                         ErrorCode.LLM_FAILED, f"HTTP {r.status_code}: {body}"
                     )
                 return r.json()
-            except (httpx.HTTPError, httpx.TimeoutException) as e:
+            except (httpx.HTTPError, RuntimeError) as e:
                 last = e
                 if attempt >= self.max_retries:
                     break
