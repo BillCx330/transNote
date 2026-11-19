@@ -1,15 +1,15 @@
-import { api } from './api.js?v=20261119-modern14';
-import { route, startRouter } from './router.js?v=20261119-modern14';
-import { cycleTheme, applyTheme, getTheme } from './theme.js?v=20261119-modern14';
-import { toast } from './ui.js?v=20261119-modern14';
-import overview from './pages/overview.js?v=20261119-modern14';
-import newTask from './pages/new-task.js?v=20261119-modern14';
-import runs from './pages/runs.js?v=20261119-modern14';
-import courses from './pages/courses.js?v=20261119-modern14';
-import courseDetail from './pages/course.js?v=20261119-modern14';
-import reader from './pages/reader.js?v=20261119-modern14';
-import settings from './pages/settings.js?v=20261119-modern14';
-import about from './pages/about.js?v=20261119-modern14';
+import { api } from './api.js?v=20261119-modern16';
+import { route, startRouter } from './router.js?v=20261119-modern16';
+import { cycleTheme, applyTheme, getTheme } from './theme.js?v=20261119-modern16';
+import { toast } from './ui.js?v=20261119-modern16';
+import overview from './pages/overview.js?v=20261119-modern16';
+import newTask from './pages/new-task.js?v=20261119-modern16';
+import runs from './pages/runs.js?v=20261119-modern16';
+import courses from './pages/courses.js?v=20261119-modern16';
+import courseDetail from './pages/course.js?v=20261119-modern16';
+import reader from './pages/reader.js?v=20261119-modern16';
+import settings from './pages/settings.js?v=20261119-modern16';
+import about from './pages/about.js?v=20261119-modern16';
 
 route('/', overview);
 route('/new', newTask);

@@ -4,31 +4,25 @@
   min-height: 38px; padding: 8px 16px;
   border: 1px solid var(--stroke-strong);
   border-radius: 14px;
-  background: var(--surface-strong);
+  background: var(--surface-solid);
   color: var(--text);
   font-size: var(--fs-14); font-weight: 550; white-space: nowrap;
-  box-shadow: var(--shadow-sm);
-  transition: transform .16s ease, box-shadow .16s ease, background .16s ease, border-color .16s ease;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
 }
 .btn:hover {
-  background: var(--surface-solid);
-  border-color: color-mix(in srgb, var(--brand) 30%, var(--stroke-strong));
-  box-shadow: var(--shadow-md);
-  transform: translateY(-1px);
+  background: var(--surface-hover);
+  border-color: color-mix(in srgb, var(--brand) 26%, var(--stroke-strong));
 }
-.btn:active { transform: translateY(0); box-shadow: var(--shadow-sm); }
-.btn:disabled { opacity: .42; cursor: not-allowed; transform: none; box-shadow: none; }
+.btn:active { background: var(--surface-2); }
+.btn:disabled { opacity: .42; cursor: not-allowed; }
 .btn.primary {
   background: var(--brand);
   border-color: var(--brand);
   color: #fff;
-  box-shadow: 0 10px 24px -12px color-mix(in srgb, var(--brand) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, .22);
 }
 .btn.primary:hover {
   background: var(--brand-hover);
   border-color: var(--brand-hover);
-  filter: none;
-  box-shadow: 0 14px 30px -12px color-mix(in srgb, var(--brand) 75%, transparent), inset 0 1px 0 rgba(255, 255, 255, .22);
 }
 .btn.subtle { border-color: transparent; background: transparent; box-shadow: none; color: var(--text-2); }
 .btn.subtle:hover { background: color-mix(in srgb, var(--brand) 8%, transparent); color: var(--text); border-color: transparent; box-shadow: none; }
@@ -47,7 +41,6 @@
   border-color: var(--danger);
   background: var(--danger);
   color: #fff;
-  box-shadow: 0 10px 22px -12px color-mix(in srgb, var(--danger) 60%, transparent);
 }
 .modal-foot .btn.danger:hover { background: color-mix(in srgb, var(--danger) 88%, #000); border-color: color-mix(in srgb, var(--danger) 88%, #000); }
 .btn.small { min-height: 30px; padding: 4px 10px; font-size: var(--fs-12); border-radius: 11px; }
@@ -55,13 +48,10 @@
 .btn .ico { width: 16px; height: 16px; }
 
 .card {
-  background: var(--surface);
+  background: var(--surface-solid);
   border: 1px solid var(--stroke);
-  border-radius: var(--r-20);
-  box-shadow: var(--shadow-md), inset 0 1px 0 rgba(255, 255, 255, .55);
-  backdrop-filter: blur(20px) saturate(150%);
+  border-radius: var(--r-16);
 }
-[data-theme="dark"] .card { box-shadow: var(--shadow-md), inset 0 1px 0 rgba(255, 255, 255, .07); }
 .card-pad { padding: var(--s-5); }
 .card-head {
   display: flex; align-items: center; gap: var(--s-3);
@@ -93,7 +83,6 @@ label.field > span:first-child { font-weight: 600; }
   background: var(--surface-solid);
   color: var(--text);
   font-size: var(--fs-14); outline: none;
-  box-shadow: var(--shadow-sm);
   transition: border-color .16s ease, box-shadow .16s ease;
 }
 .input:focus, .select:focus, textarea.input:focus {
@@ -112,16 +101,15 @@ textarea.input { min-height: 104px; resize: vertical; font-family: var(--font-mo
   height: 32px; padding: 0 13px;
   border-radius: var(--r-full);
   border: 1px solid var(--stroke-strong);
-  background: var(--surface-strong);
+  background: var(--surface-solid);
   color: var(--text-2);
   font-size: var(--fs-12); font-weight: 550; white-space: nowrap;
-  transition: .16s ease;
+  transition: background .14s ease, color .14s ease, border-color .14s ease;
 }
-.chip:hover { color: var(--text); border-color: color-mix(in srgb, var(--brand) 35%, var(--stroke-strong)); transform: translateY(-1px); }
+.chip:hover { color: var(--text); border-color: color-mix(in srgb, var(--brand) 30%, var(--stroke-strong)); background: var(--surface-hover); }
 .chip.active {
   background: var(--brand);
   border-color: var(--brand); color: #fff;
-  box-shadow: 0 8px 18px -8px rgba(37, 99, 235, .42);
 }
 .badge {
   display: inline-flex; align-items: center; gap: 4px;
@@ -140,11 +128,10 @@ textarea.input { min-height: 104px; resize: vertical; font-family: var(--font-mo
 
 .thumb {
   position: relative; display: grid; place-items: center;
-  overflow: hidden; border-radius: 12px;
+  overflow: hidden; border-radius: 10px;
   background: var(--brand-soft);
   color: var(--brand-ink);
   flex: 0 0 auto;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .28);
 }
 .thumb .thumb-letter { font-size: 16px; font-weight: 800; letter-spacing: -.04em; }
 .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -158,9 +145,8 @@ textarea.input { min-height: 104px; resize: vertical; font-family: var(--font-mo
 .table-wrap {
   overflow: auto;
   border: 1px solid var(--stroke);
-  border-radius: var(--r-16);
+  border-radius: var(--r-12);
   background: var(--surface-solid);
-  box-shadow: var(--shadow-sm);
   scrollbar-gutter: stable;
 }
 .table-wrap, .note-paper pre, .log-box, .modal-backdrop {
@@ -208,7 +194,7 @@ table.data input[type="checkbox"] { width: 16px; height: 16px; accent-color: var
 .tabs {
   display: inline-flex; gap: 3px; padding: 4px;
   border: 1px solid var(--stroke); border-radius: var(--r-full);
-  background: var(--surface); box-shadow: var(--shadow-sm);
+  background: var(--surface-2);
   margin-bottom: var(--s-4); overflow: auto; max-width: 100%;
 }
 .tab {
@@ -216,8 +202,8 @@ table.data input[type="checkbox"] { width: 16px; height: 16px; accent-color: var
   padding: 8px 16px; font-size: var(--fs-13); font-weight: 600;
   border-radius: var(--r-full); white-space: nowrap;
 }
-.tab:hover { color: var(--text); background: color-mix(in srgb, var(--brand) 7%, transparent); }
-.tab.active { color: var(--brand-ink); background: var(--surface-solid); box-shadow: var(--shadow-sm); }
+.tab:hover { color: var(--text); background: var(--surface-hover); }
+.tab.active { color: var(--brand-ink); background: var(--brand-soft); }
 
 .empty-state { padding: var(--s-7) var(--s-4); text-align: center; color: var(--text-2); }
 .empty-state .empty-icon {

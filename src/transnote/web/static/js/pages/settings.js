@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261119-modern14';
-import { esc, toast, confirmDialog } from '../ui.js?v=20261119-modern14';
-import { getTheme, setTheme } from '../theme.js?v=20261119-modern14';
+import { api } from '../api.js?v=20261119-modern16';
+import { esc, toast, confirmDialog } from '../ui.js?v=20261119-modern16';
+import { getTheme, setTheme } from '../theme.js?v=20261119-modern16';
 
 const SECTIONS = [
   ['credentials', '凭据'],
