@@ -176,5 +176,5 @@ export default async function newTask() {
 
   await loadModels();
   paint();
-  return { title: '新建任务', crumb: [{ label: '工作台' }, { label: '新建任务' }] };
+  return { title: '新建任务', crumb: [] };
 }

@@ -62,18 +62,15 @@ export default async function overview() {
   const s = data.stats || {};
   const page = document.getElementById('page');
   const render = () => {
+    const completion = s.episodes ? ((s.done ?? 0) / s.episodes) * 100 : 0;
     page.innerHTML = `
       <div class="page-head">
         <div><h1>概览</h1><div class="sub">把 B 站课程变成可阅读、可检索的讲义。</div></div>
         <div class="actions"><button class="btn" id="ov-refresh">刷新</button></div>
       </div>
-      <div class="hero">
-        <div><h2>${data.running?.running ? '正在生成讲义' : '今天想学点什么？'}</h2><p>${data.running?.running ? '任务在后台运行，离开页面也不会中断。' : '粘贴链接，选择课程类型，剩下的交给流水线。'}</p></div>
-        <div class="hero-art">✦</div>
-      </div>
       <div class="stat-grid">
         ${stat('课程', s.courses ?? 0, '已登记的合集')}
-        ${stat('单集', s.episodes ?? 0, `${s.done ?? 0} 已完成 · ${s.pending ?? 0} 待处理`)}
+        ${stat('完成度', `${completion.toFixed(1)}%`, `${s.done ?? 0} 集已完成`)}
         ${stat('讲义', s.notes ?? 0, 'notes/ 中的成品')}
         ${stat('失败', s.failed ?? 0, s.failed ? '需要处理' : '运行正常')}
       </div>
@@ -95,5 +92,5 @@ export default async function overview() {
     page.querySelector('#ov-refresh')?.addEventListener('click', () => overview());
   };
   render();
-  return { title: '概览', crumb: [{ label: '工作台' }, { label: '概览' }] };
+  return { title: '概览', crumb: [] };
 }

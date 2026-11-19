@@ -158,5 +158,5 @@ export default async function settings({ query }) {
   }
 
   render();
-  return { title: '设置', crumb: [{ label: '系统' }, { label: '设置' }] };
+  return { title: '设置', crumb: [] };
 }

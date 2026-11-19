@@ -176,5 +176,5 @@ export default async function reader({ params }) {
     if (found) found.scrollIntoView({ behavior: 'smooth', block: 'center' });
     else toast('没有找到', 'error');
   });
-  return { title: ep?.title || `P${idx}`, crumb: [{ label: '课程', href: '/courses' }, { label: course.title, href: `/courses/${courseId}` }, { label: `P${idx}` }] };
+  return { title: ep?.title || `P${idx}`, crumb: [{ label: '课程库', href: '/courses' }, { label: course.title, href: `/courses/${courseId}` }] };
 }

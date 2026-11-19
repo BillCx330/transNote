@@ -1,4 +1,15 @@
 /* Reusable Fluent-inspired components. */
+.btn, .btn:hover,
+.nav-item, .nav-item:hover,
+.chip, .chip:hover,
+.tab, .tab:hover,
+.menu-item, .menu-item:hover,
+.toc-link, .toc-link:hover,
+.course-mini, .course-mini:hover,
+.brand, .brand:hover,
+.course-title-wrap .name, .course-title-wrap .name:hover {
+  text-decoration: none !important;
+}
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   min-height: 34px; padding: 6px 12px;
@@ -86,7 +97,20 @@ textarea.input { min-height: 96px; resize: vertical; font-family: var(--font-mon
 .badge.outline { background: transparent; border: 1px solid var(--stroke); }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 
-.table-wrap { overflow: auto; border: 1px solid var(--stroke); border-radius: var(--r-8); background: var(--surface); }
+.table-wrap { overflow: auto; border: 1px solid var(--stroke); border-radius: var(--r-8); background: var(--surface); scrollbar-gutter: stable; }
+.table-wrap, .note-paper pre, .log-box, .modal-backdrop {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-3) 55%, transparent) transparent;
+}
+.table-wrap::-webkit-scrollbar, .note-paper pre::-webkit-scrollbar, .log-box::-webkit-scrollbar, .modal-backdrop::-webkit-scrollbar { width: 9px; height: 9px; }
+.table-wrap::-webkit-scrollbar-track, .note-paper pre::-webkit-scrollbar-track, .log-box::-webkit-scrollbar-track, .modal-backdrop::-webkit-scrollbar-track { background: transparent; }
+.table-wrap::-webkit-scrollbar-thumb, .note-paper pre::-webkit-scrollbar-thumb, .log-box::-webkit-scrollbar-thumb, .modal-backdrop::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-3) 45%, transparent);
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: var(--r-full);
+}
+.table-wrap::-webkit-scrollbar-thumb:hover, .note-paper pre::-webkit-scrollbar-thumb:hover, .log-box::-webkit-scrollbar-thumb:hover, .modal-backdrop::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text-2) 60%, transparent); background-clip: content-box; }
 table.data { width: 100%; border-collapse: collapse; font-size: var(--fs-14); }
 table.data th, table.data td { padding: 10px 12px; border-bottom: 1px solid var(--stroke); text-align: left; vertical-align: middle; }
 table.data th { position: sticky; top: 0; z-index: 1; background: var(--surface-2); color: var(--text-2); font-size: var(--fs-12); font-weight: 600; white-space: nowrap; }

@@ -143,5 +143,5 @@ export default async function courseDetail({ params }) {
   }
   const c = () => data.course;
   render();
-  return { title: data.course.title, crumb: [{ label: '课程', href: '/courses' }, { label: data.course.title }] };
+  return { title: data.course.title, crumb: [{ label: '课程库', href: '/courses' }] };
 }

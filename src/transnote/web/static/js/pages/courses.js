@@ -157,5 +157,5 @@ export default async function courses() {
       window.open(`/api/export/docx?course_id=${encodeURIComponent(b.dataset.id)}`, '_blank');
     }));
   }
-  return { title: '课程库', crumb: [{ label: '内容' }, { label: '课程库' }] };
+  return { title: '课程库', crumb: [] };
 }

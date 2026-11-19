@@ -81,7 +81,7 @@ export default async function runs() {
   timer = setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, 2500);
   return {
     title: '任务',
-    crumb: [{ label: '工作台' }, { label: '任务' }],
+    crumb: [],
     unmount: () => { if (timer) clearInterval(timer); },
   };
 }

@@ -28,5 +28,5 @@ export default async function about() {
       </div></div>
       <div class="card"><div class="card-head"><h3>提示</h3></div><div class="card-body"><div class="mini">这个服务只监听本机，没有多用户鉴权。不要把它暴露到公网；删除操作不可恢复，请先确认范围。</div></div></div>
     </div>`;
-  return { title: '诊断', crumb: [{ label: '系统' }, { label: '诊断' }] };
+  return { title: '诊断', crumb: [] };
 }
