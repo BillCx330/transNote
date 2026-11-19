@@ -1,5 +1,5 @@
-import { api, qs } from '../api.js?v=20261119-modern16';
-import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, debounce, thumb } from '../ui.js?v=20261119-modern16';
+import { api, qs } from '../api.js?v=20261119-nav5';
+import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, debounce, thumb } from '../ui.js?v=20261119-nav5';
 
 const state = { q: '', status: 'all', sort: 'recent', page: 1, limit: 20, selected: new Set() };
 
@@ -28,10 +28,7 @@ function deleteDialog(course) {
       <div class="mini">删除范围默认只移除记录；产物和成品笔记可选，删除后不可恢复。</div>
       <label class="check-row"><input type="checkbox" id="del-records" checked><span class="text"><b>移除数据库记录</b><span>课程、单集、任务与产物索引；不会动磁盘文件</span></span></label>
       <label class="check-row"><input type="checkbox" id="del-data"><span class="text"><b>删除中间产物</b><span>data/courses/${esc(course.course_id)} 下的字幕、转写、截图与笔记</span></span></label>
-      <label class="check-row"><input type="checkbox" id="del-notes"><span class="text"><b>删除导出成品</b><span>notes/ 下的 Markdown、assets 与目录；需要输入课程标题确认</span></span></label>
-      <div id="del-confirm-wrap" class="hidden">
-        <label class="field"><span>输入完整课程标题确认删除成品</span><input class="input" id="del-confirm" placeholder="${esc(course.title)}"></label>
-      </div>
+      <label class="check-row"><input type="checkbox" id="del-notes"><span class="text"><b>删除导出成品</b><span>notes/ 下的 Markdown、assets 与目录；删除后不可恢复</span></span></label>
       <div class="mini" id="del-error" style="color:var(--danger);display:none"></div>
     </div>
     <div class="modal-foot"><button class="btn" data-act="close">取消</button><button class="btn danger" data-act="ok">删除</button></div>
@@ -47,8 +44,6 @@ async function openDelete(course, onDone) {
   const close = () => wrap.remove();
   wrap.querySelectorAll('[data-act="close"]').forEach((b) => { b.onclick = close; });
   const notes = wrap.querySelector('#del-notes');
-  const confirmWrap = wrap.querySelector('#del-confirm-wrap');
-  notes.onchange = () => confirmWrap.classList.toggle('hidden', !notes.checked);
   wrap.querySelector('[data-act="ok"]').onclick = async () => {
     const records = wrap.querySelector('#del-records').checked;
     const data = wrap.querySelector('#del-data').checked;
@@ -63,7 +58,6 @@ async function openDelete(course, onDone) {
     try {
       await api.delete(`/api/courses/${encodeURIComponent(course.course_id)}`, {
         records, data, notes: deleteNotes,
-        confirm: wrap.querySelector('#del-confirm')?.value || '',
       });
       close();
       toast('已删除');

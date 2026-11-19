@@ -1068,14 +1068,12 @@ class DeleteCourseReq(BaseModel):
     records: bool = True
     data: bool = False
     notes: bool = False
-    confirm: str = ""
 
 
 class DeleteEpisodeReq(BaseModel):
     records: bool = True
     data: bool = False
     notes: bool = False
-    confirm: str = ""
 
 
 def _running_course_id() -> str:
@@ -1104,8 +1102,6 @@ def delete_course(course_id: str, req: DeleteCourseReq) -> dict:
         course = db.get_course(course_id)
         if course is None:
             raise HTTPException(404, "课程不存在")
-        if req.notes and req.confirm.strip() != str(course["title"]).strip():
-            raise HTTPException(400, "删除笔记需要输入完整的课程标题确认")
         folder = course_folder_name(course["title"], course_id)
         if req.notes:
             same = [

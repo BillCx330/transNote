@@ -102,18 +102,13 @@ def test_delete_course_record_keeps_files_by_default(tmp_path, monkeypatch):
         db.close()
 
 
-def test_delete_course_data_and_notes_needs_confirm(tmp_path, monkeypatch):
+def test_delete_course_data_and_notes(tmp_path, monkeypatch):
     cfg, _folder, ep_dir, note_dir = _setup(tmp_path)
     client, _ = _client(monkeypatch, cfg)
     with client:
-        bad = client.request(
-            "DELETE", "/api/courses/BVtest",
-            json={"records": False, "data": True, "notes": True, "confirm": "错"},
-        )
-        assert bad.status_code == 400
         ok = client.request(
             "DELETE", "/api/courses/BVtest",
-            json={"records": True, "data": True, "notes": True, "confirm": "测试 Python 课"},
+            json={"records": True, "data": True, "notes": True},
         )
         assert ok.status_code == 200, ok.text
     assert not ep_dir.exists()
