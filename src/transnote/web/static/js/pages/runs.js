@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261119-modern9';
-import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb } from '../ui.js?v=20261119-modern9';
+import { api } from '../api.js?v=20261119-modern14';
+import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb } from '../ui.js?v=20261119-modern14';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -75,7 +75,6 @@ export default async function runs() {
         </a>`).join('') || '<div class="mini">还没有课程。</div>';
       left.innerHTML = `
         <div class="card run-empty">
-          <div class="run-empty-glow"></div>
           <div class="run-empty-icon">✦</div>
           <h3>准备好开始新的讲义</h3>
           <p class="mini">粘贴一个 B 站链接，transNote 会采集、转写并生成可阅读、可检索的笔记。</p>
@@ -84,7 +83,7 @@ export default async function runs() {
         <div class="card"><div class="card-head"><h2>最近状态</h2><div class="right"><a class="btn small subtle" href="/courses" data-link>全部课程</a></div></div><div class="card-body" style="display:grid;gap:2px">${recent}</div></div>`;
     }
     const failed = status.flatMap((c) => (c.failed || []).map((f) => ({ ...f, course_id: c.course_id })));
-    right.innerHTML = `<div class="card"><div class="card-head"><h2>失败项</h2><div class="right">${failed.length ? `<span class="badge danger">${failed.length}</span>` : ''}</div></div><div class="card-body">${failed.length ? `<div class="fail-list">${failed.map((f) => `<div class="fail-item"><span class="dot"></span><span class="grow">P${f.idx} ${esc(f.title)} · ${esc(f.code || f.stage || '失败')}</span><button class="btn small" data-retry="${f.course_id}:${f.idx}">重试</button></div>`).join('')}</div>` : '<div class="mini" style="padding:10px 0">没有失败项。</div>'}</div></div>`;
+    right.innerHTML = `<div class="card"><div class="card-head"><h2>失败项</h2><div class="right">${failed.length ? `<span class="badge">${failed.length}</span>` : ''}</div></div><div class="card-body">${failed.length ? `<div class="fail-list">${failed.map((f) => `<div class="fail-item"><div class="fail-info"><div class="fail-title">P${f.idx} ${esc(f.title)}</div><div class="fail-meta"><b class="fail-code">${esc(f.code || f.stage || '失败')}</b></div></div><button class="btn small" data-retry="${f.course_id}:${f.idx}">重试</button></div>`).join('')}</div>` : '<div class="mini" style="padding:10px 0">没有失败项。</div>'}</div></div>`;
     right.querySelectorAll('[data-retry]').forEach((b) => b.onclick = async () => {
       const [cid, idx] = b.dataset.retry.split(':');
       try { await api.post('/api/retry', { course_id: cid, idxs: [Number(idx)] }); toast('已提交重试'); } catch (e) { toast(e.message, 'error'); }

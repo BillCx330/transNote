@@ -1,6 +1,6 @@
-import { api, qs } from '../api.js?v=20261119-modern9';
-import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, debounce, thumb } from '../ui.js?v=20261119-modern9';
-import { navigate } from '../router.js?v=20261119-modern9';
+import { api, qs } from '../api.js?v=20261119-modern14';
+import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, debounce, thumb } from '../ui.js?v=20261119-modern14';
+import { navigate } from '../router.js?v=20261119-modern14';
 
 function deleteEpisodeDialog(course, ep) {
   return `<div class="modal" role="dialog" aria-modal="true">
@@ -104,7 +104,7 @@ export default async function courseDetail({ params }) {
           </tr>`).join('') : `<tr><td colspan="7">${emptyState('没有匹配的分集', '换个筛选条件试试。')}</td></tr>`}
         </tbody></table></div>
         <div class="pager"><span class="pageinfo">第 ${pageNo}/${pages} 页</span><button class="btn small" id="ep-prev" ${pageNo<=1?'disabled':''}>上一页</button><button class="btn small" id="ep-next" ${pageNo>=pages?'disabled':''}>下一页</button></div>
-      ` : `<div class="card"><div class="card-body">${(c.failed||[]).length ? `<div class="fail-list">${c.failed.map((f)=>`<div class="fail-item"><span class="dot"></span><span class="grow">P${f.idx} ${esc(f.title)} · ${esc(f.code||f.stage||'失败')} · ${esc(f.msg||'')}</span><button class="btn small" data-retry="${f.idx}">重试</button></div>`).join('')}</div>` : emptyState('没有失败项', '这个合集目前运行正常。')}</div></div>`}
+      ` : `<div class="card"><div class="card-body">${(c.failed||[]).length ? `<div class="fail-list">${c.failed.map((f)=>`<div class="fail-item"><div class="fail-info"><div class="fail-title">P${f.idx} ${esc(f.title)}</div><div class="fail-meta"><b class="fail-code">${esc(f.code||f.stage||'失败')}</b>${f.msg?` · ${esc(f.msg)}`:''}</div></div><button class="btn small" data-retry="${f.idx}">重试</button></div>`).join('')}</div>` : emptyState('没有失败项', '这个合集目前运行正常。')}</div></div>`}
     `;
     wire();
   }

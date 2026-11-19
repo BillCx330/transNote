@@ -1,5 +1,5 @@
-import { api, qs } from '../api.js?v=20261119-modern9';
-import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, debounce, thumb } from '../ui.js?v=20261119-modern9';
+import { api, qs } from '../api.js?v=20261119-modern14';
+import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, debounce, thumb } from '../ui.js?v=20261119-modern14';
 
 const state = { q: '', status: 'all', sort: 'recent', page: 1, limit: 20, selected: new Set() };
 
@@ -12,7 +12,7 @@ function courseRow(c) {
       <div class="info"><a class="name" href="/courses/${encodeURIComponent(c.course_id)}" data-link title="${esc(c.title)}">${esc(c.title)}</a><div class="meta">${esc(c.up_name || '')} · ${esc(c.course_id)}</div></div>
     </div></td>
     <td class="cell-progress"><div class="top"><span>${Number(c.percent || 0).toFixed(1)}%</span><span>${c.done}/${c.total} 集 · ${c.notes || 0} 篇</span></div><div class="progress"><i style="width:${Math.min(100, Math.max(0, Number(c.percent || 0)))}%"></i></div></td>
-    <td class="status-col"><div class="row" style="gap:6px">${statusBadge(c.state)}${c.failed_count ? `<span class="cell-fail">${c.failed_count} 失败</span>` : ''}</div></td>
+    <td class="status-col">${c.failed_count ? `<span class="badge danger">${c.failed_count} 失败</span>` : statusBadge(c.state)}</td>
     <td class="num">${fmtWhen(c.updated_at)}</td>
     <td class="actions">
       <a class="btn small" href="/courses/${encodeURIComponent(c.course_id)}" data-link>查看</a>

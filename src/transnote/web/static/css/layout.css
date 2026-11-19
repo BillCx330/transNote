@@ -1,37 +1,29 @@
-/* App shell: floating glass navigation over a living aurora canvas. */
+/* App shell: calm glass navigation on a neutral canvas. */
 body { position: relative; background: var(--bg); }
 body::before {
   content: "";
   position: fixed;
-  inset: -12%;
   z-index: 0;
   pointer-events: none;
-  background:
-    radial-gradient(38% 34% at 12% 6%, rgba(99, 102, 241, .34), transparent 72%),
-    radial-gradient(34% 30% at 88% 2%, rgba(34, 211, 238, .26), transparent 72%),
-    radial-gradient(38% 38% at 74% 92%, rgba(244, 114, 182, .20), transparent 72%),
-    radial-gradient(30% 30% at 26% 86%, rgba(245, 158, 11, .14), transparent 72%);
+  width: 760px; height: 760px;
+  top: -300px; left: -180px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--brand) 8%, transparent);
+  filter: blur(110px);
 }
 body::after {
   content: "";
   position: fixed;
-  inset: 0;
   z-index: 0;
   pointer-events: none;
-  background-image: radial-gradient(rgba(16, 24, 40, .055) 1px, transparent 1px);
-  background-size: 26px 26px;
-  mask-image: linear-gradient(to bottom, #000 0%, transparent 72%);
+  width: 640px; height: 640px;
+  right: -220px; bottom: -260px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--brand) 5%, transparent);
+  filter: blur(120px);
 }
-[data-theme="dark"] body::before {
-  background:
-    radial-gradient(40% 36% at 10% 4%, rgba(99, 102, 241, .42), transparent 74%),
-    radial-gradient(34% 30% at 92% 2%, rgba(34, 211, 238, .25), transparent 74%),
-    radial-gradient(38% 38% at 76% 94%, rgba(244, 114, 182, .22), transparent 74%),
-    radial-gradient(28% 28% at 22% 88%, rgba(56, 189, 248, .16), transparent 74%);
-}
-[data-theme="dark"] body::after {
-  background-image: radial-gradient(rgba(255, 255, 255, .05) 1px, transparent 1px);
-}
+[data-theme="dark"] body::before { background: color-mix(in srgb, var(--brand) 22%, transparent); }
+[data-theme="dark"] body::after { background: color-mix(in srgb, var(--brand) 14%, transparent); }
 
 #app {
   position: relative;
@@ -67,9 +59,9 @@ body::after {
 .brand-mark {
   width: 38px; height: 38px; border-radius: 14px;
   display: grid; place-items: center;
-  background: var(--grad-brand);
+  background: var(--brand);
   color: #fff; font-weight: 800; font-size: 15px; letter-spacing: -.04em;
-  box-shadow: 0 12px 26px -10px rgba(99, 102, 241, .8), inset 0 1px 0 rgba(255,255,255,.35);
+  box-shadow: 0 10px 22px -12px color-mix(in srgb, var(--brand) 70%, transparent), inset 0 1px 0 rgba(255,255,255,.28);
 }
 .brand-name { font-weight: 750; font-size: 17px; letter-spacing: -.025em; line-height: 1.15; }
 .brand-sub { font-size: 10px; color: var(--text-3); margin-top: 2px; letter-spacing: .04em; }
@@ -94,7 +86,7 @@ body::after {
   color: var(--text); text-decoration: none;
 }
 .nav-item.active {
-  background: var(--grad-brand-soft);
+  background: var(--brand-soft);
   border-color: color-mix(in srgb, var(--brand) 14%, transparent);
   color: var(--brand-ink); font-weight: 650;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45);
@@ -102,13 +94,13 @@ body::after {
 .nav-item .ico { width: 18px; height: 18px; flex: 0 0 18px; opacity: .92; }
 .nav-item.active .ico { color: var(--brand); }
 .nav-badge {
-  margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px;
-  border-radius: var(--r-full);
-  background: var(--grad-warm); color: #fff;
-  font-size: 10px; font-weight: 700;
-  display: grid; place-items: center;
-  box-shadow: 0 4px 10px -4px rgba(244, 63, 94, .8);
+  margin-left: auto; min-width: 16px; height: auto; padding: 0 2px;
+  border-radius: 0; background: transparent; color: var(--text-3);
+  font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums;
+  display: inline-flex; justify-content: flex-end;
+  box-shadow: none;
 }
+.nav-item.active .nav-badge { color: var(--brand-ink); }
 .sidebar-spacer { flex: 1; }
 .sidebar-status {
   margin-top: auto;
@@ -126,7 +118,7 @@ body::after {
 .status-dot.busy { background: var(--brand); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 20%, transparent); }
 .sidebar-mini { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-progress { height: 5px; background: var(--stroke); border-radius: var(--r-full); overflow: hidden; }
-.sidebar-progress i { display: block; height: 100%; width: 0; background: var(--grad-brand); border-radius: inherit; transition: width .4s ease; }
+.sidebar-progress i { display: block; height: 100%; width: 0; background: var(--brand); border-radius: inherit; transition: width .4s ease; }
 .sidebar-foot { display: flex; gap: 6px; padding: 6px 0 2px; }
 
 .main { min-width: 0; display: flex; flex-direction: column; min-height: calc(100vh - 28px); }
@@ -149,12 +141,6 @@ body::after {
   text-overflow: ellipsis; min-width: 0;
 }
 .crumb .kicker { color: var(--text-2); letter-spacing: .14em; text-transform: uppercase; }
-.crumb .kicker::before {
-  content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px;
-  border-radius: 50%; background: var(--grad-brand);
-  box-shadow: 0 0 10px rgba(99, 102, 241, .7);
-  vertical-align: 1px;
-}
 .crumb a { color: var(--text-3); }
 .crumb a:hover { color: var(--brand-ink); }
 .crumb > span:not(.kicker) { opacity: .55; }
@@ -182,7 +168,7 @@ body::after {
   .sidebar-mini, .sidebar-status .mini, .sidebar-foot { display: none; }
   .brand { justify-content: center; padding-left: 0; padding-right: 0; }
   .nav-item { justify-content: center; padding: 10px; }
-  .nav-item .nav-badge { position: absolute; margin: 0; transform: translate(15px, -13px); }
+  .nav-item .nav-badge { display: none; }
   .nav { align-items: stretch; }
   .sidebar-status { align-items: center; }
   .status-line { justify-content: center; }
@@ -201,7 +187,7 @@ body::after {
   .nav-item span:not(.ico):not(.nav-badge) { display: inline; }
   .sidebar-foot { display: flex; }
   .nav-item { justify-content: flex-start; padding: 9px 12px; }
-  .nav-item .nav-badge { position: static; transform: none; margin-left: auto; }
+  .nav-item .nav-badge { display: inline-flex; position: static; transform: none; margin-left: auto; }
   .sidebar-status { align-items: stretch; }
   .status-line { justify-content: flex-start; }
   .sidebar-progress { width: 100%; }

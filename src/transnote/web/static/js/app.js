@@ -1,15 +1,15 @@
-import { api } from './api.js?v=20261119-modern9';
-import { route, startRouter } from './router.js?v=20261119-modern9';
-import { cycleTheme, applyTheme, getTheme } from './theme.js?v=20261119-modern9';
-import { toast } from './ui.js?v=20261119-modern9';
-import overview from './pages/overview.js?v=20261119-modern9';
-import newTask from './pages/new-task.js?v=20261119-modern9';
-import runs from './pages/runs.js?v=20261119-modern9';
-import courses from './pages/courses.js?v=20261119-modern9';
-import courseDetail from './pages/course.js?v=20261119-modern9';
-import reader from './pages/reader.js?v=20261119-modern9';
-import settings from './pages/settings.js?v=20261119-modern9';
-import about from './pages/about.js?v=20261119-modern9';
+import { api } from './api.js?v=20261119-modern14';
+import { route, startRouter } from './router.js?v=20261119-modern14';
+import { cycleTheme, applyTheme, getTheme } from './theme.js?v=20261119-modern14';
+import { toast } from './ui.js?v=20261119-modern14';
+import overview from './pages/overview.js?v=20261119-modern14';
+import newTask from './pages/new-task.js?v=20261119-modern14';
+import runs from './pages/runs.js?v=20261119-modern14';
+import courses from './pages/courses.js?v=20261119-modern14';
+import courseDetail from './pages/course.js?v=20261119-modern14';
+import reader from './pages/reader.js?v=20261119-modern14';
+import settings from './pages/settings.js?v=20261119-modern14';
+import about from './pages/about.js?v=20261119-modern14';
 
 route('/', overview);
 route('/new', newTask);
@@ -102,6 +102,8 @@ async function refreshSidebar() {
       const failed = rows.reduce((n, c) => n + (c.failed?.length || 0), 0);
       const badge = document.getElementById('nav-failed');
       badge.textContent = failed;
+      badge.title = failed ? `${failed} 个失败项待处理` : '';
+      badge.setAttribute('aria-label', failed ? `${failed} 个失败项待处理` : '');
       badge.classList.toggle('hidden', !failed);
     }
   } catch (e) {
