@@ -1,4 +1,4 @@
-/* Design tokens: calm glass, one blue accent, generous radii. */
+/* Design tokens: neutral canvas, graphite actions, one cobalt accent. */
 :root {
   color-scheme: light;
   --font: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "Microsoft YaHei", sans-serif;
@@ -10,39 +10,39 @@
   --fs-28: 28px;
   --lh: 1.55;
 
-  --bg: #f5f6f8;
-  --bg-deep: #eef1f5;
-  --surface: rgba(255, 255, 255, .70);
-  --surface-strong: rgba(255, 255, 255, .82);
-  --surface-solid: #ffffff;
-  --surface-2: #f2f4f7;
-  --surface-hover: #eef1f6;
-  --text: #111827;
-  --text-2: #4b5563;
-  --text-3: #6b7280;
+  --bg: #f6f6f4;
+  --bg-deep: #efefeb;
+  --surface: #ffffff;
+  --surface-2: #f0f0ed;
+  --surface-hover: #e9e9e5;
+  --text: #171716;
+  --text-2: #62625c;
+  --text-3: #8c8c85;
 
-  --brand: #2563eb;
-  --brand-hover: #1d4ed8;
-  --brand-soft: #eff6ff;
+  --ink: #1c1c1e;
+  --on-ink: #ffffff;
+  --brand: #1d4ed8;
+  --brand-hover: #1e40af;
+  --brand-soft: #eef2ff;
   --brand-ink: #1e40af;
+  --focus: #1d4ed8;
 
-  --success: #0e9f6e;
-  --success-soft: #e7f8f1;
-  --warning: #d97706;
-  --warning-soft: #fff6e6;
-  --danger: #e11d48;
-  --danger-soft: #fff0f4;
-  --focus: #2563eb;
+  --success: #16794b;
+  --success-soft: #e9f5ef;
+  --warning: #a15c00;
+  --warning-soft: #fbf0df;
+  --danger: #b42318;
+  --danger-soft: #fdeceb;
 
-  --stroke: rgba(16, 24, 40, .08);
-  --stroke-strong: rgba(16, 24, 40, .14);
+  --stroke: #e4e4df;
+  --stroke-strong: #d2d2cc;
 
-  --r-4: 8px;
-  --r-8: 12px;
-  --r-12: 18px;
-  --r-16: 22px;
-  --r-20: 26px;
-  --r-24: 30px;
+  --r-4: 6px;
+  --r-8: 8px;
+  --r-12: 10px;
+  --r-16: 14px;
+  --r-20: 16px;
+  --r-24: 18px;
   --r-full: 999px;
   --s-1: 4px;
   --s-2: 8px;
@@ -54,48 +54,45 @@
 
   --shadow-sm: none;
   --shadow-md: none;
-  --shadow-lg: 0 24px 60px -26px rgba(15, 23, 42, .24);
+  --shadow-lg: 0 22px 60px -28px rgba(20, 20, 18, .28);
   --shadow-2: none;
-  --shadow-8: 0 24px 70px -28px rgba(15, 23, 42, .32);
+  --shadow-8: 0 28px 80px -30px rgba(20, 20, 18, .38);
 
-  --sidebar-w: 252px;
   --topbar-h: 64px;
-  --content-max: 1480px;
+  --content-max: 1240px;
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0b0e14;
-  --bg-deep: #10141c;
-  --surface: rgba(22, 27, 37, .66);
-  --surface-strong: rgba(24, 30, 41, .82);
-  --surface-solid: #121722;
-  --surface-2: #181e2a;
-  --surface-hover: #1e2532;
-  --text: #f5f7fa;
-  --text-2: #aab3c2;
-  --text-3: #7c8798;
+  --bg: #0f0f10;
+  --bg-deep: #141416;
+  --surface: #18181a;
+  --surface-2: #202023;
+  --surface-hover: #27272a;
+  --text: #f2f2ef;
+  --text-2: #b5b5ae;
+  --text-3: #888881;
 
-  --brand: #2563eb;
-  --brand-hover: #1d4ed8;
-  --brand-soft: #16233f;
-  --brand-ink: #93c5fd;
-  --success: #34d399;
-  --success-soft: #102b25;
-  --warning: #fbbf24;
-  --warning-soft: #2c2411;
-  --danger: #fb7185;
-  --danger-soft: #321522;
-  --focus: #60a5fa;
+  --ink: #f2f2ef;
+  --on-ink: #111112;
+  --brand: #8fb0ff;
+  --brand-hover: #b6c9ff;
+  --brand-soft: #1a2340;
+  --brand-ink: #c3d3ff;
+  --focus: #8fb0ff;
 
-  --stroke: rgba(255, 255, 255, .09);
-  --stroke-strong: rgba(255, 255, 255, .16);
+  --success: #4ade9a;
+  --success-soft: #12281f;
+  --warning: #f0b35a;
+  --warning-soft: #2b2314;
+  --danger: #fb8a80;
+  --danger-soft: #301917;
 
-  --shadow-sm: none;
-  --shadow-md: none;
-  --shadow-lg: 0 24px 60px -26px rgba(0, 0, 0, .7);
-  --shadow-2: none;
-  --shadow-8: 0 30px 80px -28px rgba(0, 0, 0, .8);
+  --stroke: #2b2b2e;
+  --stroke-strong: #3d3d41;
+
+  --shadow-lg: 0 24px 60px -26px rgba(0, 0, 0, .75);
+  --shadow-8: 0 30px 80px -28px rgba(0, 0, 0, .85);
 }
 
 * { box-sizing: border-box; }
@@ -108,12 +105,13 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
-a { color: var(--brand-ink); text-decoration: none; }
-a:hover { color: var(--brand-hover); }
+a { color: inherit; text-decoration: none; }
+a:hover { color: var(--brand); }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-::selection { background: color-mix(in srgb, var(--brand) 26%, transparent); }
+::selection { background: color-mix(in srgb, var(--brand) 24%, transparent); }
+.note-paper a { color: var(--brand-ink); }
 .note-paper a:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 .muted { color: var(--text-2); }

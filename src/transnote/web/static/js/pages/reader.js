@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261119-modern16';
-import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261119-modern16';
-import { navigate } from '../router.js?v=20261119-modern16';
+import { api } from '../api.js?v=20261119-nav5';
+import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261119-nav5';
+import { navigate } from '../router.js?v=20261119-nav5';
 
 const DROP_TAGS = 'script,iframe,object,embed,link,meta,form,base,style,noscript';
 
@@ -159,7 +159,6 @@ export default async function reader({ params }) {
   page.querySelector('#font-dec')?.addEventListener('click', () => { size = Math.max(13, size - 1); paper.style.fontSize = `${size}px`; });
   page.querySelector('#reader-immersive')?.addEventListener('click', () => {
     document.body.classList.toggle('reader-immersive');
-    document.getElementById('sidebar')?.classList.toggle('hidden');
   });
   page.querySelectorAll('[data-toc]').forEach((a) => a.addEventListener('click', (e) => {
     e.preventDefault();

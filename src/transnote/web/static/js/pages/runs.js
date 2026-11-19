@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261119-modern16';
-import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb } from '../ui.js?v=20261119-modern16';
+import { api } from '../api.js?v=20261119-nav5';
+import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb } from '../ui.js?v=20261119-nav5';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',

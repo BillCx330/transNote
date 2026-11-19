@@ -1,15 +1,15 @@
-import { api } from './api.js?v=20261119-modern16';
-import { route, startRouter } from './router.js?v=20261119-modern16';
-import { cycleTheme, applyTheme, getTheme } from './theme.js?v=20261119-modern16';
-import { toast } from './ui.js?v=20261119-modern16';
-import overview from './pages/overview.js?v=20261119-modern16';
-import newTask from './pages/new-task.js?v=20261119-modern16';
-import runs from './pages/runs.js?v=20261119-modern16';
-import courses from './pages/courses.js?v=20261119-modern16';
-import courseDetail from './pages/course.js?v=20261119-modern16';
-import reader from './pages/reader.js?v=20261119-modern16';
-import settings from './pages/settings.js?v=20261119-modern16';
-import about from './pages/about.js?v=20261119-modern16';
+import { api } from './api.js?v=20261119-nav5';
+import { route, startRouter } from './router.js?v=20261119-nav5';
+import { cycleTheme, applyTheme, getTheme } from './theme.js?v=20261119-nav5';
+import { toast } from './ui.js?v=20261119-nav5';
+import overview from './pages/overview.js?v=20261119-nav5';
+import newTask from './pages/new-task.js?v=20261119-nav5';
+import runs from './pages/runs.js?v=20261119-nav5';
+import courses from './pages/courses.js?v=20261119-nav5';
+import courseDetail from './pages/course.js?v=20261119-nav5';
+import reader from './pages/reader.js?v=20261119-nav5';
+import settings from './pages/settings.js?v=20261119-nav5';
+import about from './pages/about.js?v=20261119-nav5';
 
 route('/', overview);
 route('/new', newTask);
@@ -56,18 +56,29 @@ function setupTheme() {
   document.addEventListener('tn:theme', paint);
 }
 
-function setupSidebar() {
-  const sidebar = document.getElementById('sidebar');
-  const scrim = document.getElementById('sidebar-scrim');
+function setupHeaderMenu() {
+  const header = document.getElementById('app-header');
+  const nav = document.getElementById('topnav');
+  const button = document.getElementById('menu-btn');
+  if (!header || !nav || !button) return;
   const toggle = (open) => {
-    sidebar.classList.toggle('open', open);
-    scrim.classList.toggle('open', open);
+    header.classList.toggle('open', open);
+    button.setAttribute('aria-expanded', String(open));
   };
-  document.getElementById('menu-btn')?.addEventListener('click', () => toggle(!sidebar.classList.contains('open')));
-  scrim?.addEventListener('click', () => toggle(false));
+  button.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggle(!header.classList.contains('open'));
+  });
+  nav.addEventListener('click', (e) => {
+    if (e.target.closest('a')) toggle(false);
+  });
+  document.addEventListener('click', (e) => {
+    if (!header.contains(e.target)) toggle(false);
+  });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') toggle(false);
   });
+  document.addEventListener('tn:route', () => toggle(false));
 }
 
 let meta = null;
@@ -119,7 +130,7 @@ async function refreshSidebar() {
 
 function boot() {
   setupTheme();
-  setupSidebar();
+  setupHeaderMenu();
   markNav(location.pathname);
   document.addEventListener('tn:route', () => markNav(location.pathname));
   startRouter();

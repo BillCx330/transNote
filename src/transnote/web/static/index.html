@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>transNote</title>
 <link rel="stylesheet" href="/static/vendor/katex.min.css">
-<link rel="stylesheet" href="/static/css/tokens.css?v=20261119-modern16">
-<link rel="stylesheet" href="/static/css/layout.css?v=20261119-modern16">
-<link rel="stylesheet" href="/static/css/components.css?v=20261119-modern16">
-<link rel="stylesheet" href="/static/css/pages.css?v=20261119-modern16">
+<link rel="stylesheet" href="/static/css/tokens.css?v=20261119-nav5">
+<link rel="stylesheet" href="/static/css/layout.css?v=20261119-nav5">
+<link rel="stylesheet" href="/static/css/components.css?v=20261119-nav5">
+<link rel="stylesheet" href="/static/css/pages.css?v=20261119-nav5">
 <script>
 (function () {
   try {
@@ -24,78 +24,45 @@
 </head>
 <body>
 <div id="app">
-  <aside class="sidebar" id="sidebar">
-    <a class="brand" href="/" data-link>
-      <div class="brand-mark">tN</div>
-      <div>
-        <div class="brand-name">transNote</div>
-        <div class="brand-sub">B 站课程 → 讲义</div>
-      </div>
-    </a>
+  <header class="app-header" id="app-header">
+    <div class="header-inner">
+      <a class="brand" href="/" data-link aria-label="transNote 首页">
+        <span class="brand-name">transNote<span class="brand-dot">.</span></span>
+        <span class="brand-sub">讲义工作台</span>
+      </a>
 
-    <nav class="nav" aria-label="主导航">
-      <div class="nav-label">工作台</div>
-      <a class="nav-item" href="/" data-route="overview" data-link aria-label="概览" title="概览">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-        <span>概览</span>
-      </a>
-      <a class="nav-item" href="/new" data-route="new" data-link aria-label="新建任务" title="新建任务">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 5v14M5 12h14"/></svg>
-        <span>新建任务</span>
-      </a>
-      <a class="nav-item" href="/runs" data-route="runs" data-link aria-label="任务" title="任务">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 19V5M4 19h16"/><path d="M8 15l3-3 2 2 5-6"/></svg>
-        <span>任务</span>
-        <span class="nav-badge hidden" id="nav-failed">0</span>
-      </a>
-      <div class="nav-label">内容</div>
-      <a class="nav-item" href="/courses" data-route="courses" data-link aria-label="课程" title="课程">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16"/><path d="M8 7h8M8 11h6"/></svg>
-        <span>课程</span>
-      </a>
-      <div class="nav-label">系统</div>
-      <a class="nav-item" href="/settings" data-route="settings" data-link aria-label="设置" title="设置">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.6 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.6a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15.4 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.1.3.3.6.6.8.3.2.7.3 1.1.3H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51.9z"/></svg>
-        <span>设置</span>
-      </a>
-      <a class="nav-item" href="/about" data-route="about" data-link aria-label="诊断" title="诊断">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
-        <span>诊断</span>
-      </a>
-    </nav>
+      <nav class="topnav" id="topnav" aria-label="主导航">
+        <a class="nav-item" href="/" data-route="overview" data-link>概览</a>
+        <a class="nav-item" href="/runs" data-route="runs" data-link>任务<span class="nav-badge hidden" id="nav-failed">0</span></a>
+        <a class="nav-item" href="/courses" data-route="courses" data-link>课程</a>
+        <a class="nav-item" href="/settings" data-route="settings" data-link>设置</a>
+        <a class="nav-item" href="/about" data-route="about" data-link>诊断</a>
+      </nav>
 
-    <div class="sidebar-spacer"></div>
-    <div class="sidebar-status">
-      <div class="status-line"><span class="status-dot" id="svc-dot"></span><span id="svc-text">连接中…</span></div>
-      <div class="sidebar-mini" id="svc-model">正在读取模型</div>
-      <div id="sidebar-run" class="hidden">
-        <div class="sidebar-mini" id="sidebar-run-title">当前任务</div>
-        <div class="sidebar-progress"><i id="sidebar-run-bar"></i></div>
-      </div>
-      <div class="sidebar-foot">
-        <a class="btn small subtle" href="/legacy">旧版界面</a>
+      <div class="header-actions">
+        <div class="service" title="服务状态">
+          <span class="status-dot" id="svc-dot"></span>
+          <span class="service-text">
+            <span id="svc-text">连接中…</span>
+            <span class="service-model" id="svc-model">正在读取模型</span>
+          </span>
+        </div>
+        <button class="btn icon subtle" id="theme-btn" title="切换主题" aria-label="切换主题">◐</button>
+        <a class="btn header-cta" href="/new" data-link><span class="new-task-label">新建任务</span><span class="cta-icon" aria-hidden="true">＋</span></a>
+        <button class="btn icon subtle menu-btn" id="menu-btn" aria-label="打开导航" aria-expanded="false">☰</button>
       </div>
     </div>
-  </aside>
-  <div class="sidebar-scrim" id="sidebar-scrim"></div>
+    <div id="sidebar-run" class="header-run hidden">
+      <span class="sr-only" id="sidebar-run-title">当前任务</span>
+      <i id="sidebar-run-bar"></i>
+    </div>
+  </header>
 
-  <div class="main">
-    <header class="topbar">
-      <button class="btn icon subtle menu-btn" id="menu-btn" aria-label="打开导航">☰</button>
-      <div class="topbar-left">
-        <div class="crumb" id="crumb"><span class="kicker">工作台</span></div>
-      </div>
-      <div class="topbar-actions">
-        <button class="btn icon subtle" id="theme-btn" title="切换主题" aria-label="切换主题">◐</button>
-        <a class="btn primary" href="/new" data-link><span class="new-task-label">新建任务</span><span aria-hidden="true">＋</span></a>
-      </div>
-    </header>
-    <main class="page" id="page" tabindex="-1"></main>
-  </div>
+  <main class="page" id="page" tabindex="-1"></main>
 </div>
 
 <div class="toast-stack" id="toasts" aria-live="polite"></div>
 <div id="modal-root"></div>
-<script type="module" src="/static/js/app.js?v=20261119-modern16"></script>
+<script type="module" src="/static/js/app.js?v=20261119-nav5"></script>
 </body>
 </html>

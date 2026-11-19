@@ -91,8 +91,6 @@ export function startRouter() {
     if (url.origin !== location.origin) return;
     e.preventDefault();
     navigate(url.pathname + url.search);
-    document.getElementById('sidebar')?.classList.remove('open');
-    document.getElementById('sidebar-scrim')?.classList.remove('open');
   });
   window.addEventListener('popstate', render);
   render();

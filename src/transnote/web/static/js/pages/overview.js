@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261119-modern16';
-import { esc, fmtWhen, fmtDuration, statusBadge, emptyState, thumb } from '../ui.js?v=20261119-modern16';
+import { api } from '../api.js?v=20261119-nav5';
+import { esc, fmtWhen, fmtDuration, emptyState, thumb } from '../ui.js?v=20261119-nav5';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -7,12 +7,17 @@ const STAGE_LABELS = {
 };
 
 function stat(label, value, meta = '') {
-  return `<div class="stat"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div><div class="meta">${esc(meta)}</div></div>`;
+  return `<div class="metric"><div class="metric-label">${esc(label)}</div><div class="metric-value">${esc(value)}</div><div class="metric-meta">${esc(meta)}</div></div>`;
 }
 
 function activeRun(running) {
   if (!running?.running) {
-    return `<div class="card card-pad"><div class="row between"><div><h3 style="margin:0 0 4px">当前没有任务</h3><div class="mini">新建一个任务，或去课程库继续未完成的合集。</div></div><a class="btn primary" href="/new" data-link>新建任务</a></div></div>`;
+    return `<div class="now-copy">
+      <div class="now-kicker">当前没有任务</div>
+      <h2>把一节课，变成一份可以慢慢读的讲义。</h2>
+      <p>粘贴 B 站链接，采集、转写、整理与排版交给流水线。</p>
+      <div class="now-actions"><a class="btn primary" href="/new" data-link>新建任务</a><a class="btn subtle" href="/courses" data-link>浏览课程库</a></div>
+    </div>`;
   }
   const p = running.progress || {};
   const ep = running.episode || {};
@@ -22,20 +27,18 @@ function activeRun(running) {
     return `<span class="stage-pill ${s === 'done' ? 'done' : s === 'running' ? 'run' : ''}">${label}</span>`;
   }).join('');
   const pct = Number(p.episode_percent || 0);
-  return `<div class="card active-run">
-    <div class="run-top">
-      <div style="flex:1;min-width:0">
-        <div class="mini">${esc(running.course_title || '当前任务')}</div>
-        <h3>${esc(ep.title || '准备中…')}</h3>
-        <div class="mini">${p.stage ? `${esc(STAGE_LABELS[p.stage] || p.stage)} · ` : ''}已用 ${fmtDuration(p.elapsed_s)}${p.remaining_s != null ? ` · 预计还需 ${fmtDuration(p.remaining_s)}` : ''}</div>
-      </div>
-      ${statusBadge('running')}
-      <a class="btn small" href="/runs" data-link>查看任务</a>
-    </div>
+  return `<div class="now-copy">
+    <div class="now-kicker"><span class="live-dot"></span>正在处理${p.stage ? ` · ${esc(STAGE_LABELS[p.stage] || p.stage)}` : ''}</div>
+    <h2>${esc(ep.title || '准备中…')}</h2>
+    <p>${esc(running.course_title || '')} · 已用 ${fmtDuration(p.elapsed_s)}${p.remaining_s != null ? ` · 预计还需 ${fmtDuration(p.remaining_s)}` : ''}</p>
     <div class="stage-line">${pills}</div>
-    <div class="row" style="justify-content:space-between;margin-bottom:5px"><span class="mini">本次任务 ${Number(p.course_percent || 0).toFixed(1)}%</span><span class="mini num">${p.episodes_done || 0}/${p.episodes_total || 0} 集${p.episodes_failed ? ` · 失败 ${p.episodes_failed}` : ''}</span></div>
     <div class="progress large"><i style="width:${Math.min(100, Math.max(0, Number(p.course_percent || 0)))}%"></i></div>
-    <div class="mini" style="margin-top:6px">本集 ${pct.toFixed(1)}%${p.remaining_episodes != null ? ` · 还剩 ${p.remaining_episodes} 集` : ''}</div>
+    <div class="now-progress-meta"><span>本集 ${pct.toFixed(1)}%</span><span>${p.episodes_done || 0}/${p.episodes_total || 0} 集${p.episodes_failed ? ` · 失败 ${p.episodes_failed}` : ''}</span></div>
+  </div>
+  <div class="now-aside">
+    <div class="now-value">${pct.toFixed(0)}<small>%</small></div>
+    <div class="now-value-label">本集进度</div>
+    <a class="btn small" href="/runs" data-link>查看任务</a>
   </div>`;
 }
 
@@ -52,7 +55,7 @@ function recentCourses(items) {
 }
 
 function failureList(items) {
-  if (!items?.length) return '<div class="mini" style="padding:12px 0">没有失败项。</div>';
+  if (!items?.length) return '<div class="mini" style="padding:14px 0">没有失败项。</div>';
   return `<div class="fail-list">${items.map((f) => `
     <div class="fail-item"><div class="fail-info"><div class="fail-title">P${f.idx} ${esc(f.title || '')}</div><div class="fail-meta"><b class="fail-code">${esc(f.code || f.stage || '失败')}</b></div></div><a class="btn small subtle" href="/courses/${encodeURIComponent(f.course_id)}" data-link>查看</a></div>`).join('')}</div>`;
 }
@@ -66,29 +69,31 @@ export default async function overview() {
     page.innerHTML = `
       <div class="page-head">
         <div><h1>概览</h1><div class="sub">把 B 站课程变成可阅读、可检索的讲义。</div></div>
-        <div class="actions"><button class="btn" id="ov-refresh">刷新</button></div>
+        <div class="actions"><button class="btn small subtle" id="ov-refresh">刷新</button></div>
       </div>
-      <div class="stat-grid">
+      <section class="overview-now">${activeRun(data.running)}</section>
+      <div class="metric-strip">
         ${stat('课程', s.courses ?? 0, '已登记的合集')}
         ${stat('完成度', `${completion.toFixed(1)}%`, `${s.done ?? 0} 集已完成`)}
         ${stat('讲义', s.notes ?? 0, 'notes/ 中的成品')}
         ${stat('失败', s.failed ?? 0, s.failed ? '需要处理' : '运行正常')}
       </div>
-      <div class="overview-grid">
-        <div class="stack">
-          ${activeRun(data.running)}
-          <div class="card"><div class="card-head"><h2>最近课程</h2><div class="right"><a class="btn small subtle" href="/courses" data-link>全部课程</a></div></div><div class="card-body" id="ov-recent">${recentCourses(data.recent)}</div></div>
-        </div>
-        <div class="stack">
-          <div class="card"><div class="card-head"><h2>需要处理</h2><div class="right"><a class="btn small subtle" href="/runs" data-link>任务中心</a></div></div><div class="card-body" id="ov-failed">${failureList(data.failed_items)}</div></div>
-          <div class="card"><div class="card-head"><h2>运行环境</h2></div><div class="card-body" style="display:grid;gap:8px">
-            <div class="row between"><span class="mini">模型</span><b style="font-size:12px">${esc(data.model || '—')}</b></div>
-            <div class="row between"><span class="mini">供应商</span><b style="font-size:12px">${esc(data.preset || '默认')}</b></div>
-            <div class="row between"><span class="mini">大模型</span><span class="badge ${data.llm_configured ? 'success' : 'warn'}">${data.llm_configured ? '已配置' : '未配置'}</span></div>
-            <div class="row between"><span class="mini">服务</span><span class="badge success">正常</span></div>
-          </div></div>
-        </div>
-      </div>`;
+      <div class="overview-columns">
+        <section class="overview-section">
+          <header class="section-head"><h2>最近课程</h2><a href="/courses" data-link>全部课程</a></header>
+          <div id="ov-recent">${recentCourses(data.recent)}</div>
+        </section>
+        <section class="overview-section">
+          <header class="section-head"><h2>需要处理</h2><a href="/runs" data-link>任务中心</a></header>
+          <div id="ov-failed">${failureList(data.failed_items)}</div>
+        </section>
+      </div>
+      <footer class="env-line">
+        <span><b>模型</b>${esc(data.model || '—')}</span>
+        <span><b>供应商</b>${esc(data.preset || '默认')}</span>
+        <span><b>大模型</b>${data.llm_configured ? '已配置' : '未配置'}</span>
+        <span><b>服务</b>正常</span>
+      </footer>`;
     page.querySelector('#ov-refresh')?.addEventListener('click', () => overview());
   };
   render();
