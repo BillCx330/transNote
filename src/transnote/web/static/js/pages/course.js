@@ -1,0 +1,147 @@
+import { api, qs } from '../api.js';
+import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, debounce } from '../ui.js';
+import { navigate } from '../router.js';
+
+function deleteEpisodeDialog(course, ep) {
+  return `<div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head"><h3>删除 P${ep.idx}「${esc(ep.title)}」</h3><button class="modal-close" data-act="close" aria-label="关闭">×</button></div>
+    <div class="modal-body">
+      <div class="mini">默认只移除这条分集记录；中间产物和导出笔记可选。</div>
+      <label class="check-row"><input type="checkbox" id="ep-records" checked><span class="text"><b>移除数据库记录</b><span>任务、产物索引与单集状态</span></span></label>
+      <label class="check-row"><input type="checkbox" id="ep-data"><span class="text"><b>删除中间产物</b><span>该集的字幕、转写、截图、note.md</span></span></label>
+      <label class="check-row"><input type="checkbox" id="ep-notes"><span class="text"><b>删除导出笔记</b><span>notes/ 中对应的 Markdown 与 assets</span></span></label>
+      <div id="ep-error" class="error-banner hidden"></div>
+    </div>
+    <div class="modal-foot"><button class="btn" data-act="close">取消</button><button class="btn danger" data-act="ok">删除</button></div>
+  </div>`;
+}
+
+async function openEpisodeDelete(course, ep, onDone) {
+  const root = document.getElementById('modal-root');
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-backdrop';
+  wrap.innerHTML = deleteEpisodeDialog(course, ep);
+  root.appendChild(wrap);
+  const close = () => wrap.remove();
+  wrap.querySelectorAll('[data-act="close"]').forEach((b) => { b.onclick = close; });
+  wrap.querySelector('[data-act="ok"]').onclick = async () => {
+    const records = wrap.querySelector('#ep-records').checked;
+    const data = wrap.querySelector('#ep-data').checked;
+    const notes = wrap.querySelector('#ep-notes').checked;
+    const err = wrap.querySelector('#ep-error');
+    if (!records && !data && !notes) {
+      err.textContent = '至少选择一项删除范围'; err.classList.remove('hidden'); return;
+    }
+    const btn = wrap.querySelector('[data-act="ok"]');
+    btn.disabled = true;
+    try {
+      await api.delete(`/api/courses/${encodeURIComponent(course.course_id)}/episodes/${ep.idx}`, { records, data, notes });
+      close(); toast('已删除'); onDone?.();
+    } catch (e) {
+      err.textContent = e.message; err.classList.remove('hidden'); btn.disabled = false;
+    }
+  };
+}
+
+export default async function courseDetail({ params }) {
+  const page = document.getElementById('page');
+  const courseId = params.id;
+  let data = await api.get(`/api/courses/${encodeURIComponent(courseId)}`);
+  let filter = 'all';
+  let q = '';
+  let pageNo = 1;
+  const limit = 50;
+  let tab = 'episodes';
+
+  function filtered() {
+    let eps = data.episodes || [];
+    if (filter === 'done') eps = eps.filter((e) => e.status === 'done');
+    if (filter === 'failed') eps = eps.filter((e) => e.status === 'failed');
+    if (filter === 'pending') eps = eps.filter((e) => e.status === 'pending' || e.status === 'cancelled');
+    if (filter === 'note') eps = eps.filter((e) => e.has_note);
+    if (q.trim()) {
+      const t = q.trim().toLowerCase();
+      eps = eps.filter((e) => String(e.idx).includes(t) || (e.title || '').toLowerCase().includes(t));
+    }
+    return eps;
+  }
+
+  function render() {
+    const c = data.course;
+    const eps = filtered();
+    const pages = Math.max(1, Math.ceil(eps.length / limit));
+    pageNo = Math.min(pageNo, pages);
+    const shown = eps.slice((pageNo - 1) * limit, pageNo * limit);
+    page.innerHTML = `
+      <div class="page-head"><div><h1>${esc(c.title)}</h1><div class="sub">${esc(c.up_name || '')} · ${esc(c.course_id)} · 最近处理 ${fmtWhen(c.updated_at)}</div></div><div class="actions"><a class="btn" href="/courses" data-link>返回课程库</a></div></div>
+      <div class="detail-head">
+        ${c.cover_url ? `<img class="detail-cover" src="${esc(c.cover_url)}" alt="" onerror="this.style.display='none'">` : '<div class="detail-cover"></div>'}
+        <div class="info">
+          <div class="meta">${Number(c.percent || 0).toFixed(1)}% 完成 · ${c.done}/${c.total} 集 · ${c.notes || 0} 份笔记${c.failed_count ? ` · <span class="bad">${c.failed_count} 个失败</span>` : ''}</div>
+          <div class="detail-stats"><div class="item"><b>${c.total}</b><span>总集数</span></div><div class="item"><b>${c.done}</b><span>已完成</span></div><div class="item"><b>${c.notes}</b><span>笔记</span></div><div class="item"><b>${c.failed_count}</b><span>失败</span></div></div>
+          <div class="actions"><button class="btn primary" id="detail-continue">继续处理</button><button class="btn" id="detail-export">导出 docx</button><a class="btn" href="${esc(c.source_url)}" target="_blank" rel="noreferrer">原视频</a><button class="btn danger" id="detail-delete">删除合集</button></div>
+        </div>
+      </div>
+      <div class="tabs">
+        <button class="tab ${tab==='episodes'?'active':''}" data-tab="episodes">分集</button>
+        <button class="tab ${tab==='failed'?'active':''}" data-tab="failed">失败项 ${c.failed_count?`(${c.failed_count})`:''}</button>
+      </div>
+      ${tab === 'episodes' ? `
+        <div class="toolbar">
+          <div class="search-wrap search"><input class="input" id="ep-q" placeholder="搜索标题或集数" value="${esc(q)}"><span class="search-ico">⌕</span></div>
+          <div class="row wrap">${[['all','全部'],['done','已完成'],['failed','失败'],['pending','待处理'],['note','有笔记']].map(([k,l])=>`<button class="chip ${filter===k?'active':''}" data-filter="${k}">${l}</button>`).join('')}</div>
+          <span class="mini">${eps.length} 集</span>
+        </div>
+        <div class="table-wrap"><table class="data"><thead><tr><th class="num" style="width:58px">集</th><th>标题</th><th>状态</th><th>字幕</th><th class="num">时长</th><th class="num">覆盖率</th><th class="actions">操作</th></tr></thead><tbody>
+          ${shown.length ? shown.map((e) => `<tr>
+            <td class="num">${e.idx}</td>
+            <td><div class="title-main"><a href="/courses/${encodeURIComponent(courseId)}/episodes/${e.idx}" data-link title="${esc(e.title)}">${esc(e.title)}</a></div>${e.has_note?'<div class="title-sub">已生成讲义</div>':''}</td>
+            <td>${statusBadge(e.status === 'done' ? 'done' : e.status === 'failed' ? 'failed' : e.status === 'pending' ? 'pending' : 'active')}</td>
+            <td><span class="mini">${esc(e.subtitle_source || '—')}</span></td>
+            <td class="num">${fmtMs(e.duration_ms)}</td>
+            <td class="num">${e.coverage ? `${(e.coverage*100).toFixed(0)}%` : '—'}</td>
+            <td class="actions">${e.has_note?`<a class="btn small" href="/courses/${encodeURIComponent(courseId)}/episodes/${e.idx}" data-link>阅读</a>`:''}<button class="btn small subtle" data-rerun="${e.idx}">重跑</button><button class="btn small danger" data-del="${e.idx}">删除</button></td>
+          </tr>`).join('') : `<tr><td colspan="7">${emptyState('没有匹配的分集', '换个筛选条件试试。')}</td></tr>`}
+        </tbody></table></div>
+        <div class="pager"><span class="pageinfo">第 ${pageNo}/${pages} 页</span><button class="btn small" id="ep-prev" ${pageNo<=1?'disabled':''}>上一页</button><button class="btn small" id="ep-next" ${pageNo>=pages?'disabled':''}>下一页</button></div>
+      ` : `<div class="card"><div class="card-body">${(c.failed||[]).length ? `<div class="fail-list">${c.failed.map((f)=>`<div class="fail-item"><span class="dot"></span><span class="grow">P${f.idx} ${esc(f.title)} · ${esc(f.code||f.stage||'失败')} · ${esc(f.msg||'')}</span><button class="btn small" data-retry="${f.idx}">重试</button></div>`).join('')}</div>` : emptyState('没有失败项', '这个合集目前运行正常。')}</div></div>`}
+    `;
+    wire();
+  }
+
+  function wire() {
+    page.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { tab = b.dataset.tab; render(); });
+    page.querySelector('#ep-q')?.addEventListener('input', debounce((e) => { q = e.target.value; pageNo = 1; render(); }, 220));
+    page.querySelectorAll('[data-filter]').forEach((b) => b.onclick = () => { filter = b.dataset.filter; pageNo = 1; render(); });
+    page.querySelector('#ep-prev')?.addEventListener('click', () => { pageNo -= 1; render(); });
+    page.querySelector('#ep-next')?.addEventListener('click', () => { pageNo += 1; render(); });
+    page.querySelector('#detail-export')?.addEventListener('click', () => window.open(`/api/export/docx?course_id=${encodeURIComponent(courseId)}`, '_blank'));
+    page.querySelector('#detail-continue')?.addEventListener('click', async () => {
+      try { await api.post('/api/grab', { url: c().source_url, all_pages: true, quality: 'balanced', course_profile: 'auto' }); toast('已开始继续处理'); navigate('/runs'); }
+      catch (e) { toast(e.message, 'error'); }
+    });
+    page.querySelector('#detail-delete')?.addEventListener('click', async () => {
+      if (await confirmDialog({ title: '删除合集记录？', body: '<div class="mini">只删除数据库记录，data/ 与 notes/ 文件会保留。也可以在课程库中勾选“删除产物/成品”。</div>', confirmText: '删除记录', danger: true })) {
+        try { await api.delete(`/api/courses/${encodeURIComponent(courseId)}`, { records: true }); toast('已删除'); navigate('/courses'); }
+        catch (e) { toast(e.message, 'error'); }
+      }
+    });
+    page.querySelectorAll('[data-del]').forEach((b) => b.onclick = () => {
+      const ep = data.episodes.find((x) => String(x.idx) === b.dataset.del);
+      if (ep) openEpisodeDelete(data.course, ep, async () => { data = await api.get(`/api/courses/${encodeURIComponent(courseId)}`); render(); });
+    });
+    page.querySelectorAll('[data-rerun]').forEach((b) => b.onclick = async () => {
+      const ep = data.episodes.find((x) => String(x.idx) === b.dataset.rerun);
+      if (!ep) return;
+      try { await api.post('/api/grab', { url: ep.page_url, all_pages: false, force: true, quality: 'balanced', course_profile: 'auto' }); toast('已开始重跑'); navigate('/runs'); }
+      catch (e) { toast(e.message, 'error'); }
+    });
+    page.querySelectorAll('[data-retry]').forEach((b) => b.onclick = async () => {
+      try { await api.post('/api/retry', { course_id: courseId, idxs: [Number(b.dataset.retry)] }); toast('已提交重试'); navigate('/runs'); }
+      catch (e) { toast(e.message, 'error'); }
+    });
+  }
+  const c = () => data.course;
+  render();
+  return { title: data.course.title, crumb: [{ label: '课程', href: '/courses' }, { label: data.course.title }] };
+}

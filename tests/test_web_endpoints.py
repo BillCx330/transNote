@@ -36,6 +36,20 @@ def _cfg(tmp_path):
     )
 
 
+def test_spa_shell_and_legacy_routes():
+    import transnote.web.app as web_app
+
+    with TestClient(web_app.app) as client:
+        shell = client.get("/courses/BVunknown")
+        assert shell.status_code == 200
+        assert "transNote" in shell.text
+        legacy = client.get("/legacy")
+        assert legacy.status_code == 200
+        assert "载入中" in legacy.text or "transNote" in legacy.text
+        missing_api = client.get("/api/not-a-real-endpoint")
+        assert missing_api.status_code == 404
+
+
 def test_settings_llm_key_is_saved_per_preset(tmp_path, monkeypatch):
     import transnote.web.app as web_app
 

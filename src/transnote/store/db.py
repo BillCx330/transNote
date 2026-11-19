@@ -142,6 +142,24 @@ class Database:
             self.conn.execute("SELECT * FROM episodes WHERE course_id = ? ORDER BY idx", (course_id,))
         )
 
+    def get_course(self, course_id: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
+
+    def get_episode(self, course_id: str, idx: int) -> sqlite3.Row | None:
+        return self.conn.execute(
+            "SELECT * FROM episodes WHERE course_id = ? AND idx = ?", (course_id, idx)
+        ).fetchone()
+
+    def delete_episode(self, episode_id: str) -> None:
+        """删单集；jobs/artifacts 由外键级联删除。"""
+        self.conn.execute("DELETE FROM episodes WHERE id = ?", (episode_id,))
+        self.conn.commit()
+
+    def delete_course(self, course_id: str) -> None:
+        """删合集；episodes/jobs/artifacts 由外键级联删除。"""
+        self.conn.execute("DELETE FROM courses WHERE id = ?", (course_id,))
+        self.conn.commit()
+
     def set_duration(self, ep_id: str, duration_ms: int) -> None:
         """元数据时长与实际流时长不一致时，以实际为准。"""
         self.conn.execute("UPDATE episodes SET duration_ms = ? WHERE id = ?", (int(duration_ms), ep_id))

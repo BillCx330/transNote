@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import statistics
 import threading
 import time
@@ -82,6 +83,7 @@ _state: dict[str, Any] = {
     "running": False,
     "job": "",
     "course_title": "",
+    "course_id": "",
     "episode": None,          # {idx, title, index, total, duration_ms}
     "stages": {},             # stage -> pending | running | done
     "stage_times": {},        # stage -> 实测秒数
@@ -413,6 +415,7 @@ def _event(kind: str, payload: dict) -> None:
     with _lock:
         if kind == "course":
             _state["course_title"] = str(payload.get("title") or "")
+            _state["course_id"] = str(payload.get("course_id") or "")
             _state["run_total"] = int(payload.get("total") or 0)
             _state["run_index"] = 0
             _state["run_done"] = 0
@@ -655,6 +658,11 @@ def _cfg_with_overrides(cfg: Config, req: GrabReq) -> Config:
 @app.get("/", response_class=HTMLResponse)
 def index() -> str:
     return (_STATIC / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/legacy", response_class=HTMLResponse)
+def legacy() -> str:
+    return (_STATIC / "legacy.html").read_text(encoding="utf-8")
 
 
 def _tier_payload(tier) -> dict:
@@ -905,6 +913,254 @@ def _upload_path(cfg: Config, raw: str | None) -> Path | None:
 @app.get("/api/status")
 def api_status() -> list[dict]:
     return course_status(_cfg())
+
+
+def _course_cards(cfg: Config) -> list[dict]:
+    """课程列表的富信息：进度 + 封面 + 笔记数。"""
+    from ..store.db import Database
+
+    rows = course_status(cfg)
+    db = Database(cfg.data_dir / "transnote.db")
+    try:
+        courses = {c["id"]: c for c in db.list_courses()}
+    finally:
+        db.close()
+    out: list[dict] = []
+    for row in rows:
+        c = courses.get(row["course_id"])
+        ep_dir = cfg.data_dir / "courses" / row["course_id"] / "episodes"
+        notes = len(list(ep_dir.glob("p*/note.md"))) if ep_dir.is_dir() else 0
+        cover = (c["cover_url"] if c else "") or ""
+        if cover.startswith("http://"):
+            cover = "https://" + cover[len("http://"):]
+        failed = len(row.get("failed") or [])
+        total = int(row.get("total") or 0)
+        done = int(row.get("done") or 0)
+        state = "failed" if failed else ("done" if total and done >= total else ("active" if done else "pending"))
+        out.append(
+            {
+                **row,
+                "cover_url": cover,
+                "up_name": (c["up_name"] if c else "") or "",
+                "source_url": (c["source_url"] if c else row.get("source_url", "")),
+                "notes": notes,
+                "failed_count": failed,
+                "state": state,
+            }
+        )
+    return out
+
+
+def _filter_courses(
+    items: list[dict],
+    *,
+    q: str = "",
+    status: str = "all",
+    sort: str = "recent",
+    page: int = 1,
+    limit: int = 20,
+) -> dict:
+    text = (q or "").strip().casefold()
+    if text:
+        items = [
+            x
+            for x in items
+            if text in (x.get("title") or "").casefold()
+            or text in (x.get("up_name") or "").casefold()
+            or text in (x.get("course_id") or "").casefold()
+        ]
+    if status in {"active", "done", "failed", "pending"}:
+        items = [x for x in items if x.get("state") == status]
+    if sort == "progress":
+        items = sorted(items, key=lambda x: (-float(x.get("percent") or 0), x["title"]))
+    elif sort == "title":
+        items = sorted(items, key=lambda x: x["title"])
+    page = max(1, int(page or 1))
+    limit = max(5, min(100, int(limit or 20)))
+    total = len(items)
+    start = (page - 1) * limit
+    return {
+        "items": items[start : start + limit],
+        "total": total,
+        "page": page,
+        "limit": limit,
+        "total_pages": max(1, (total + limit - 1) // limit),
+    }
+
+
+@app.get("/api/overview")
+def overview() -> dict:
+    cfg = _cfg()
+    items = _course_cards(cfg)
+    episodes = sum(int(x.get("total") or 0) for x in items)
+    done = sum(int(x.get("done") or 0) for x in items)
+    failed = sum(int(x.get("failed_count") or 0) for x in items)
+    notes = sum(int(x.get("notes") or 0) for x in items)
+    return {
+        "stats": {
+            "courses": len(items),
+            "episodes": episodes,
+            "done": done,
+            "failed": failed,
+            "pending": max(0, episodes - done - failed),
+            "notes": notes,
+        },
+        "recent": items[:6],
+        "failed_items": [
+            {"course_id": x["course_id"], "title": x["title"], **f}
+            for x in items
+            for f in (x.get("failed") or [])
+        ][:8],
+        "running": running(),
+        "model": cfg.llm.model,
+        "preset": cfg.llm.active_preset or "",
+        "llm_configured": bool(cfg.llm.api_key),
+    }
+
+
+@app.get("/api/courses")
+def list_courses(
+    q: str = "",
+    status: str = "all",
+    sort: str = "recent",
+    page: int = 1,
+    limit: int = 20,
+) -> dict:
+    return _filter_courses(
+        _course_cards(_cfg()), q=q, status=status, sort=sort, page=page, limit=limit
+    )
+
+
+@app.get("/api/courses/{course_id}")
+def course_detail(course_id: str) -> dict:
+    course_id = _safe_course_id(course_id)
+    cfg = _cfg()
+    from ..store.db import Database
+
+    cards = _course_cards(cfg)
+    card = next((x for x in cards if x["course_id"] == course_id), None)
+    if card is None:
+        raise HTTPException(404, "课程不存在")
+    db = Database(cfg.data_dir / "transnote.db")
+    try:
+        eps = db.list_episodes(course_id)
+    finally:
+        db.close()
+    episodes = []
+    for e in eps:
+        note = cfg.data_dir / "courses" / course_id / "episodes" / f"p{e['idx']:03d}" / "note.md"
+        episodes.append(
+            {
+                "idx": e["idx"],
+                "title": e["title"],
+                "page_url": e["page_url"],
+                "status": e["status"],
+                "duration_ms": e["duration_ms"],
+                "subtitle_source": e["subtitle_source"],
+                "coverage": e["coverage"],
+                "has_note": note.is_file(),
+            }
+        )
+    return {"course": card, "episodes": episodes}
+
+
+class DeleteCourseReq(BaseModel):
+    records: bool = True
+    data: bool = False
+    notes: bool = False
+    confirm: str = ""
+
+
+class DeleteEpisodeReq(BaseModel):
+    records: bool = True
+    data: bool = False
+    notes: bool = False
+    confirm: str = ""
+
+
+def _running_course_id() -> str:
+    with _lock:
+        return str(_state.get("course_id") or "") if _state.get("running") else ""
+
+
+def _ensure_not_running(course_id: str) -> None:
+    if _running_course_id() == course_id:
+        raise HTTPException(409, "这个合集正在处理，请先停止任务再删除")
+
+
+@app.delete("/api/courses/{course_id}")
+def delete_course(course_id: str, req: DeleteCourseReq) -> dict:
+    from ..render.markdown import course_folder_name
+    from ..store.artifacts import ArtifactStore
+    from ..store.db import Database
+
+    course_id = _safe_course_id(course_id)
+    _ensure_not_running(course_id)
+    if not (req.records or req.data or req.notes):
+        raise HTTPException(400, "至少选择一项删除范围")
+    cfg = _cfg()
+    db = Database(cfg.data_dir / "transnote.db")
+    try:
+        course = db.get_course(course_id)
+        if course is None:
+            raise HTTPException(404, "课程不存在")
+        if req.notes and req.confirm.strip() != str(course["title"]).strip():
+            raise HTTPException(400, "删除笔记需要输入完整的课程标题确认")
+        folder = course_folder_name(course["title"], course_id)
+        if req.notes:
+            same = [
+                c for c in db.list_courses()
+                if c["id"] != course_id and course_folder_name(c["title"], c["id"]) == folder
+            ]
+            if same:
+                raise HTTPException(409, "另一个合集使用同名导出目录，已拒绝删除 notes，请先手动处理")
+        if req.records:
+            db.delete_course(course_id)
+    finally:
+        db.close()
+
+    if req.data:
+        shutil.rmtree(ArtifactStore(cfg.data_dir).course_dir(course_id), ignore_errors=True)
+    if req.notes and cfg.render.export_dir:
+        shutil.rmtree(Path(cfg.render.export_dir) / folder, ignore_errors=True)
+    return {"ok": True, "course_id": course_id, "records": req.records, "data": req.data, "notes": req.notes}
+
+
+@app.delete("/api/courses/{course_id}/episodes/{idx}")
+def delete_episode(course_id: str, idx: int, req: DeleteEpisodeReq) -> dict:
+    from types import SimpleNamespace
+
+    from ..render.markdown import course_folder_name, note_basename
+    from ..store.artifacts import ArtifactStore
+    from ..store.db import Database
+
+    course_id = _safe_course_id(course_id)
+    _ensure_not_running(course_id)
+    if not (req.records or req.data or req.notes):
+        raise HTTPException(400, "至少选择一项删除范围")
+    cfg = _cfg()
+    db = Database(cfg.data_dir / "transnote.db")
+    try:
+        course = db.get_course(course_id)
+        ep = db.get_episode(course_id, idx)
+        if course is None or ep is None:
+            raise HTTPException(404, "单集不存在")
+        if req.records:
+            db.delete_episode(ep["id"])
+    finally:
+        db.close()
+
+    if req.data:
+        shutil.rmtree(
+            ArtifactStore(cfg.data_dir).episode_dir(course_id, idx), ignore_errors=True
+        )
+    if req.notes and cfg.render.export_dir:
+        folder = course_folder_name(course["title"], course_id)
+        base = Path(cfg.render.export_dir) / folder
+        fake = SimpleNamespace(idx=idx, title=ep["title"])
+        (base / note_basename(fake)).unlink(missing_ok=True)
+        shutil.rmtree(base / "assets" / ep["id"], ignore_errors=True)
+    return {"ok": True, "course_id": course_id, "idx": idx, "records": req.records, "data": req.data, "notes": req.notes}
 
 
 @app.get("/api/running")
@@ -1314,3 +1570,11 @@ def list_models(preset: str | None = None) -> dict:
 @app.get("/api/health")
 def health() -> JSONResponse:
     return JSONResponse({"ok": True})
+
+
+@app.get("/{path:path}", response_class=HTMLResponse)
+def spa(path: str) -> str:
+    """History API 前端路由：非 API 路径都回 SPA shell。"""
+    if path.startswith("api/") or path.startswith("static/"):
+        raise HTTPException(404)
+    return (_STATIC / "index.html").read_text(encoding="utf-8")

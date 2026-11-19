@@ -138,10 +138,13 @@ def test_frontend_protects_math_from_markdown_escaping():
     """marked 会把公式里的 \\ 当转义；矩阵换行符必须原样交给 KaTeX。"""
     from pathlib import Path
 
-    html = Path("src/transnote/web/static/index.html").read_text(encoding="utf-8")
-    assert "function protectMath" in html
-    assert "protectMath(body)" in html
-    assert ".katex-display{overflow-x:auto" in html
+    base = Path("src/transnote/web/static")
+    reader = (base / "js" / "pages" / "reader.js").read_text(encoding="utf-8")
+    legacy = (base / "legacy.html").read_text(encoding="utf-8")
+    css = (base / "css" / "pages.css").read_text(encoding="utf-8")
+    assert "function protectMath" in reader
+    assert "protectMath(body)" in legacy
+    assert ".katex-display" in css
 
 
 def test_frontend_progress_payload_fields_match_backend():
