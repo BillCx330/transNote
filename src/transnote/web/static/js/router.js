@@ -23,15 +23,15 @@ export function navigate(path, { replace = false } = {}) {
 }
 
 export function setHeader(title, crumb = []) {
-  const titleEl = document.getElementById('page-title');
-  if (titleEl) titleEl.textContent = title || 'transNote';
   const crumbEl = document.getElementById('crumb');
   if (crumbEl) {
-    crumbEl.innerHTML = crumb
-      .map((c) => c.href
-        ? `<a href="${c.href}" data-link>${c.label}</a>`
-        : `<span>${c.label}</span>`)
-      .join('<span>/</span>');
+    crumbEl.innerHTML = crumb.length
+      ? crumb
+        .map((c) => c.href
+          ? `<a href="${c.href}" data-link>${c.label}</a>`
+          : `<span>${c.label}</span>`)
+        .join('<span>/</span>')
+      : '<span class="kicker">工作台</span>';
   }
   document.title = title ? `${title} · transNote` : 'transNote';
 }

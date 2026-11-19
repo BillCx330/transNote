@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>transNote</title>
 <link rel="stylesheet" href="/static/vendor/katex.min.css">
-<link rel="stylesheet" href="/static/css/tokens.css">
-<link rel="stylesheet" href="/static/css/layout.css">
-<link rel="stylesheet" href="/static/css/components.css">
-<link rel="stylesheet" href="/static/css/pages.css">
+<link rel="stylesheet" href="/static/css/tokens.css?v=20261119-modern9">
+<link rel="stylesheet" href="/static/css/layout.css?v=20261119-modern9">
+<link rel="stylesheet" href="/static/css/components.css?v=20261119-modern9">
+<link rel="stylesheet" href="/static/css/pages.css?v=20261119-modern9">
 <script>
 (function () {
   try {
@@ -83,8 +83,7 @@
     <header class="topbar">
       <button class="btn icon subtle menu-btn" id="menu-btn" aria-label="打开导航">☰</button>
       <div class="topbar-left">
-        <div class="crumb" id="crumb"></div>
-        <h1 class="page-title" id="page-title">概览</h1>
+        <div class="crumb" id="crumb"><span class="kicker">工作台</span></div>
       </div>
       <div class="topbar-actions">
         <button class="btn icon subtle" id="theme-btn" title="切换主题" aria-label="切换主题">◐</button>
@@ -97,6 +96,6 @@
 
 <div class="toast-stack" id="toasts" aria-live="polite"></div>
 <div id="modal-root"></div>
-<script type="module" src="/static/js/app.js"></script>
+<script type="module" src="/static/js/app.js?v=20261119-modern9"></script>
 </body>
 </html>

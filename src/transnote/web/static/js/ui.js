@@ -118,3 +118,16 @@ export function noteBasename(ep) {
   const name = String(ep?.title || '').replace(/^\d+[.、]\s*/, '').replace(/[\\/:*?"<>|\r\n\t]+/g, '_').replace(/^[ .]+|[ .]+$/g, '').slice(0, 60);
   return `${String(ep?.idx ?? 0).padStart(3, '0')}-${name || `p${ep?.idx ?? ''}`}.md`;
 }
+
+export function thumb(title, coverUrl = '', extraClass = '') {
+  const source = String(title || '').trim();
+  const initial = Array.from(source).find((c) => /[\p{L}\p{N}]/u.test(c)) || '·';
+  let code = 0;
+  for (const c of source) code += c.codePointAt(0);
+  // B 站图床会按 Referer 拒绝外链（403），所以默认用渐变字母封面；
+  // 只有同源或内联图片才叠加。
+  const img = coverUrl && /^(\/|data:)/.test(coverUrl)
+    ? `<img src="${esc(coverUrl)}" alt="" loading="lazy" onerror="this.remove()">`
+    : '';
+  return `<span class="thumb tone-${code % 5} ${extraClass}"><span class="thumb-letter" aria-hidden="true">${esc(initial)}</span>${img}</span>`;
+}

@@ -1,5 +1,5 @@
-import { api } from '../api.js';
-import { esc, fmtWhen, fmtDuration, statusBadge, emptyState } from '../ui.js';
+import { api } from '../api.js?v=20261119-modern9';
+import { esc, fmtWhen, fmtDuration, statusBadge, emptyState, thumb } from '../ui.js?v=20261119-modern9';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -45,7 +45,7 @@ function recentCourses(items) {
   }
   return items.map((c) => `
     <a class="course-mini" href="/courses/${encodeURIComponent(c.course_id)}" data-link style="color:inherit">
-      ${c.cover_url ? `<img class="cover" src="${esc(c.cover_url)}" alt="" onerror="this.style.display='none'">` : '<div class="cover"></div>'}
+      ${thumb(c.title, c.cover_url, 'cover')}
       <div class="info"><div class="name">${esc(c.title)}</div><div class="meta">${esc(c.up_name || '')} · ${c.done}/${c.total} 集 · ${fmtWhen(c.updated_at)}</div></div>
       <div class="pct">${Number(c.percent || 0).toFixed(0)}%</div>
     </a>`).join('');

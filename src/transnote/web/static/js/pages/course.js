@@ -1,6 +1,6 @@
-import { api, qs } from '../api.js';
-import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, debounce } from '../ui.js';
-import { navigate } from '../router.js';
+import { api, qs } from '../api.js?v=20261119-modern9';
+import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, debounce, thumb } from '../ui.js?v=20261119-modern9';
+import { navigate } from '../router.js?v=20261119-modern9';
 
 function deleteEpisodeDialog(course, ep) {
   return `<div class="modal" role="dialog" aria-modal="true">
@@ -75,7 +75,7 @@ export default async function courseDetail({ params }) {
     page.innerHTML = `
       <div class="page-head"><div><h1>${esc(c.title)}</h1><div class="sub">${esc(c.up_name || '')} · ${esc(c.course_id)} · 最近处理 ${fmtWhen(c.updated_at)}</div></div><div class="actions"><a class="btn" href="/courses" data-link>返回课程库</a></div></div>
       <div class="detail-head">
-        ${c.cover_url ? `<img class="detail-cover" src="${esc(c.cover_url)}" alt="" onerror="this.style.display='none'">` : '<div class="detail-cover"></div>'}
+        ${thumb(c.title, c.cover_url, 'detail-cover')}
         <div class="info">
           <div class="meta">${Number(c.percent || 0).toFixed(1)}% 完成 · ${c.done}/${c.total} 集 · ${c.notes || 0} 份笔记${c.failed_count ? ` · <span class="bad">${c.failed_count} 个失败</span>` : ''}</div>
           <div class="detail-stats"><div class="item"><b>${c.total}</b><span>总集数</span></div><div class="item"><b>${c.done}</b><span>已完成</span></div><div class="item"><b>${c.notes}</b><span>笔记</span></div><div class="item"><b>${c.failed_count}</b><span>失败</span></div></div>
@@ -92,7 +92,7 @@ export default async function courseDetail({ params }) {
           <div class="row wrap">${[['all','全部'],['done','已完成'],['failed','失败'],['pending','待处理'],['note','有笔记']].map(([k,l])=>`<button class="chip ${filter===k?'active':''}" data-filter="${k}">${l}</button>`).join('')}</div>
           <span class="mini">${eps.length} 集</span>
         </div>
-        <div class="table-wrap"><table class="data"><thead><tr><th class="num" style="width:58px">集</th><th>标题</th><th>状态</th><th>字幕</th><th class="num">时长</th><th class="num">覆盖率</th><th class="actions">操作</th></tr></thead><tbody>
+        <div class="table-wrap episodes-wrap"><table class="data episodes-table"><thead><tr><th class="num" style="width:58px">集</th><th>标题</th><th>状态</th><th>字幕</th><th class="num">时长</th><th class="num">覆盖率</th><th class="actions">操作</th></tr></thead><tbody>
           ${shown.length ? shown.map((e) => `<tr>
             <td class="num">${e.idx}</td>
             <td><div class="title-main"><a href="/courses/${encodeURIComponent(courseId)}/episodes/${e.idx}" data-link title="${esc(e.title)}">${esc(e.title)}</a></div>${e.has_note?'<div class="title-sub">已生成讲义</div>':''}</td>

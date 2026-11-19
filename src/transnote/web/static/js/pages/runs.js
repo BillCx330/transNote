@@ -1,5 +1,5 @@
-import { api } from '../api.js';
-import { esc, fmtDuration, statusBadge, toast } from '../ui.js';
+import { api } from '../api.js?v=20261119-modern9';
+import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb } from '../ui.js?v=20261119-modern9';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -19,11 +19,20 @@ export default async function runs() {
 
   async function refresh() {
     let running;
-    try { running = await api.get('/api/running'); } catch (e) { left.innerHTML = `<div class="error-banner">${esc(e.message)}</div>`; return; }
+    let status;
+    try {
+      [running, status] = await Promise.all([api.get('/api/running'), api.get('/api/status')]);
+    } catch (e) {
+      left.innerHTML = `<div class="error-banner">${esc(e.message)}</div>`;
+      return;
+    }
     const p = running.progress || {};
+    const statusKey = status.slice(0, 6)
+      .map((c) => `${c.course_id}:${c.done}:${c.total}:${c.failed?.length || 0}`)
+      .join('|');
     const key = running.running
       ? JSON.stringify([running.course_title, running.episode?.title, p.stage, p.episode_percent, p.course_percent, p.episodes_done, p.episodes_failed, (running.logs || []).length, (running.logs || []).slice(-1)[0]])
-      : 'idle';
+      : `idle:${statusKey}`;
     if (running.running && key !== lastLeftKey) {
       lastLeftKey = key;
       const ep = running.episode || {};
@@ -56,14 +65,26 @@ export default async function runs() {
         box.innerHTML = logsHtml(running.logs || []);
         box.scrollTop = box.scrollHeight;
       }
-    } else if (lastLeftKey !== 'idle') {
-      lastLeftKey = 'idle';
-      left.innerHTML = `<div class="card card-pad"><div class="row between"><div><h3 style="margin:0 0 4px">当前没有任务</h3><div class="mini">新建任务后会在这里看到阶段、ETA 和日志。</div></div><a class="btn primary" href="/new" data-link>新建任务</a></div></div>`;
+    } else if (!running.running && key !== lastLeftKey) {
+      lastLeftKey = key;
+      const recent = status.slice(0, 6).map((c) => `
+        <a class="course-mini" href="/courses/${encodeURIComponent(c.course_id)}" data-link style="color:inherit">
+          ${thumb(c.title, c.cover_url, 'cover')}
+          <div class="info"><div class="name">${esc(c.title)}</div><div class="meta">${c.done}/${c.total} 集 · ${fmtWhen(c.updated_at)}</div></div>
+          ${statusBadge(c.percent >= 100 ? 'done' : c.failed?.length ? 'failed' : 'active')}
+        </a>`).join('') || '<div class="mini">还没有课程。</div>';
+      left.innerHTML = `
+        <div class="card run-empty">
+          <div class="run-empty-glow"></div>
+          <div class="run-empty-icon">✦</div>
+          <h3>准备好开始新的讲义</h3>
+          <p class="mini">粘贴一个 B 站链接，transNote 会采集、转写并生成可阅读、可检索的笔记。</p>
+          <div class="row wrap"><a class="btn primary" href="/new" data-link>新建任务</a><a class="btn" href="/courses" data-link>浏览课程库</a></div>
+        </div>
+        <div class="card"><div class="card-head"><h2>最近状态</h2><div class="right"><a class="btn small subtle" href="/courses" data-link>全部课程</a></div></div><div class="card-body" style="display:grid;gap:2px">${recent}</div></div>`;
     }
-    const status = await api.get('/api/status');
     const failed = status.flatMap((c) => (c.failed || []).map((f) => ({ ...f, course_id: c.course_id })));
-    right.innerHTML = `<div class="card"><div class="card-head"><h2>失败项</h2><div class="right">${failed.length ? `<span class="badge danger">${failed.length}</span>` : ''}</div></div><div class="card-body">${failed.length ? `<div class="fail-list">${failed.map((f) => `<div class="fail-item"><span class="dot"></span><span class="grow">P${f.idx} ${esc(f.title)} · ${esc(f.code || f.stage || '失败')}</span><button class="btn small" data-retry="${f.course_id}:${f.idx}">重试</button></div>`).join('')}</div>` : '<div class="mini" style="padding:10px 0">没有失败项。</div>'}</div></div>
-      <div class="card"><div class="card-head"><h2>最近状态</h2></div><div class="card-body" style="display:grid;gap:8px">${status.slice(0, 6).map((c) => `<a class="course-mini" href="/courses/${encodeURIComponent(c.course_id)}" data-link style="color:inherit;padding:6px 0"><div class="info"><div class="name">${esc(c.title)}</div><div class="meta">${c.done}/${c.total} 集 · ${esc(c.updated_at || '')}</div></div>${statusBadge(c.percent >= 100 ? 'done' : c.failed?.length ? 'failed' : 'active')}</a>`).join('') || '<div class="mini">还没有课程。</div>'}</div></div>`;
+    right.innerHTML = `<div class="card"><div class="card-head"><h2>失败项</h2><div class="right">${failed.length ? `<span class="badge danger">${failed.length}</span>` : ''}</div></div><div class="card-body">${failed.length ? `<div class="fail-list">${failed.map((f) => `<div class="fail-item"><span class="dot"></span><span class="grow">P${f.idx} ${esc(f.title)} · ${esc(f.code || f.stage || '失败')}</span><button class="btn small" data-retry="${f.course_id}:${f.idx}">重试</button></div>`).join('')}</div>` : '<div class="mini" style="padding:10px 0">没有失败项。</div>'}</div></div>`;
     right.querySelectorAll('[data-retry]').forEach((b) => b.onclick = async () => {
       const [cid, idx] = b.dataset.retry.split(':');
       try { await api.post('/api/retry', { course_id: cid, idxs: [Number(idx)] }); toast('已提交重试'); } catch (e) { toast(e.message, 'error'); }

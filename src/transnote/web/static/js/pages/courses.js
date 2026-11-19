@@ -1,5 +1,5 @@
-import { api, qs } from '../api.js';
-import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, debounce } from '../ui.js';
+import { api, qs } from '../api.js?v=20261119-modern9';
+import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, debounce, thumb } from '../ui.js?v=20261119-modern9';
 
 const state = { q: '', status: 'all', sort: 'recent', page: 1, limit: 20, selected: new Set() };
 
@@ -8,17 +8,14 @@ function courseRow(c) {
   return `<tr data-id="${esc(c.course_id)}">
     <td><input type="checkbox" data-select="${esc(c.course_id)}" ${checked} aria-label="选择课程"></td>
     <td><div class="course-title-wrap">
-      ${c.cover_url ? `<img class="course-cover" src="${esc(c.cover_url)}" alt="" onerror="this.style.display='none'">` : '<div class="course-cover"></div>'}
+      ${thumb(c.title, c.cover_url, 'cover')}
       <div class="info"><a class="name" href="/courses/${encodeURIComponent(c.course_id)}" data-link title="${esc(c.title)}">${esc(c.title)}</a><div class="meta">${esc(c.up_name || '')} · ${esc(c.course_id)}</div></div>
     </div></td>
-    <td class="cell-progress"><div class="top"><span>${Number(c.percent || 0).toFixed(1)}%</span><span>${c.done}/${c.total} 集</span></div><div class="progress"><i style="width:${Math.min(100, Math.max(0, Number(c.percent || 0)))}%"></i></div></td>
-    <td class="num">${c.notes || 0}</td>
-    <td>${c.failed_count ? `<span class="badge danger">${c.failed_count}</span>` : '<span class="muted">—</span>'}</td>
-    <td>${statusBadge(c.state)}</td>
+    <td class="cell-progress"><div class="top"><span>${Number(c.percent || 0).toFixed(1)}%</span><span>${c.done}/${c.total} 集 · ${c.notes || 0} 篇</span></div><div class="progress"><i style="width:${Math.min(100, Math.max(0, Number(c.percent || 0)))}%"></i></div></td>
+    <td class="status-col"><div class="row" style="gap:6px">${statusBadge(c.state)}${c.failed_count ? `<span class="cell-fail">${c.failed_count} 失败</span>` : ''}</div></td>
     <td class="num">${fmtWhen(c.updated_at)}</td>
     <td class="actions">
       <a class="btn small" href="/courses/${encodeURIComponent(c.course_id)}" data-link>查看</a>
-      <button class="btn small subtle" data-act="export" data-id="${esc(c.course_id)}">docx</button>
       <button class="btn small danger" data-act="delete" data-id="${esc(c.course_id)}">删除</button>
     </td>
   </tr>`;
@@ -90,7 +87,7 @@ export default async function courses() {
   function render(data) {
     const allChecked = data.items.length > 0 && data.items.every((c) => state.selected.has(c.course_id));
     page.innerHTML = `
-      <div class="page-head"><div><h1>课程库</h1><div class="sub">所有处理过的合集与成品笔记。</div></div><div class="actions"><a class="btn primary" href="/new" data-link>＋ 新建任务</a></div></div>
+      <div class="page-head"><div><h1>课程库</h1><div class="sub">所有处理过的合集与成品笔记。</div></div></div>
       <div class="toolbar">
         <div class="search-wrap search"><input class="input" id="course-q" placeholder="搜索标题、UP 或 BV 号" value="${esc(state.q)}" aria-label="搜索课程"><span class="search-ico">⌕</span></div>
         <div class="row wrap" id="course-filters">
@@ -104,12 +101,12 @@ export default async function courses() {
         <button class="btn icon subtle" id="course-refresh" title="刷新">↻</button>
       </div>
       <div id="bulkbar"></div>
-      <div class="table-wrap"><table class="data">
+      <div class="table-wrap courses-wrap"><table class="data courses-table">
         <thead><tr>
           <th style="width:34px"><input type="checkbox" id="check-all" ${allChecked?'checked':''} aria-label="全选"></th>
-          <th>合集</th><th>进度</th><th class="num">笔记</th><th>失败</th><th>状态</th><th class="num">最近处理</th><th class="actions">操作</th>
+          <th>合集</th><th>进度</th><th class="status-col">状态</th><th class="num">最近处理</th><th class="actions">操作</th>
         </tr></thead>
-        <tbody>${data.items.length ? data.items.map(courseRow).join('') : `<tr><td colspan="8">${emptyState('没有匹配的课程', state.q ? '换个关键词试试。' : '先新建一个任务。', '<a class="btn primary" href="/new" data-link>新建任务</a>')}</td></tr>`}</tbody>
+        <tbody>${data.items.length ? data.items.map(courseRow).join('') : `<tr><td colspan="6">${emptyState('没有匹配的课程', state.q ? '换个关键词试试。' : '先新建一个任务。', '<a class="btn primary" href="/new" data-link>新建任务</a>')}</td></tr>`}</tbody>
       </table></div>
       <div class="pager"><span class="pageinfo">共 ${data.total} 条 · 第 ${data.page}/${data.total_pages} 页</span>
         <button class="btn small" id="prev-page" ${data.page<=1?'disabled':''}>上一页</button>
@@ -152,9 +149,6 @@ export default async function courses() {
     page.querySelectorAll('[data-act="delete"]').forEach((b) => b.addEventListener('click', () => {
       const c = data.items.find((x) => x.course_id === b.dataset.id);
       if (c) openDelete(c, load);
-    }));
-    page.querySelectorAll('[data-act="export"]').forEach((b) => b.addEventListener('click', () => {
-      window.open(`/api/export/docx?course_id=${encodeURIComponent(b.dataset.id)}`, '_blank');
     }));
   }
   return { title: '课程库', crumb: [] };

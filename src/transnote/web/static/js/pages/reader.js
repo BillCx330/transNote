@@ -1,6 +1,6 @@
-import { api } from '../api.js';
-import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js';
-import { navigate } from '../router.js';
+import { api } from '../api.js?v=20261119-modern9';
+import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261119-modern9';
+import { navigate } from '../router.js?v=20261119-modern9';
 
 const DROP_TAGS = 'script,iframe,object,embed,link,meta,form,base,style,noscript';
 
@@ -78,8 +78,10 @@ export default async function reader({ params }) {
   page.innerHTML = `
     <div class="reader-topbar">
       <a class="btn small subtle" href="/courses/${encodeURIComponent(courseId)}" data-link>← 返回合集</a>
-      <div class="title"><b>${esc(ep?.title || fm.title || `P${idx}`)}</b><span>${esc(course.title)} · P${idx}</span></div>
+      <div class="title"><b>${esc(ep?.title || fm.title || `P${idx}`)}</b><span>${esc(course.up_name || '')} · P${idx}${fm.duration ? ` · ${esc(fm.duration)}` : ''}</span></div>
       <div class="reader-search"><span class="mini">⌕</span><input id="note-search" placeholder="在笔记中查找" aria-label="在笔记中查找"></div>
+      <button class="btn small subtle" id="font-dec" title="减小字号" aria-label="减小字号">A−</button>
+      <button class="btn small subtle" id="font-inc" title="增大字号" aria-label="增大字号">A+</button>
       <a class="btn small" href="/api/note?course_id=${encodeURIComponent(courseId)}&idx=${idx}" download="p${String(idx).padStart(3, '0')}.md">下载 .md</a>
       <button class="btn small" id="reader-docx">整课 docx</button>
       <button class="btn small subtle" id="reader-rerun">重跑此集</button>
@@ -102,8 +104,6 @@ export default async function reader({ params }) {
         </div>
         <div class="meta-card"><h4>阅读</h4>
           <div class="reader-actions">
-            <button class="btn small" id="font-dec">A− 字号</button>
-            <button class="btn small" id="font-inc">A+ 字号</button>
             <button class="btn small" id="reader-immersive">沉浸阅读</button>
           </div>
         </div>
