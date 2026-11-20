@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from transnote.domain.models import Section, Segment
-from transnote.enrich.frames import agent_frame_plan
+from transnote.enrich.frames import _json_block, agent_frame_plan
 from transnote.llm.client import ToolReply
 
 
@@ -227,3 +227,10 @@ def test_grabber_respects_total_budget(tmp_path):
         raise AssertionError("应该被上限拦住")
     except Exception as e:  # FrameSkipped
         assert "上限" in str(e)
+
+
+def test_json_block_tolerates_prose_and_trailing_comma():
+    text = "收尾如下：\n{\"frames\": [{\"at_ms\": 1000, \"reason\": \"x\"},], \"skipped\": \"ok\"}\n以上。"
+    data = _json_block(text)
+    assert data["frames"][0]["at_ms"] == 1000
+    assert data["skipped"] == "ok"

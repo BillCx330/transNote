@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261120-fix6';
-import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText } from '../ui.js?v=20261120-fix6';
+import { api } from '../api.js?v=20261120-fix12';
+import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText } from '../ui.js?v=20261120-fix12';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -16,6 +16,8 @@ export default async function runs() {
   let renderedLogs = [];
   let logPinned = true;
   let currentLogs = [];
+  let tick = 0;
+  let cachedStatus = null;
 
   page.innerHTML = `<div class="page-head"><div><h1>任务</h1><div class="sub">当前任务进度、阶段日志与失败重试。</div></div></div>
     <div class="run-grid"><div class="stack" id="run-left"></div><div class="stack" id="run-right"></div></div>`;
@@ -29,7 +31,11 @@ export default async function runs() {
   function logsHtml(lines) {
     return lines.map((line) => {
       const text = cleanLogLine(line);
-      return `<div class="${/✗|error|失败|AUTH/i.test(text) ? 'err' : ''}">${esc(text)}</div>`;
+      const match = text.match(/^(\d{2}:\d{2}:\d{2})\s*(.*)$/);
+      const time = match ? match[1] : '';
+      const msg = match ? match[2].replace(/^\s+/, '') : text;
+      const err = /✗|error|失败|AUTH/i.test(text) ? ' err' : '';
+      return `<div class="log-line${err}"><span class="log-time">${time ? esc(time) : ''}</span><span class="log-msg">${esc(msg)}</span></div>`;
     }).join('');
   }
 
@@ -53,7 +59,7 @@ export default async function runs() {
       </div>
       <div class="stage-line" id="run-stages"></div>
       <div class="run-progress">
-        <div class="row between"><span class="mini">合集进度</span><span class="mini num" id="run-course-pct"></span></div>
+        <div class="row between"><span class="mini" id="run-bar-label">进度</span><span class="mini num" id="run-course-pct"></span></div>
         <div class="progress large"><i id="run-bar" style="width:0%"></i></div>
       </div>
       <div class="run-stats" id="run-stats"></div>
@@ -128,8 +134,9 @@ export default async function runs() {
     const total = ep.total ?? p.episodes_total;
     const part = String(ep.title || '').trim();
     const course = String(running.course_title || '当前任务').trim();
+    const single = Number(total || p.episodes_total || 1) <= 1;
     let epLabel = `第 ${pos} 集${total ? ` / 共 ${total} 集` : ''}`;
-    if (part && part !== course) epLabel += ` · 分P「${part}」`;
+    if (!single && part && part !== course) epLabel += ` · 分P「${part}」`;
 
     const stages = running.stages || {};
     const pills = Object.entries(STAGE_LABELS).map(([k, label]) => {
@@ -139,11 +146,17 @@ export default async function runs() {
 
     left.querySelector('#run-course').textContent = course;
     left.querySelector('#run-ep').textContent = epLabel;
-    left.querySelector('#run-stage').textContent = `${p.stage ? (STAGE_LABELS[p.stage] || p.stage) : '准备'} · 已用 ${fmtDuration(p.elapsed_s)}${p.remaining_s != null ? ` · 预计还需 ${fmtDuration(p.remaining_s)}` : ''}`;
+    const stageLabel = p.stage ? (STAGE_LABELS[p.stage] || p.stage) : '准备';
+    left.querySelector('#run-stage').textContent = `${stageLabel} · 本阶段 ${fmtDuration(p.stage_elapsed_s || 0)} · 总已用 ${fmtDuration(p.elapsed_s)}`;
     left.querySelector('#run-ep-pct').textContent = `${Number(p.episode_percent || 0).toFixed(1)}%`;
     left.querySelector('#run-stages').innerHTML = pills;
-    left.querySelector('#run-course-pct').textContent = `${Number(p.course_percent || 0).toFixed(1)}% · ${p.episodes_done || 0}/${p.episodes_total || 0} 集`;
-    left.querySelector('#run-bar').style.width = `${Math.min(100, Math.max(0, Number(p.course_percent || 0)))}%`;
+    const barPct = single ? Number(p.episode_percent || 0) : Number(p.course_percent || 0);
+    left.querySelector('#run-bar-label').textContent = single ? '本集进度' : '合集进度';
+    left.querySelector('#run-course-pct').textContent = single
+      ? `${Number(p.episode_percent || 0).toFixed(1)}%`
+      : `${Number(p.course_percent || 0).toFixed(1)}% · ${p.episodes_done || 0}/${p.episodes_total || 0} 集`;
+    left.querySelector('#run-bar').style.width = `${Math.min(100, Math.max(0, barPct))}%`;
+    left.querySelector('#run-stats').style.display = single ? 'none' : 'flex';
     left.querySelector('#run-stats').innerHTML = `<div class="item"><b>${p.episodes_done || 0}</b><span>已完成</span></div><div class="item"><b>${p.episodes_failed || 0}</b><span>失败</span></div><div class="item"><b>${p.remaining_episodes ?? '—'}</b><span>剩余集数</span></div>`;
     left.querySelector('#run-error').innerHTML = running.last_error
       ? `<div class="error-banner"><b>${esc(running.last_error.code || '错误')}</b> · ${esc(running.last_error.message || '')}<div class="mini">${esc(running.last_error.hint || '')}</div></div>`
@@ -158,14 +171,7 @@ export default async function runs() {
         <div class="info"><div class="name">${esc(c.title)}</div><div class="meta">${c.done}/${c.total} 集 · ${fmtWhen(c.updated_at)}</div></div>
         ${statusBadge(c.percent >= 100 ? 'done' : c.failed?.length ? 'failed' : 'active')}
       </a>`).join('') || '<div class="mini">还没有课程。</div>';
-    left.innerHTML = `
-      <div class="card run-empty">
-        <div class="run-empty-icon">✦</div>
-        <h3>准备好开始新的讲义</h3>
-        <p class="mini">粘贴一个 B 站链接，transNote 会采集、转写并生成可阅读、可检索的笔记。</p>
-        <div class="row wrap"><a class="btn primary" href="/new" data-link>新建任务</a><a class="btn" href="/courses" data-link>浏览课程库</a></div>
-      </div>
-      <div class="card"><div class="card-head"><h2>最近状态</h2><div class="right"><a class="btn small subtle" href="/courses" data-link>全部课程</a></div></div><div class="card-body" style="display:grid;gap:2px">${recent}</div></div>`;
+    left.innerHTML = `<div class="card"><div class="card-head"><h2>最近状态</h2><div class="right"><a class="btn small subtle" href="/courses" data-link>全部课程</a></div></div><div class="card-body" style="display:grid;gap:2px">${recent}</div></div>`;
     mode = 'idle';
   }
 
@@ -182,8 +188,16 @@ export default async function runs() {
   async function refresh() {
     let running;
     let status;
+    const withStatus = !cachedStatus || tick % 5 === 0;
+    tick += 1;
     try {
-      [running, status] = await Promise.all([api.get('/api/running'), api.get('/api/status')]);
+      if (withStatus) {
+        [running, status] = await Promise.all([api.get('/api/running'), api.get('/api/status')]);
+        cachedStatus = status;
+      } else {
+        running = await api.get('/api/running');
+        status = cachedStatus;
+      }
     } catch (e) {
       left.innerHTML = `<div class="error-banner">${esc(e.message)}</div>`;
       return;
@@ -210,7 +224,7 @@ export default async function runs() {
   }
 
   await refresh();
-  timer = setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, 2500);
+  timer = setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, 1000);
   return {
     title: '任务',
     crumb: [],

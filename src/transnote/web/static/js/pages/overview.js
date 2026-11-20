@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261120-fix6';
-import { esc, fmtWhen, fmtDuration, emptyState, thumb } from '../ui.js?v=20261120-fix6';
+import { api } from '../api.js?v=20261120-fix12';
+import { esc, fmtWhen, fmtDuration, emptyState, thumb } from '../ui.js?v=20261120-fix12';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -29,16 +29,18 @@ function activeRun(running) {
   const pct = Number(p.episode_percent || 0);
   const pos = ep.index ?? ep.idx ?? 1;
   const total = ep.total ?? p.episodes_total;
+  const single = Number(total || p.episodes_total || 1) <= 1;
+  const barPct = single ? pct : Number(p.course_percent || 0);
   const part = String(ep.title || '').trim();
   const course = String(running.course_title || '').trim();
-  const partNote = part && part !== course ? ` · 分P「${part}」` : '';
+  const partNote = !single && part && part !== course ? ` · 分P「${part}」` : '';
   return `<div class="now-copy">
     <div class="now-kicker"><span class="live-dot"></span>正在处理${p.stage ? ` · ${esc(STAGE_LABELS[p.stage] || p.stage)}` : ''}</div>
     <h2>${esc(course || part || '准备中…')}</h2>
-    <p>第 ${pos} 集${total ? ` / 共 ${total} 集` : ''}${partNote} · 已用 ${fmtDuration(p.elapsed_s)}${p.remaining_s != null ? ` · 预计还需 ${fmtDuration(p.remaining_s)}` : ''}</p>
+    <p>第 ${pos} 集${total ? ` / 共 ${total} 集` : ''}${partNote} · 已用 ${fmtDuration(p.elapsed_s)}</p>
     <div class="stage-line">${pills}</div>
-    <div class="progress large"><i style="width:${Math.min(100, Math.max(0, Number(p.course_percent || 0)))}%"></i></div>
-    <div class="now-progress-meta"><span>本集 ${pct.toFixed(1)}%</span><span>${p.episodes_done || 0}/${p.episodes_total || 0} 集${p.episodes_failed ? ` · 失败 ${p.episodes_failed}` : ''}</span></div>
+    <div class="progress large"><i style="width:${Math.min(100, Math.max(0, barPct))}%"></i></div>
+    <div class="now-progress-meta"><span>${single ? '本集' : '合集'} ${single ? pct.toFixed(1) : Number(p.course_percent || 0).toFixed(1)}%</span><span>${p.episodes_done || 0}/${p.episodes_total || 0} 集${p.episodes_failed ? ` · 失败 ${p.episodes_failed}` : ''}</span></div>
   </div>
   <div class="now-aside">
     <div class="now-value">${pct.toFixed(0)}<small>%</small></div>

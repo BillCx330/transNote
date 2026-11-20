@@ -1,15 +1,15 @@
-import { api } from './api.js?v=20261120-fix6';
-import { route, startRouter } from './router.js?v=20261120-fix6';
-import { cycleTheme, applyTheme, getTheme } from './theme.js?v=20261120-fix6';
-import { toast } from './ui.js?v=20261120-fix6';
-import overview from './pages/overview.js?v=20261120-fix6';
-import newTask from './pages/new-task.js?v=20261120-fix6';
-import runs from './pages/runs.js?v=20261120-fix6';
-import courses from './pages/courses.js?v=20261120-fix6';
-import courseDetail from './pages/course.js?v=20261120-fix6';
-import reader from './pages/reader.js?v=20261120-fix6';
-import settings from './pages/settings.js?v=20261120-fix6';
-import about from './pages/about.js?v=20261120-fix6';
+import { api } from './api.js?v=20261120-fix12';
+import { route, startRouter } from './router.js?v=20261120-fix12';
+import { cycleTheme, applyTheme, getTheme } from './theme.js?v=20261120-fix12';
+import { toast } from './ui.js?v=20261120-fix12';
+import overview from './pages/overview.js?v=20261120-fix12';
+import newTask from './pages/new-task.js?v=20261120-fix12';
+import runs from './pages/runs.js?v=20261120-fix12';
+import courses from './pages/courses.js?v=20261120-fix12';
+import courseDetail from './pages/course.js?v=20261120-fix12';
+import reader from './pages/reader.js?v=20261120-fix12';
+import settings from './pages/settings.js?v=20261120-fix12';
+import about from './pages/about.js?v=20261120-fix12';
 
 route('/', overview);
 route('/new', newTask);

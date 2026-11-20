@@ -183,7 +183,13 @@ def run_agent(
 
 
 def _brief(args: dict) -> str:
-    return ", ".join(f"{k}={v}" for k, v in args.items())
+    parts = []
+    for key, value in args.items():
+        text = str(value).replace("\n", " ")
+        if len(text) > 60:
+            text = text[:60] + "…"
+        parts.append(f"{key}={text}")
+    return ", ".join(parts)
 
 
 def _result_brief(name: str, result: str) -> str:

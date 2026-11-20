@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261120-fix6';
-import { esc, toast, debounce } from '../ui.js?v=20261120-fix6';
-import { navigate } from '../router.js?v=20261120-fix6';
+import { api } from '../api.js?v=20261120-fix12';
+import { esc, toast, debounce } from '../ui.js?v=20261120-fix12';
+import { navigate } from '../router.js?v=20261120-fix12';
 
 const state = {
   step: 1,
@@ -16,6 +16,7 @@ const state = {
   glossaryMode: 'title+subtitle',
   frames: false,
   timestamps: false,
+  emoji: false,
   force: false,
 };
 
@@ -108,9 +109,10 @@ function summary(meta, models) {
     ${reasoning ? `<div class="summary-row"><span>推理</span><b>${esc(reasoning)}</b></div>` : ''}
     <div class="summary-row"><span>课程类型</span><b>${esc(profile.label)}</b></div>
     <div class="summary-row"><span>术语表</span><b>${esc(glossary)}</b></div>
-    ${state.frames ? '<div class="summary-row"><span>按需截图</span><b>开启</b></div>' : ''}
-    ${state.timestamps ? '<div class="summary-row"><span>时间戳</span><b>开启</b></div>' : ''}
-    ${state.force ? '<div class="summary-row"><span>缓存</span><b>忽略</b></div>' : ''}
+    <div class="summary-row"><span>按需截图</span><b>${state.frames ? '开启' : '关闭'}</b></div>
+    <div class="summary-row"><span>笔记时间戳</span><b>${state.timestamps ? '开启' : '关闭'}</b></div>
+    <div class="summary-row"><span>标题表情</span><b>${state.emoji ? '开启' : '关闭'}</b></div>
+    <div class="summary-row"><span>缓存</span><b>${state.force ? '忽略重跑' : '复用已有'}</b></div>
     <button class="btn primary" id="start-task" style="width:100%;margin-top:14px" ${state.peek?.ok ? '' : 'disabled'}>开始处理</button>
     <div class="hint" style="margin-top:8px">任务开始后可在「任务」页查看日志与进度。</div>
   </div></div>`;
@@ -124,6 +126,8 @@ export default async function newTask() {
   state.preset = meta.defaults?.llm_preset || '';
   state.glossaryMode = meta.defaults?.glossary_mode || 'title+subtitle';
   state.frames = !!meta.defaults?.frames;
+  // 章节标题 emoji 默认关闭：画面摘录等标题更干净，需要的人可在选项里打开。
+  state.emoji = false;
   let models = [];
 
   async function loadModels() {
@@ -179,9 +183,10 @@ export default async function newTask() {
               <label class="field"><span>模型供应商</span><select class="select" id="nt-preset">${(meta.llm_presets||[]).map(p=>`<option value="${esc(p.key)}" ${state.preset===p.key?'selected':''}>${esc(p.label||p.key)}</option>`).join('')}</select></label>
               <label class="field"><span>模型</span><select class="select" id="nt-model"><option value="">供应商默认</option>${models.map(m=>`<option value="${esc(m.id)}" ${state.model===m.id?'selected':''}>${esc(m.name||m.id)}</option>`).join('')}</select></label>
               <label class="field"><span>自动术语表</span><select class="select" id="nt-glossary">${[['title+subtitle','标题 + 字幕'],['title','只用标题'],['subtitle','只用字幕'],['off','不用']].map(([k,l])=>`<option value="${k}" ${state.glossaryMode===k?'selected':''}>${l}</option>`).join('')}</select></label>
-              <label class="field"><span>按需截图</span><label class="row" style="margin-top:7px"><input type="checkbox" id="nt-frames" ${state.frames?'checked':''}> 让模型自己决定看画面</label></label>
-              <label class="field"><span>笔记时间戳</span><label class="row" style="margin-top:7px"><input type="checkbox" id="nt-timestamps" ${state.timestamps?'checked':''}> 文末生成时间轴</label></label>
-              <label class="field"><span>缓存</span><label class="row" style="margin-top:7px"><input type="checkbox" id="nt-force" ${state.force?'checked':''}> 忽略已有产物，全部重跑</label></label>
+              <label class="field"><span>标题表情</span><label class="check-control"><input type="checkbox" id="nt-emoji" ${state.emoji?'checked':''}><span>章节标题显示 emoji</span></label></label>
+              <label class="field"><span>按需截图</span><label class="check-control"><input type="checkbox" id="nt-frames" ${state.frames?'checked':''}><span>让模型自己决定看画面</span></label></label>
+              <label class="field"><span>笔记时间戳</span><label class="check-control"><input type="checkbox" id="nt-timestamps" ${state.timestamps?'checked':''}><span>文末生成时间轴</span></label></label>
+              <label class="field full"><span>缓存</span><label class="check-control"><input type="checkbox" id="nt-force" ${state.force?'checked':''}><span>忽略已有产物，全部重跑</span></label></label>
             </div>
             <div class="row" style="margin-top:18px"><button class="btn" id="nt-back2">上一步</button></div>
           </div>
@@ -207,6 +212,7 @@ export default async function newTask() {
     page.querySelector('#nt-preset')?.addEventListener('change', async (e) => { state.preset = e.target.value; state.model = ''; await loadModels(); paint(); });
     page.querySelector('#nt-model')?.addEventListener('change', (e) => { state.model = e.target.value; updateSummary(); });
     page.querySelector('#nt-glossary')?.addEventListener('change', (e) => { state.glossaryMode = e.target.value; updateSummary(); });
+    page.querySelector('#nt-emoji')?.addEventListener('change', (e) => { state.emoji = e.target.checked; updateSummary(); });
     page.querySelector('#nt-frames')?.addEventListener('change', (e) => { state.frames = e.target.checked; paint(); });
     page.querySelector('#nt-timestamps')?.addEventListener('change', (e) => { state.timestamps = e.target.checked; updateSummary(); });
     page.querySelector('#nt-force')?.addEventListener('change', (e) => { state.force = e.target.checked; updateSummary(); });
@@ -237,6 +243,7 @@ export default async function newTask() {
       glossary_mode: state.glossaryMode,
       frames: state.frames,
       timestamps: state.timestamps,
+      emoji: state.emoji,
       force: state.force,
       all_pages: allPages,
       limit: state.scope === 'limit' ? state.limit : null,

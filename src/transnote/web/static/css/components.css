@@ -106,9 +106,9 @@ label.field > span:first-child { font-weight: 600; }
 }
 .input::placeholder { color: var(--text-3); }
 textarea.input { min-height: 112px; resize: vertical; font-family: var(--font-mono); font-size: 12px; }
-.select { appearance: auto; }
+.select { appearance: auto; height: 40px; }
 .hint { font-size: 11px; color: var(--text-3); line-height: 1.5; }
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px var(--s-3); }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px var(--s-3); align-items: start; }
 .form-grid .full { grid-column: 1 / -1; }
 
 .chip {
@@ -325,6 +325,21 @@ table.data input[type="checkbox"] { width: 15px; height: 15px; accent-color: var
 .check-row .text { display: grid; gap: 3px; }
 .check-row .text b { font-weight: 650; }
 .check-row .text span { color: var(--text-2); font-size: 12px; }
+.check-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--stroke-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: var(--fs-13);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.check-control:hover { border-color: var(--text-3); color: var(--text); }
+.check-control input { width: 15px; height: 15px; accent-color: var(--ink); flex: 0 0 auto; }
 
 .skeleton { background: var(--surface-2); animation: pulse 1.4s ease-in-out infinite; border-radius: 6px; }
 @keyframes pulse { 50% { opacity: .5; } }

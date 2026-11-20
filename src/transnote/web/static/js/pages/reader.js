@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261120-fix6';
-import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261120-fix6';
-import { navigate } from '../router.js?v=20261120-fix6';
+import { api } from '../api.js?v=20261120-fix12';
+import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261120-fix12';
+import { navigate } from '../router.js?v=20261120-fix12';
 
 const DROP_TAGS = 'script,iframe,object,embed,link,meta,form,base,style,noscript';
 
@@ -40,6 +40,20 @@ function splitFrontmatter(md) {
   return { fm, body: md.slice(m[0].length) };
 }
 
+const HEADING_EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]+/gu;
+
+function stripHeadingEmoji(root) {
+  root.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((h) => {
+    const walker = document.createTreeWalker(h, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      const next = node.nodeValue.replace(HEADING_EMOJI, '').replace(/[ \t]{2,}/g, ' ');
+      if (next !== node.nodeValue) node.nodeValue = next;
+      node = walker.nextNode();
+    }
+  });
+}
+
 function addHeadingIds(html) {
   const t = document.createElement('template');
   t.innerHTML = html;
@@ -47,7 +61,7 @@ function addHeadingIds(html) {
   t.content.querySelectorAll('h2, h3').forEach((h, i) => {
     const id = `sec-${i + 1}`;
     h.id = id;
-    toc.push({ id, level: h.tagName === 'H2' ? 2 : 3, text: h.textContent.trim() });
+    toc.push({ id, level: h.tagName === 'H2' ? 2 : 3, text: h.textContent.replace(HEADING_EMOJI, '').replace(/\s+/g, ' ').trim() });
   });
   return { html: t.innerHTML, toc };
 }
@@ -76,16 +90,15 @@ export default async function reader({ params }) {
   const typeMap = { programming: '编程', math: '数学', language: '语言', tool: '工具', general: '通识', other: '信息型' };
   const solo = eps.length === 1 && ep?.title && ep.title.trim() !== course.title.trim();
   const displayTitle = solo ? course.title : (ep?.title || fm.title || `P${idx}`);
-  const partNote = solo ? ` · 分P「${ep.title}」` : '';
 
   page.innerHTML = `
     <div class="reader-topbar">
       <a class="btn small subtle" href="/courses/${encodeURIComponent(courseId)}" data-link>← 返回合集</a>
-      <div class="title"><b>${esc(displayTitle)}</b><span>${esc(course.up_name || '')} · P${idx}${partNote}${fm.duration ? ` · ${esc(fm.duration)}` : ''}</span></div>
+      <div class="title"><b>${esc(displayTitle)}</b><span>${esc(course.up_name || '')} · P${idx}${fm.duration ? ` · ${esc(fm.duration)}` : ''}</span></div>
       <div class="reader-search"><span class="mini">⌕</span><input id="note-search" placeholder="在笔记中查找" aria-label="在笔记中查找"></div>
       <button class="btn small subtle" id="font-dec" title="减小字号" aria-label="减小字号">A−</button>
       <button class="btn small subtle" id="font-inc" title="增大字号" aria-label="增大字号">A+</button>
-      <a class="btn small" href="/api/note?course_id=${encodeURIComponent(courseId)}&idx=${idx}" download="p${String(idx).padStart(3, '0')}.md">下载 .md</a>
+      <a class="btn small" href="/api/note?course_id=${encodeURIComponent(courseId)}&idx=${idx}&download=1" download="p${String(idx).padStart(3, '0')}.md">下载 .md</a>
       <button class="btn small" id="reader-docx">整课 docx</button>
       <button class="btn small subtle" id="reader-rerun">重跑此集</button>
       <button class="btn small danger" id="reader-delete">删除笔记</button>
@@ -121,6 +134,7 @@ export default async function reader({ params }) {
     </div>`;
 
   const paper = page.querySelector('#note-paper');
+  stripHeadingEmoji(paper);
   if (window.renderMathInElement) {
     try {
       renderMathInElement(paper, {

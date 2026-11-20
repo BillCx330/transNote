@@ -175,6 +175,14 @@ def build_course(client: BiliClient, url: str, target: Target | None = None) -> 
     if not pages:
         raise FatalError(ErrorCode.UNAVAILABLE, "该稿件没有可处理的分集")
 
+    # 单 P 稿件的 `pages[0].part` 有时会和视频标题不一致（例如视频标题
+    # 末尾是 1，分P名却写成 2）。只有一集时以视频标题为准，避免课程标题、
+    # 日志、笔记文件名和用户看到的内容互相矛盾。
+    if structure == "pages" and len(pages) == 1:
+        only_title = str(data.get("title") or "").strip()
+        if only_title:
+            pages[0].title = only_title
+
     return Course(
         id=bvid,
         source_url=url,

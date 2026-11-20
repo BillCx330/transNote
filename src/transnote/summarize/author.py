@@ -699,7 +699,9 @@ def refine(
             )
         kinds = {str(x.get("type") or "") for x in issues if isinstance(x, dict)}
         first = next((x for x in issues if isinstance(x, dict)), {})
-        detail = str(first.get("detail") or "").strip()[:60]
+        detail = str(first.get("detail") or "").strip()
+        if len(detail) > 500:
+            detail = detail[:500] + "…"
         _say(
             f"  审校第 {i} 轮：{cur} 分，{len(issues)} 条问题"
             + (f"（{'/'.join(sorted(kinds))}）" if kinds else "")

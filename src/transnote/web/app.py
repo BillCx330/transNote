@@ -21,6 +21,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import base64
+import mimetypes
+
 import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
@@ -1464,14 +1467,49 @@ def episodes(course_id: str) -> list[dict]:
     return out
 
 
+_HEADING_EMOJI = re.compile(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]+")
+_NOTE_IMAGE = re.compile(r"!\[([^\]]*)\]\((frames/[^)\s]+)\)")
+
+
+def _inline_note_frames(text: str, episode_dir: Path) -> str:
+    """下载 .md 时把 frames/*.jpg 内联成 data URI，单文件也能显示截图。"""
+    def repl(match: re.Match) -> str:
+        src = episode_dir / "frames" / Path(match.group(2)).name
+        if not src.is_file():
+            return match.group(0)
+        mime = mimetypes.guess_type(src.name)[0] or "image/jpeg"
+        payload = base64.b64encode(src.read_bytes()).decode("ascii")
+        return f"![{match.group(1)}](data:{mime};base64,{payload})"
+
+    return _NOTE_IMAGE.sub(repl, text)
+
+
+def _strip_heading_emoji(text: str) -> str:
+    """下载的 Markdown 里去掉标题上的 emoji；正文里的图标保持不动。"""
+    lines = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            line = re.sub(r"[ \t]{2,}", " ", _HEADING_EMOJI.sub("", line)).rstrip()
+        lines.append(line)
+    return "\n".join(lines)
+
+
 @app.get("/api/note", response_class=PlainTextResponse)
-def note(course_id: str, idx: int) -> str:
+def note(course_id: str, idx: int, download: bool = False) -> str:
     course_id = _safe_course_id(course_id)
     cfg = _cfg()
     p = cfg.data_dir / "courses" / course_id / "episodes" / f"p{idx:03d}" / "note.md"
     if not p.is_file():
         raise HTTPException(404, "笔记不存在")
-    return p.read_text(encoding="utf-8")
+    text = p.read_text(encoding="utf-8")
+    if not download:
+        return text
+    text = _strip_heading_emoji(_inline_note_frames(text, p.parent))
+    return PlainTextResponse(
+        text,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="p{idx:03d}.md"'},
+    )
 
 
 @app.get("/api/export/docx")

@@ -254,7 +254,7 @@ def agent_frame_plan(
             tools=tools,
             max_steps=max_steps,
             max_tool_calls=max_frames + 4,   # 读转写多给几次，取帧上限单独卡
-            max_tokens=2000,
+            max_tokens=3000,
             log=say,
         )
     except ToolsUnsupported as e:
@@ -276,7 +276,13 @@ def agent_frame_plan(
             if bucket in grabbed and bucket not in chosen:
                 chosen.append(bucket)
     except (ValueError, TypeError, KeyError, AttributeError):
-        say("  收尾 JSON 解析失败，按实际取过的帧处理")
+        # 收尾 JSON 可能被截断/夹了说明文字。只要还能读到 at_ms，
+        # 就按模型已经选过的帧继续，不必退回“全部取过”。
+        for at in (int(x) for x in re.findall(r'"at_ms"\s*:\s*(\d+)', result.text)):
+            bucket = at // gap
+            if bucket in grabbed and bucket not in chosen:
+                chosen.append(bucket)
+        say("  收尾 JSON 不完整，按已识别的帧继续" if chosen else "  收尾 JSON 解析失败，按实际取过的帧处理")
 
     # 模型取了帧但没在收尾里列出来：以"取过"为准（它当时认为需要看）
     if not chosen:
@@ -325,11 +331,46 @@ def _caption_same(a: str, b: str, *, threshold: float = 0.9) -> bool:
 
 def _json_block(text: str) -> dict:
     t = text.strip()
-    t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t, flags=re.MULTILINE)
-    start, end = t.find("{"), t.rfind("}")
-    if start < 0 or end <= start:
-        raise ValueError("没有 JSON")
-    obj = json.loads(t[start : end + 1])
-    if not isinstance(obj, dict):
-        raise ValueError("JSON 不是对象")
-    return obj
+    t = re.sub(r"```(?:json)?\s*|\s*```", "", t)
+    for obj_text in _objects(t):
+        for candidate in (obj_text, re.sub(r",\s*([}\]])", r"\1", obj_text)):
+            try:
+                obj = json.loads(candidate, strict=False)
+                if isinstance(obj, dict):
+                    return obj
+            except json.JSONDecodeError:
+                continue
+    raise ValueError("没有可解析的 JSON 对象")
+
+
+def _objects(text: str):
+    """按括号配对切出完整 JSON 对象；忽略字符串里的括号。"""
+    i = 0
+    while True:
+        start = text.find("{", i)
+        if start < 0:
+            return
+        depth = 0
+        in_str = False
+        escaped = False
+        for j in range(start, len(text)):
+            ch = text[j]
+            if in_str:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_str = False
+            elif ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    yield text[start : j + 1]
+                    i = j + 1
+                    break
+        else:
+            return

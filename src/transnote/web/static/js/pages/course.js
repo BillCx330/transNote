@@ -1,6 +1,6 @@
-import { api, qs } from '../api.js?v=20261120-fix6';
-import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, debounce, thumb } from '../ui.js?v=20261120-fix6';
-import { navigate } from '../router.js?v=20261120-fix6';
+import { api, qs } from '../api.js?v=20261120-fix12';
+import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, debounce, thumb } from '../ui.js?v=20261120-fix12';
+import { navigate } from '../router.js?v=20261120-fix12';
 
 function deleteEpisodeDialog(course, ep) {
   return `<div class="modal" role="dialog" aria-modal="true">
@@ -96,7 +96,7 @@ export default async function courseDetail({ params }) {
           ${shown.length ? shown.map((e) => {
             const solo = c.total === 1 && e.title.trim() !== c.title.trim();
             const rowTitle = solo ? c.title : e.title;
-            const rowSub = solo ? `B 站分P：${e.title}${e.has_note ? ' · 已生成讲义' : ''}` : (e.has_note ? '已生成讲义' : '');
+            const rowSub = e.has_note ? '已生成讲义' : '';
             return `<tr>
             <td class="num">${e.idx}</td>
             <td><div class="title-main"><a href="/courses/${encodeURIComponent(courseId)}/episodes/${e.idx}" data-link title="${esc(rowTitle)}">${esc(rowTitle)}</a></div>${rowSub ? `<div class="title-sub">${esc(rowSub)}</div>` : ''}</td>
