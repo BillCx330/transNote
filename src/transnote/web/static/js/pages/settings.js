@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261119-nav5';
-import { esc, toast, confirmDialog } from '../ui.js?v=20261119-nav5';
-import { getTheme, setTheme } from '../theme.js?v=20261119-nav5';
+import { api } from '../api.js?v=20261120-fix6';
+import { esc, toast, confirmDialog } from '../ui.js?v=20261120-fix6';
+import { getTheme, setTheme } from '../theme.js?v=20261120-fix6';
 
 const SECTIONS = [
   ['credentials', '凭据'],

@@ -172,6 +172,19 @@ textarea.input { min-height: 112px; resize: vertical; font-family: var(--font-mo
 [data-theme="dark"] .thumb.tone-1, [data-theme="dark"] .thumb.tone-4 { background: #232320; color: #c4c4bc; }
 [data-theme="dark"] .thumb.tone-2 { background: #1a2740; color: #a8c0ec; }
 
+.search-wrap { position: relative; }
+.search-wrap .search-ico {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-3);
+  font-size: 15px;
+  line-height: 1;
+  pointer-events: none;
+}
+.search-wrap .input { padding-left: 36px; }
+
 .table-wrap {
   overflow: auto;
   background: transparent;
@@ -304,7 +317,9 @@ table.data input[type="checkbox"] { width: 15px; height: 15px; accent-color: var
 }
 .modal-foot .btn.danger:hover { background: color-mix(in srgb, var(--danger) 88%, #000); border-color: color-mix(in srgb, var(--danger) 88%, #000); }
 
-.check-row { display: flex; align-items: flex-start; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--stroke); font-size: var(--fs-13); }
+.check-row { display: flex; align-items: flex-start; gap: 10px; padding: 14px 0; border-bottom: 1px solid var(--stroke); font-size: var(--fs-13); }
+.check-row.radio-row { border-bottom: 0; padding: 9px 0; }
+.check-row.radio-row + .check-row.radio-row { margin-top: 2px; }
 .check-row:last-child { border-bottom: 0; }
 .check-row input { width: 17px; height: 17px; margin-top: 1px; accent-color: var(--ink); flex: 0 0 auto; }
 .check-row .text { display: grid; gap: 3px; }

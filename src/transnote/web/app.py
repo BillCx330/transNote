@@ -1370,13 +1370,20 @@ def peek(url: str) -> dict:
         return {"ok": False, "error": str(e)[:120]}
     n = len(course.pages)
     from_history = None
+    selected = None
     if target.page:
-        scope = f"链接指定了第 {target.page} 集，只处理这一集"
+        selected = target.page
+        page = next((p for p in course.pages if p.page == selected), None)
+        suffix = f"「{page.title}」" if page else ""
+        scope = f"链接指定了第 {target.page} 集{suffix}，只处理这一集"
         count = 1
     elif target.cid:
         hit = [p.page for p in course.pages if p.cid == target.cid]
         if hit:
-            scope = f"链接的 cid={target.cid} 对应第 {hit[0]} 集，只处理这一集"
+            selected = hit[0]
+            page = next((p for p in course.pages if p.page == selected), None)
+            suffix = f"「{page.title}」" if page else ""
+            scope = f"链接的 cid={target.cid} 对应第 {hit[0]} 集{suffix}，只处理这一集"
             count = 1
         else:
             scope = f"⚠ 链接的 cid={target.cid} 不在分集列表中，将处理全部 {n} 集"
@@ -1386,15 +1393,21 @@ def peek(url: str) -> dict:
         cid, _ = resolve_cid_from_web(url)
         hit = [p.page for p in course.pages if cid and p.cid == cid]
         if hit:
+            selected = hit[0]
             from_history = hit[0]
-            scope = f"链接未带分集参数，从网页定位到第 {hit[0]} 集"
+            page = next((p for p in course.pages if p.page == selected), None)
+            suffix = f"「{page.title}」" if page else ""
+            scope = f"链接未带分集参数，从网页定位到第 {hit[0]} 集{suffix}"
             count = 1
         else:
             hist = client.history_for_bvid(course.bvid) if client.has_cookie else None
             hit2 = [p.page for p in course.pages if hist and p.cid == hist.get("cid")]
             if hit2:
+                selected = hit2[0]
                 from_history = hit2[0]
-                scope = f"链接未带分集参数，按你的观看历史定位到第 {hit2[0]} 集"
+                page = next((p for p in course.pages if p.page == selected), None)
+                suffix = f"「{page.title}」" if page else ""
+                scope = f"链接未带分集参数，按你的观看历史定位到第 {hit2[0]} 集{suffix}"
                 count = 1
             else:
                 scope = f"⚠ 链接未带分集参数（?p= / ?cid=），将处理全部 {n} 集"
@@ -1405,6 +1418,7 @@ def peek(url: str) -> dict:
 
     profile_key = infer_profile(course.title, [p.title for p in course.pages])
     profile = PROFILES.get(profile_key, PROFILES["general"])
+    selected_page = next((p for p in course.pages if p.page == selected), None)
     return {
         "ok": True,
         "title": course.title,
@@ -1414,6 +1428,8 @@ def peek(url: str) -> dict:
         "scope": scope,
         "count": count,
         "from_history": from_history,
+        "episode_index": selected,
+        "episode_title": selected_page.title if selected_page else None,
         "profile": profile_key,
         "profile_label": profile.label,
         "profile_asr": profile.asr_model,

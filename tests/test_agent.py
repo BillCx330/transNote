@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from transnote.llm.agent import Tool, ToolsUnsupported, run_agent
+from transnote.llm.agent import Tool, ToolsUnsupported, _result_brief, run_agent
 from transnote.llm.client import ToolReply
 
 
@@ -140,3 +140,10 @@ def test_bad_arguments_are_reported():
     res = run_agent(client, system="s", user="u", tools=[_tool(lambda x=0: "ok")])
     assert res.text == "算了"
     assert "不是合法 JSON" in client.seen[1][-1]["content"]
+
+
+def test_tool_log_does_not_dump_transcript_text():
+    transcript = "[01:28] 青春的创造始终是推动中华民族勇毅前行的磅礴力量\n[01:32] 第二行"
+    assert _result_brief("read_transcript", transcript) == "读取 43 字"
+    assert _result_brief("grab_frame", "无有效画面") == "无有效画面"
+    assert _result_brief("grab_frame", "画面为一张排名表") == "已读取画面"

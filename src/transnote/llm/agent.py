@@ -169,7 +169,7 @@ def run_agent(
                 steps.append(
                     AgentStep(name, args, not result.startswith("ERROR:"), result[:120])
                 )
-                say(f"    工具 {name}({_brief(args)}) → {result[:60]}".rstrip())
+                say(f"    工具 {name}({_brief(args)}) → {_result_brief(name, result)}".rstrip())
 
             messages.append(
                 {
@@ -184,3 +184,14 @@ def run_agent(
 
 def _brief(args: dict) -> str:
     return ", ".join(f"{k}={v}" for k, v in args.items())
+
+
+def _result_brief(name: str, result: str) -> str:
+    """日志只留可读摘要，不把转写/画面原文倒进控制台。"""
+    if result.startswith("ERROR:"):
+        return result[:80].replace("\n", " ")
+    if name == "read_transcript":
+        return f"读取 {len(result)} 字"
+    if name == "grab_frame":
+        return "无有效画面" if "无有效画面" in result else "已读取画面"
+    return result[:60].replace("\n", " ")

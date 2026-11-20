@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261119-nav5';
-import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261119-nav5';
-import { navigate } from '../router.js?v=20261119-nav5';
+import { api } from '../api.js?v=20261120-fix6';
+import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261120-fix6';
+import { navigate } from '../router.js?v=20261120-fix6';
 
 const DROP_TAGS = 'script,iframe,object,embed,link,meta,form,base,style,noscript';
 
@@ -74,11 +74,14 @@ export default async function reader({ params }) {
   }
   const withIds = addHeadingIds(html);
   const typeMap = { programming: '编程', math: '数学', language: '语言', tool: '工具', general: '通识', other: '信息型' };
+  const solo = eps.length === 1 && ep?.title && ep.title.trim() !== course.title.trim();
+  const displayTitle = solo ? course.title : (ep?.title || fm.title || `P${idx}`);
+  const partNote = solo ? ` · 分P「${ep.title}」` : '';
 
   page.innerHTML = `
     <div class="reader-topbar">
       <a class="btn small subtle" href="/courses/${encodeURIComponent(courseId)}" data-link>← 返回合集</a>
-      <div class="title"><b>${esc(ep?.title || fm.title || `P${idx}`)}</b><span>${esc(course.up_name || '')} · P${idx}${fm.duration ? ` · ${esc(fm.duration)}` : ''}</span></div>
+      <div class="title"><b>${esc(displayTitle)}</b><span>${esc(course.up_name || '')} · P${idx}${partNote}${fm.duration ? ` · ${esc(fm.duration)}` : ''}</span></div>
       <div class="reader-search"><span class="mini">⌕</span><input id="note-search" placeholder="在笔记中查找" aria-label="在笔记中查找"></div>
       <button class="btn small subtle" id="font-dec" title="减小字号" aria-label="减小字号">A−</button>
       <button class="btn small subtle" id="font-inc" title="增大字号" aria-label="增大字号">A+</button>

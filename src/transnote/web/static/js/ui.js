@@ -104,9 +104,24 @@ export async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
     toast('已复制');
-  } catch {
-    toast('复制失败，请手动选择文本', 'error');
-  }
+    return true;
+  } catch { /* fall through to a legacy copy path */ }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.cssText = 'position:fixed;left:-9999px;top:0;';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    if (ok) {
+      toast('已复制');
+      return true;
+    }
+  } catch { /* ignore */ }
+  toast('复制失败，请手动选择文本', 'error');
+  return false;
 }
 
 export function courseFolderName(title, fallback) {

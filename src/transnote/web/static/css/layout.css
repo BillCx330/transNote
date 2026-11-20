@@ -123,21 +123,6 @@
   color: var(--on-ink);
   opacity: .84;
 }
-.header-run {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  background: var(--stroke);
-}
-.header-run i {
-  display: block;
-  height: 100%;
-  width: 0;
-  background: var(--brand);
-  transition: width .4s ease;
-}
 .app-header .menu-btn { display: none; }
 
 .page {

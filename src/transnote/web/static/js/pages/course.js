@@ -1,6 +1,6 @@
-import { api, qs } from '../api.js?v=20261119-nav5';
-import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, debounce, thumb } from '../ui.js?v=20261119-nav5';
-import { navigate } from '../router.js?v=20261119-nav5';
+import { api, qs } from '../api.js?v=20261120-fix6';
+import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, debounce, thumb } from '../ui.js?v=20261120-fix6';
+import { navigate } from '../router.js?v=20261120-fix6';
 
 function deleteEpisodeDialog(course, ep) {
   return `<div class="modal" role="dialog" aria-modal="true">
@@ -93,15 +93,20 @@ export default async function courseDetail({ params }) {
           <span class="mini">${eps.length} 集</span>
         </div>
         <div class="table-wrap episodes-wrap"><table class="data episodes-table"><thead><tr><th class="num" style="width:58px">集</th><th>标题</th><th>状态</th><th>字幕</th><th class="num">时长</th><th class="num">覆盖率</th><th class="actions">操作</th></tr></thead><tbody>
-          ${shown.length ? shown.map((e) => `<tr>
+          ${shown.length ? shown.map((e) => {
+            const solo = c.total === 1 && e.title.trim() !== c.title.trim();
+            const rowTitle = solo ? c.title : e.title;
+            const rowSub = solo ? `B 站分P：${e.title}${e.has_note ? ' · 已生成讲义' : ''}` : (e.has_note ? '已生成讲义' : '');
+            return `<tr>
             <td class="num">${e.idx}</td>
-            <td><div class="title-main"><a href="/courses/${encodeURIComponent(courseId)}/episodes/${e.idx}" data-link title="${esc(e.title)}">${esc(e.title)}</a></div>${e.has_note?'<div class="title-sub">已生成讲义</div>':''}</td>
+            <td><div class="title-main"><a href="/courses/${encodeURIComponent(courseId)}/episodes/${e.idx}" data-link title="${esc(rowTitle)}">${esc(rowTitle)}</a></div>${rowSub ? `<div class="title-sub">${esc(rowSub)}</div>` : ''}</td>
             <td>${statusBadge(e.status === 'done' ? 'done' : e.status === 'failed' ? 'failed' : e.status === 'pending' ? 'pending' : 'active')}</td>
             <td><span class="mini">${esc(e.subtitle_source || '—')}</span></td>
             <td class="num">${fmtMs(e.duration_ms)}</td>
             <td class="num">${e.coverage ? `${(e.coverage*100).toFixed(0)}%` : '—'}</td>
             <td class="actions">${e.has_note?`<a class="btn small" href="/courses/${encodeURIComponent(courseId)}/episodes/${e.idx}" data-link>阅读</a>`:''}<button class="btn small subtle" data-rerun="${e.idx}">重跑</button><button class="btn small danger" data-del="${e.idx}">删除</button></td>
-          </tr>`).join('') : `<tr><td colspan="7">${emptyState('没有匹配的分集', '换个筛选条件试试。')}</td></tr>`}
+          </tr>`;
+          }).join('') : `<tr><td colspan="7">${emptyState('没有匹配的分集', '换个筛选条件试试。')}</td></tr>`}
         </tbody></table></div>
         <div class="pager"><span class="pageinfo">第 ${pageNo}/${pages} 页</span><button class="btn small" id="ep-prev" ${pageNo<=1?'disabled':''}>上一页</button><button class="btn small" id="ep-next" ${pageNo>=pages?'disabled':''}>下一页</button></div>
       ` : `<div class="card"><div class="card-body">${(c.failed||[]).length ? `<div class="fail-list">${c.failed.map((f)=>`<div class="fail-item"><div class="fail-info"><div class="fail-title">P${f.idx} ${esc(f.title)}</div><div class="fail-meta"><b class="fail-code">${esc(f.code||f.stage||'失败')}</b>${f.msg?` · ${esc(f.msg)}`:''}</div></div><button class="btn small" data-retry="${f.idx}">重试</button></div>`).join('')}</div>` : emptyState('没有失败项', '这个合集目前运行正常。')}</div></div>`}
