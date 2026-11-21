@@ -1,15 +1,15 @@
-import { api } from './api.js?v=20261121-rc8';
-import { route, startRouter } from './router.js?v=20261121-rc8';
-import { cycleTheme, applyTheme, getTheme, cycleAccent, accentLabel, applyAccent, setTheme } from './theme.js?v=20261121-rc8';
-import { toast } from './ui.js?v=20261121-rc8';
-import overview from './pages/overview.js?v=20261121-rc8';
-import newTask from './pages/new-task.js?v=20261121-rc8';
-import runs from './pages/runs.js?v=20261121-rc8';
-import courses from './pages/courses.js?v=20261121-rc8';
-import courseDetail from './pages/course.js?v=20261121-rc8';
-import reader from './pages/reader.js?v=20261121-rc8';
-import settings from './pages/settings.js?v=20261121-rc8';
-import about from './pages/about.js?v=20261121-rc8';
+import { api } from './api.js?v=20261121-rc9';
+import { route, startRouter } from './router.js?v=20261121-rc9';
+import { cycleTheme, applyTheme, getTheme, cycleAccent, accentLabel, applyAccent, setTheme } from './theme.js?v=20261121-rc9';
+import { toast } from './ui.js?v=20261121-rc9';
+import overview from './pages/overview.js?v=20261121-rc9';
+import newTask from './pages/new-task.js?v=20261121-rc9';
+import runs from './pages/runs.js?v=20261121-rc9';
+import courses from './pages/courses.js?v=20261121-rc9';
+import courseDetail from './pages/course.js?v=20261121-rc9';
+import reader from './pages/reader.js?v=20261121-rc9';
+import settings from './pages/settings.js?v=20261121-rc9';
+import about from './pages/about.js?v=20261121-rc9';
 
 route('/', overview);
 route('/new', newTask);
@@ -135,6 +135,14 @@ let polling = false;
 let tick = 0;
 let lastFailed = null;
 
+function syncNavBadgeWidth() {
+  const badge = document.getElementById('nav-failed');
+  const item = badge?.closest('.nav-item');
+  if (!item) return;
+  const extra = badge.classList.contains('hidden') ? 0 : badge.offsetWidth + 4;
+  item.style.setProperty('--nav-badge-extra', `${extra}px`);
+}
+
 async function refreshSidebar() {
   if (polling) return;
   polling = true;
@@ -157,6 +165,7 @@ async function refreshSidebar() {
       badge.title = failed ? `${failed} 个失败项待处理` : '';
       badge.setAttribute('aria-label', failed ? `${failed} 个失败项待处理` : '');
       badge.classList.toggle('hidden', !failed);
+      syncNavBadgeWidth();
       if (changed && failed) {
         pop(badge, [
           { transform: 'scale(.7)', opacity: .5 },
@@ -179,6 +188,7 @@ async function refreshSidebar() {
 function boot() {
   setupTheme();
   setupHeaderMenu();
+  syncNavBadgeWidth();
   markNav(location.pathname);
   document.addEventListener('tn:route', () => markNav(location.pathname));
   startRouter();

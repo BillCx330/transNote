@@ -160,12 +160,24 @@
   gap: 14px;
   padding: 14px 0;
   border-bottom: 1px solid var(--stroke);
-  transition: background-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
+  position: relative;
 }
-.course-mini:hover {
+.course-mini::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -8px;
+  right: -8px;
+  z-index: 0;
+  border-radius: 8px;
   background: color-mix(in srgb, var(--brand) 4%, transparent);
-  box-shadow: inset 2px 0 0 var(--brand);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-2) var(--ease);
 }
+.course-mini:hover::before { opacity: 1; }
+.course-mini > * { position: relative; z-index: 1; }
 .course-mini:last-child { border-bottom: 0; }
 .course-mini .cover { width: 44px; height: 30px; border-radius: 5px; }
 .course-mini .info { min-width: 0; }
