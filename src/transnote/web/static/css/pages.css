@@ -463,6 +463,8 @@ body.reader-immersive .page { max-width: none; padding-top: 24px; }
   display: flex;
   align-items: center;
   gap: 22px;
+  /* 页头标题短线贴在下边框上，步骤条必须让出空间，否则会压住第一步圆点。 */
+  margin-top: var(--s-5);
   margin-bottom: 28px;
 }
 .step { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12px; font-weight: 550; transition: color var(--dur-2) var(--ease); }
