@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc4';
-import { esc, toast, confirmDialog } from '../ui.js?v=20261121-rc4';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc4';
+import { api } from '../api.js?v=20261121-rc5';
+import { esc, toast, confirmDialog } from '../ui.js?v=20261121-rc5';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc5';
 
 const SECTIONS = [
   ['credentials', '凭据'],
