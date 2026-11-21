@@ -1,5 +1,5 @@
-import { api, qs } from '../api.js?v=20261121-rc3';
-import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, thumb, dismissModal, bindModal } from '../ui.js?v=20261121-rc3';
+import { api, qs } from '../api.js?v=20261121-rc4';
+import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, thumb, openDeleteScope } from '../ui.js?v=20261121-rc4';
 
 const state = { q: '', status: 'all', sort: 'recent', page: 1, limit: 20, selected: new Set() };
 
@@ -21,56 +21,19 @@ function courseRow(c) {
   </tr>`;
 }
 
-function deleteDialog(course) {
-  return `<div class="modal wide" role="dialog" aria-modal="true">
-    <div class="modal-head"><h3>删除「${esc(course.title)}」</h3><button class="modal-close" data-act="close" aria-label="关闭">×</button></div>
-    <div class="modal-body">
-      <div class="mini">删除范围默认只移除记录；产物和成品笔记可选，删除后不可恢复。</div>
-      <label class="check-row"><input type="checkbox" id="del-records" checked><span class="text"><b>移除数据库记录</b><span>课程、单集、任务与产物索引；不会动磁盘文件</span></span></label>
-      <label class="check-row"><input type="checkbox" id="del-data"><span class="text"><b>删除中间产物</b><span>data/courses/${esc(course.course_id)} 下的字幕、转写、截图与笔记</span></span></label>
-      <label class="check-row"><input type="checkbox" id="del-notes"><span class="text"><b>删除导出成品</b><span>notes/ 下的 Markdown、assets 与目录；删除后不可恢复</span></span></label>
-      <div class="mini" id="del-error" style="color:var(--danger);display:none"></div>
-    </div>
-    <div class="modal-foot"><button class="btn" data-act="close">取消</button><button class="btn danger" data-act="ok">删除</button></div>
-  </div>`;
-}
-
 async function openDelete(course, onDone) {
-  const root = document.getElementById('modal-root');
-  const wrap = document.createElement('div');
-  wrap.className = 'modal-backdrop';
-  wrap.innerHTML = deleteDialog(course);
-  root.appendChild(wrap);
-  const close = () => { unbind(); dismissModal(wrap); };
-  let unbind = () => {};
-  unbind = bindModal(wrap, close);
-  wrap.querySelectorAll('[data-act="close"]').forEach((b) => { b.onclick = close; });
-  const notes = wrap.querySelector('#del-notes');
-  wrap.querySelector('[data-act="ok"]').onclick = async () => {
-    const records = wrap.querySelector('#del-records').checked;
-    const data = wrap.querySelector('#del-data').checked;
-    const deleteNotes = notes.checked;
-    if (!records && !data && !deleteNotes) {
-      wrap.querySelector('#del-error').textContent = '至少选择一项删除范围';
-      wrap.querySelector('#del-error').style.display = 'block';
-      return;
-    }
-    const btn = wrap.querySelector('[data-act="ok"]');
-    btn.disabled = true;
-    try {
-      await api.delete(`/api/courses/${encodeURIComponent(course.course_id)}`, {
-        records, data, notes: deleteNotes,
-      });
-      close();
-      toast('已删除');
-      onDone?.();
-    } catch (e) {
-      const err = wrap.querySelector('#del-error');
-      err.textContent = e.message;
-      err.style.display = 'block';
-      btn.disabled = false;
-    }
-  };
+  const scope = await openDeleteScope({
+    title: `删除「${course.title}」`,
+    intro: '删除范围默认只移除记录；中间产物和导出成品可选，删除后不可恢复。',
+    recordsHint: '课程、单集、任务与产物索引；不会动磁盘文件',
+    dataHint: `data/courses/${course.course_id} 下的字幕、转写、截图与笔记`,
+    notesHint: 'notes/ 下的 Markdown、assets 与目录；删除后不可恢复',
+    onConfirm: (chosen) => api.delete(`/api/courses/${encodeURIComponent(course.course_id)}`, chosen),
+  });
+  if (scope) {
+    toast('已删除');
+    onDone?.();
+  }
 }
 
 export default async function courses() {

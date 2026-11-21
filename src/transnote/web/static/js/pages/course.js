@@ -1,48 +1,20 @@
-import { api, qs } from '../api.js?v=20261121-rc3';
-import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, thumb, dismissModal, bindModal } from '../ui.js?v=20261121-rc3';
-import { navigate } from '../router.js?v=20261121-rc3';
-
-function deleteEpisodeDialog(course, ep) {
-  return `<div class="modal" role="dialog" aria-modal="true">
-    <div class="modal-head"><h3>删除 P${ep.idx}「${esc(ep.title)}」</h3><button class="modal-close" data-act="close" aria-label="关闭">×</button></div>
-    <div class="modal-body">
-      <div class="mini">默认只移除这条分集记录；中间产物和导出笔记可选。</div>
-      <label class="check-row"><input type="checkbox" id="ep-records" checked><span class="text"><b>移除数据库记录</b><span>任务、产物索引与单集状态</span></span></label>
-      <label class="check-row"><input type="checkbox" id="ep-data"><span class="text"><b>删除中间产物</b><span>该集的字幕、转写、截图、note.md</span></span></label>
-      <label class="check-row"><input type="checkbox" id="ep-notes"><span class="text"><b>删除导出笔记</b><span>notes/ 中对应的 Markdown 与 assets</span></span></label>
-      <div id="ep-error" class="error-banner hidden"></div>
-    </div>
-    <div class="modal-foot"><button class="btn" data-act="close">取消</button><button class="btn danger" data-act="ok">删除</button></div>
-  </div>`;
-}
+import { api, qs } from '../api.js?v=20261121-rc4';
+import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, thumb, openDeleteScope } from '../ui.js?v=20261121-rc4';
+import { navigate } from '../router.js?v=20261121-rc4';
 
 async function openEpisodeDelete(course, ep, onDone) {
-  const root = document.getElementById('modal-root');
-  const wrap = document.createElement('div');
-  wrap.className = 'modal-backdrop';
-  wrap.innerHTML = deleteEpisodeDialog(course, ep);
-  root.appendChild(wrap);
-  const close = () => { unbind(); dismissModal(wrap); };
-  let unbind = () => {};
-  unbind = bindModal(wrap, close);
-  wrap.querySelectorAll('[data-act="close"]').forEach((b) => { b.onclick = close; });
-  wrap.querySelector('[data-act="ok"]').onclick = async () => {
-    const records = wrap.querySelector('#ep-records').checked;
-    const data = wrap.querySelector('#ep-data').checked;
-    const notes = wrap.querySelector('#ep-notes').checked;
-    const err = wrap.querySelector('#ep-error');
-    if (!records && !data && !notes) {
-      err.textContent = '至少选择一项删除范围'; err.classList.remove('hidden'); return;
-    }
-    const btn = wrap.querySelector('[data-act="ok"]');
-    btn.disabled = true;
-    try {
-      await api.delete(`/api/courses/${encodeURIComponent(course.course_id)}/episodes/${ep.idx}`, { records, data, notes });
-      close(); toast('已删除'); onDone?.();
-    } catch (e) {
-      err.textContent = e.message; err.classList.remove('hidden'); btn.disabled = false;
-    }
-  };
+  const scope = await openDeleteScope({
+    title: `删除 P${ep.idx}「${ep.title}」`,
+    intro: '默认只移除这条分集记录；中间产物和导出笔记可选，删除后不可恢复。',
+    recordsHint: '任务、产物索引与单集状态',
+    dataHint: '该集的字幕、转写、截图、note.md',
+    notesHint: 'notes/ 中对应的 Markdown 与 assets',
+    onConfirm: (chosen) => api.delete(`/api/courses/${encodeURIComponent(course.course_id)}/episodes/${ep.idx}`, chosen),
+  });
+  if (scope) {
+    toast('已删除');
+    onDone?.();
+  }
 }
 
 export default async function courseDetail({ params, query }) {
@@ -87,7 +59,7 @@ export default async function courseDetail({ params, query }) {
         <div class="info">
           <div class="meta">${Number(c.percent || 0).toFixed(1)}% 完成 · ${c.done}/${c.total} 集 · ${c.notes || 0} 份笔记${c.failed_count ? ` · <span class="bad">${c.failed_count} 个失败</span>` : ''}</div>
           <div class="detail-stats"><div class="item"><b>${c.total}</b><span>总集数</span></div><div class="item"><b>${c.done}</b><span>已完成</span></div><div class="item"><b>${c.notes}</b><span>笔记</span></div><div class="item"><b>${c.failed_count}</b><span>失败</span></div></div>
-          <div class="actions"><button class="btn primary" id="detail-continue">继续处理</button><button class="btn" id="detail-export">导出 docx</button><a class="btn" href="${esc(c.source_url)}" target="_blank" rel="noreferrer">原视频</a><button class="btn danger" id="detail-delete">移除记录</button></div>
+          <div class="actions"><button class="btn primary" id="detail-continue">继续处理</button><button class="btn" id="detail-export">导出 docx</button><a class="btn" href="${esc(c.source_url)}" target="_blank" rel="noreferrer">原视频</a><button class="btn danger" id="detail-delete">删除合集</button></div>
         </div>
       </div>
       <div class="tabs">
@@ -151,8 +123,20 @@ export default async function courseDetail({ params, query }) {
       catch (e) { toast(e.message, 'error'); }
     });
     page.querySelector('#detail-delete')?.addEventListener('click', async () => {
-      if (await confirmDialog({ title: '删除合集记录？', body: '<div class="mini">只删除数据库记录，data/ 与 notes/ 文件会保留。也可以在课程库中勾选“删除产物/成品”。</div>', confirmText: '删除记录', danger: true })) {
-        try { await api.delete(`/api/courses/${encodeURIComponent(courseId)}`, { records: true }); toast('已删除'); navigate('/courses'); }
+      const scope = await openDeleteScope({
+        title: `删除合集「${c().title}」`,
+        intro: '默认只移除数据库记录；中间产物和导出成品可选，删除后不可恢复。',
+        recordsHint: '课程、单集、任务与产物索引；不会动磁盘文件',
+        dataHint: `data/courses/${courseId} 下的全部中间产物`,
+        notesHint: 'notes/ 下该合集的 Markdown、assets 与目录',
+        onConfirm: (chosen) => api.delete(`/api/courses/${encodeURIComponent(courseId)}`, chosen),
+      });
+      if (!scope) return;
+      toast('已删除');
+      if (scope.records) {
+        navigate('/courses');
+      } else {
+        try { data = await api.get(`/api/courses/${encodeURIComponent(courseId)}`); render(); }
         catch (e) { toast(e.message, 'error'); }
       }
     });
@@ -179,22 +163,20 @@ export default async function courseDetail({ params, query }) {
     });
     page.querySelectorAll('[data-delete-fail]').forEach((b) => b.onclick = async () => {
       const idx = Number(b.dataset.deleteFail);
-      if (!await confirmDialog({
+      const scope = await openDeleteScope({
         title: `删除失败项 P${idx}？`,
-        body: '<div class="mini">只移除该集的数据库记录，data/ 中间产物与 notes/ 成品会保留。再次运行链接时可以重新创建。</div>',
-        confirmText: '删除记录',
-        danger: true,
-      })) return;
-      b.disabled = true;
+        intro: '默认只移除该集记录；中间产物和导出成品可选，删除后不可恢复。',
+        recordsHint: '单集状态、任务与产物索引',
+        dataHint: '该集的字幕、转写、截图与 note.md',
+        notesHint: 'notes/ 中对应的 Markdown 与 assets',
+        onConfirm: (chosen) => api.delete(`/api/courses/${encodeURIComponent(courseId)}/episodes/${idx}`, chosen),
+      });
+      if (!scope) return;
+      toast('已删除');
       try {
-        await api.delete(`/api/courses/${encodeURIComponent(courseId)}/episodes/${idx}`, { records: true });
         data = await api.get(`/api/courses/${encodeURIComponent(courseId)}`);
-        toast('已删除失败记录');
         render();
-      } catch (e) {
-        toast(e.message, 'error');
-        b.disabled = false;
-      }
+      } catch (e) { toast(e.message, 'error'); }
     });
     page.querySelectorAll('[data-retry]').forEach((b) => b.onclick = async () => {
       try { await api.post('/api/retry', { course_id: courseId, idxs: [Number(b.dataset.retry)] }); toast('已提交重试'); navigate('/runs'); }

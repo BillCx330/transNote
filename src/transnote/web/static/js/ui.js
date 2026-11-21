@@ -105,6 +105,79 @@ export function bindModal(wrap, close) {
   };
 }
 
+export function openDeleteScope({
+  title,
+  intro = '默认只移除数据库记录；中间产物和导出成品可选。',
+  recordsLabel = '移除数据库记录',
+  recordsHint = '课程、单集、任务与产物索引；不会动磁盘文件',
+  dataLabel = '删除中间产物',
+  dataHint = 'data/ 下对应的字幕、转写、截图与笔记',
+  notesLabel = '删除导出成品',
+  notesHint = 'notes/ 下对应的 Markdown、assets 与目录；删除后不可恢复',
+  confirmText = '删除',
+  onConfirm,
+}) {
+  return new Promise((resolve) => {
+    const root = document.getElementById('modal-root');
+    const wrap = document.createElement('div');
+    wrap.className = 'modal-backdrop';
+    wrap.innerHTML = `
+      <div class="modal wide" role="dialog" aria-modal="true">
+        <div class="modal-head"><h3>${esc(title)}</h3><button class="modal-close" data-act="close" aria-label="关闭">×</button></div>
+        <div class="modal-body">
+          <div class="mini">${esc(intro)}</div>
+          <label class="check-row"><input type="checkbox" id="scope-records" checked><span class="text"><b>${esc(recordsLabel)}</b><span>${esc(recordsHint)}</span></span></label>
+          <label class="check-row"><input type="checkbox" id="scope-data"><span class="text"><b>${esc(dataLabel)}</b><span>${esc(dataHint)}</span></span></label>
+          <label class="check-row"><input type="checkbox" id="scope-notes"><span class="text"><b>${esc(notesLabel)}</b><span>${esc(notesHint)}</span></span></label>
+          <div id="scope-error" class="error-banner hidden"></div>
+        </div>
+        <div class="modal-foot"><button class="btn" data-act="close">取消</button><button class="btn danger" data-act="ok">${esc(confirmText)}</button></div>
+      </div>`;
+    let busy = false;
+    let settled = false;
+    const settle = (value) => {
+      if (settled) return;
+      settled = true;
+      unbind();
+      dismissModal(wrap);
+      resolve(value);
+    };
+    const close = () => { if (!busy) settle(null); };
+    let unbind = () => {};
+    unbind = bindModal(wrap, close);
+    wrap.querySelectorAll('[data-act="close"]').forEach((b) => { b.onclick = close; });
+    const ok = wrap.querySelector('[data-act="ok"]');
+    ok.onclick = async () => {
+      if (busy) return;
+      const scope = {
+        records: wrap.querySelector('#scope-records').checked,
+        data: wrap.querySelector('#scope-data').checked,
+        notes: wrap.querySelector('#scope-notes').checked,
+      };
+      const err = wrap.querySelector('#scope-error');
+      if (!scope.records && !scope.data && !scope.notes) {
+        err.textContent = '至少选择一项删除范围';
+        err.classList.remove('hidden');
+        return;
+      }
+      err.classList.add('hidden');
+      busy = true;
+      ok.disabled = true;
+      try {
+        await onConfirm(scope);
+        settle(scope);
+      } catch (e) {
+        busy = false;
+        ok.disabled = false;
+        err.textContent = e.message;
+        err.classList.remove('hidden');
+      }
+    };
+    root.appendChild(wrap);
+    wrap.querySelector('#scope-records')?.focus();
+  });
+}
+
 export function confirmDialog({ title, body = '', confirmText = '确定', cancelText = '取消', danger = false }) {
   return new Promise((resolve) => {
     const root = document.getElementById('modal-root');

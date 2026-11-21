@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261121-rc3';
-import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText, confirmDialog } from '../ui.js?v=20261121-rc3';
+import { api } from '../api.js?v=20261121-rc4';
+import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText, confirmDialog, openDeleteScope } from '../ui.js?v=20261121-rc4';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -196,22 +196,18 @@ export default async function runs() {
     right.querySelectorAll('[data-delete-fail]').forEach((b) => {
       b.onclick = async () => {
         const [cid, idx] = b.dataset.deleteFail.split(':');
-        if (!await confirmDialog({
+        const scope = await openDeleteScope({
           title: `删除失败项 P${idx}？`,
-          body: '<div class="mini">只移除该集的数据库记录，data/ 中间产物和 notes/ 成品会保留。再次运行链接时可以重新创建。</div>',
-          confirmText: '删除记录',
-          danger: true,
-        })) return;
-        b.disabled = true;
-        try {
-          await api.delete(`/api/courses/${encodeURIComponent(cid)}/episodes/${idx}`, { records: true });
-          toast('已删除失败记录');
-          cachedStatus = null;
-          await refresh();
-        } catch (e) {
-          toast(e.message, 'error');
-          b.disabled = false;
-        }
+          intro: '默认只移除该集记录；中间产物和导出成品可选，删除后不可恢复。',
+          recordsHint: '单集状态、任务与产物索引',
+          dataHint: '该集的字幕、转写、截图与 note.md',
+          notesHint: 'notes/ 中对应的 Markdown 与 assets',
+          onConfirm: (chosen) => api.delete(`/api/courses/${encodeURIComponent(cid)}/episodes/${idx}`, chosen),
+        });
+        if (!scope) return;
+        toast('已删除');
+        cachedStatus = null;
+        await refresh();
       };
     });
   }
