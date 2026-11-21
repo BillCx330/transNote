@@ -100,3 +100,38 @@ def test_missing_image_does_not_break_export(tmp_path: Path) -> None:
     out = tmp_path / "x.docx"
     markdown_to_docx(md, out, base_dir=tmp_path)
     assert out.is_file() and out.stat().st_size > 0
+
+
+def test_docx_headings_use_neutral_ink_not_word_theme_colors(tmp_path: Path) -> None:
+    """Word 内置标题默认带蓝色主题色；导出应保持中性墨色，标题边框也改为灰色。"""
+    out = tmp_path / "neutral.docx"
+    merge_to_docx(
+        [("第一讲", "# H1\n\n## H2\n\n### H3\n\n正文。\n")],
+        out,
+        course_title="测试课程",
+    )
+
+    from docx import Document
+    from docx.oxml.ns import qn
+    from docx.shared import RGBColor
+
+    doc = Document(out)
+    ink = RGBColor(0x1C, 0x1C, 0x1E)
+    for name in ("Title", "Heading 1", "Heading 2", "Heading 3", "Heading 4"):
+        style = doc.styles[name]
+        assert style.font.color.rgb == ink
+        rPr = style.element.find(qn("w:rPr"))
+        color = rPr.find(qn("w:color"))
+        assert color is not None
+        assert qn("w:themeColor") not in color.attrib
+
+    for p in doc.paragraphs:
+        if p.style.name in {"Title", "Heading 1", "Heading 2", "Heading 3"}:
+            for run in p.runs:
+                assert run.font.color.rgb == ink
+
+    title = doc.styles["Title"]
+    pPr = title.element.find(qn("w:pPr"))
+    bottom = pPr.find(qn("w:pBdr")).find(qn("w:bottom"))
+    assert bottom.get(qn("w:color")) == "D9D7CF"
+    assert qn("w:themeColor") not in bottom.attrib

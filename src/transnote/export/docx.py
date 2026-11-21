@@ -14,6 +14,7 @@ _INLINE = re.compile(r"(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*|\[[^\]]+\]\([^)]+\)|!\[[
 _FENCE = re.compile(r"^\s*```(\w*)\s*$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _TABLE_SEP = re.compile(r"^\s*\|?[\s:|-]+\|[\s:|-]*$")
+_HEADING_RGB = (0x1C, 0x1C, 0x1E)
 
 
 def _require_docx():
@@ -25,6 +26,58 @@ def _require_docx():
         raise RuntimeError(
             "缺少 python-docx：请运行 pip install -e '.[docx]' 或 pip install python-docx"
         ) from e
+
+
+def _neutralize_heading_styles(doc) -> None:
+    """Word 内置标题默认是蓝色 Accent 主题色，和讲义的黑白正文不搭。
+
+    这里统一改成接近正文的墨色；课程 Title 的底边保留，但改为中性灰，
+    不使用页面强调色，避免导出后在 Word 里出现不合时宜的彩色标题。
+    """
+    from docx.oxml.ns import qn
+    from docx.shared import RGBColor
+
+    ink = RGBColor(*_HEADING_RGB)
+    for name in ("Title", "Heading 1", "Heading 2", "Heading 3", "Heading 4"):
+        try:
+            style = doc.styles[name]
+        except KeyError:
+            continue
+        style.font.color.rgb = ink
+        rPr = style.element.find(qn("w:rPr"))
+        color = rPr.find(qn("w:color")) if rPr is not None else None
+        if color is not None:
+            for attr in ("w:themeColor", "w:themeTint", "w:themeShade"):
+                color.attrib.pop(qn(attr), None)
+        if name == "Title":
+            pPr = style.element.find(qn("w:pPr"))
+            pBdr = pPr.find(qn("w:pBdr")) if pPr is not None else None
+            if pBdr is not None:
+                for bottom in pBdr.findall(qn("w:bottom")):
+                    bottom.set(qn("w:color"), "D9D7CF")
+                    for attr in ("w:themeColor", "w:themeTint", "w:themeShade"):
+                        bottom.attrib.pop(qn(attr), None)
+    # 标题的字符链接样式也去掉蓝色主题色，用户手工套用标题样式时仍保持中性。
+    for name in ("Title Char", "Heading 1 Char", "Heading 2 Char", "Heading 3 Char", "Heading 4 Char"):
+        try:
+            style = doc.styles[name]
+        except KeyError:
+            continue
+        style.font.color.rgb = ink
+        rPr = style.element.find(qn("w:rPr"))
+        color = rPr.find(qn("w:color")) if rPr is not None else None
+        if color is not None:
+            for attr in ("w:themeColor", "w:themeTint", "w:themeShade"):
+                color.attrib.pop(qn(attr), None)
+
+
+def _add_heading(doc, text: str, level: int):
+    from docx.shared import RGBColor
+
+    p = doc.add_heading(text, level=level)
+    for run in p.runs:
+        run.font.color.rgb = RGBColor(*_HEADING_RGB)
+    return p
 
 
 def _set_cell_text(cell, text: str, bold: bool = False) -> None:
@@ -104,6 +157,7 @@ def markdown_to_docx(md: str, out: Path, *, document=None, base_dir: Path | None
     normal = doc.styles["Normal"]
     normal.font.name = "Microsoft YaHei"
     normal.font.size = Pt(10.5)
+    _neutralize_heading_styles(doc)
     try:
         from docx.oxml.ns import qn
 
@@ -164,7 +218,7 @@ def markdown_to_docx(md: str, out: Path, *, document=None, base_dir: Path | None
         if m:
             flush()
             level = min(4, len(m.group(1)))
-            doc.add_heading(m.group(2).strip(), level=level)
+            _add_heading(doc, m.group(2).strip(), level=level)
             i += 1
             continue
 
@@ -233,8 +287,9 @@ def merge_to_docx(items: list[tuple[str, str]], out: Path, *, course_title: str 
     """把一个课程的多个单集合成一份 docx，单集之间分页。"""
     Document = _require_docx()
     doc = Document()
+    _neutralize_heading_styles(doc)
     if course_title:
-        doc.add_heading(course_title, level=0)
+        _add_heading(doc, course_title, level=0)
     for n, item in enumerate(items):
         # 单集标题以前被丢掉了：合并后的 docx 只有分页符，翻到中间不知道是哪一讲
         title, md, *rest = item
@@ -242,7 +297,7 @@ def merge_to_docx(items: list[tuple[str, str]], out: Path, *, course_title: str 
         if n:
             doc.add_page_break()
         if title:
-            doc.add_heading(str(title), level=1)
+            _add_heading(doc, str(title), level=1)
         markdown_to_docx(md, out, document=doc, base_dir=base)
     out.parent.mkdir(parents=True, exist_ok=True)
     doc.save(out)
