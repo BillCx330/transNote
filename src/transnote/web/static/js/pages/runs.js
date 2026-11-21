@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261121-rc1';
-import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText, confirmDialog } from '../ui.js?v=20261121-rc1';
+import { api } from '../api.js?v=20261121-rc3';
+import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText, confirmDialog } from '../ui.js?v=20261121-rc3';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -18,6 +18,7 @@ export default async function runs() {
   let currentLogs = [];
   let tick = 0;
   let cachedStatus = null;
+  let refreshSeq = 0;
 
   page.innerHTML = `<div class="page-head"><div><h1>任务</h1><div class="sub">当前任务进度、阶段日志与失败重试。</div></div></div>
     <div class="run-grid"><div class="stack" id="run-left"></div><div class="stack" id="run-right"></div></div>`;
@@ -185,16 +186,38 @@ export default async function runs() {
   }
 
   function failedList(failed) {
-    right.innerHTML = `<div class="card"><div class="card-head"><h2>失败项</h2><div class="right">${failed.length ? `<span class="badge">${failed.length}</span>` : ''}</div></div><div class="card-body">${failed.length ? `<div class="fail-list">${failed.map((f) => `<div class="fail-item"><div class="fail-info"><div class="fail-title">P${f.idx} ${esc(f.title)}</div><div class="fail-meta"><b class="fail-code">${esc(f.code || f.stage || '失败')}</b></div></div><button class="btn small" data-retry="${f.course_id}:${f.idx}">重试</button></div>`).join('')}</div>` : '<div class="mini" style="padding:10px 0">没有失败项。</div>'}</div></div>`;
+    right.innerHTML = `<div class="card"><div class="card-head"><h2>失败项</h2><div class="right">${failed.length ? `<span class="badge">${failed.length}</span>` : ''}</div></div><div class="card-body">${failed.length ? `<div class="fail-list">${failed.map((f) => `<div class="fail-item"><div class="fail-info"><div class="fail-title">P${f.idx} ${esc(f.title)}</div><div class="fail-meta"><b class="fail-code">${esc(f.code || f.stage || '失败')}</b></div></div><div class="fail-actions"><button class="btn small" data-retry="${f.course_id}:${f.idx}">重试</button><button class="btn small danger" data-delete-fail="${f.course_id}:${f.idx}">删除</button></div></div>`).join('')}</div>` : '<div class="mini" style="padding:10px 0">没有失败项。</div>'}</div></div>`;
     right.querySelectorAll('[data-retry]').forEach((b) => {
       b.onclick = async () => {
         const [cid, idx] = b.dataset.retry.split(':');
         try { await api.post('/api/retry', { course_id: cid, idxs: [Number(idx)] }); toast('已提交重试'); } catch (e) { toast(e.message, 'error'); }
       };
     });
+    right.querySelectorAll('[data-delete-fail]').forEach((b) => {
+      b.onclick = async () => {
+        const [cid, idx] = b.dataset.deleteFail.split(':');
+        if (!await confirmDialog({
+          title: `删除失败项 P${idx}？`,
+          body: '<div class="mini">只移除该集的数据库记录，data/ 中间产物和 notes/ 成品会保留。再次运行链接时可以重新创建。</div>',
+          confirmText: '删除记录',
+          danger: true,
+        })) return;
+        b.disabled = true;
+        try {
+          await api.delete(`/api/courses/${encodeURIComponent(cid)}/episodes/${idx}`, { records: true });
+          toast('已删除失败记录');
+          cachedStatus = null;
+          await refresh();
+        } catch (e) {
+          toast(e.message, 'error');
+          b.disabled = false;
+        }
+      };
+    });
   }
 
   async function refresh() {
+    const seq = ++refreshSeq;
     let running;
     let status;
     const withStatus = !cachedStatus || tick % 5 === 0;
@@ -202,15 +225,18 @@ export default async function runs() {
     try {
       if (withStatus) {
         [running, status] = await Promise.all([api.get('/api/running'), api.get('/api/status')]);
-        cachedStatus = status;
       } else {
         running = await api.get('/api/running');
         status = cachedStatus;
       }
     } catch (e) {
+      if (seq !== refreshSeq) return;
+      mode = '';
       left.innerHTML = `<div class="error-banner">${esc(e.message)}</div>`;
       return;
     }
+    if (seq !== refreshSeq) return;
+    if (withStatus) cachedStatus = status;
 
     if (running.running) {
       updateRunning(running);

@@ -1,6 +1,6 @@
-import { api, qs } from '../api.js?v=20261121-rc1';
-import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, thumb, dismissModal, bindModal } from '../ui.js?v=20261121-rc1';
-import { navigate } from '../router.js?v=20261121-rc1';
+import { api, qs } from '../api.js?v=20261121-rc3';
+import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, thumb, dismissModal, bindModal } from '../ui.js?v=20261121-rc3';
+import { navigate } from '../router.js?v=20261121-rc3';
 
 function deleteEpisodeDialog(course, ep) {
   return `<div class="modal" role="dialog" aria-modal="true">
@@ -45,16 +45,17 @@ async function openEpisodeDelete(course, ep, onDone) {
   };
 }
 
-export default async function courseDetail({ params }) {
+export default async function courseDetail({ params, query }) {
   const page = document.getElementById('page');
   const courseId = params.id;
   let data = await api.get(`/api/courses/${encodeURIComponent(courseId)}`);
+  if (!page.isConnected) return null;
   let filter = 'all';
   let q = '';
   let pageNo = 1;
   let searchTimer = null;
   const limit = 50;
-  let tab = 'episodes';
+  let tab = query.get('tab') === 'failed' ? 'failed' : 'episodes';
 
   function filtered() {
     let eps = data.episodes || [];
@@ -86,7 +87,7 @@ export default async function courseDetail({ params }) {
         <div class="info">
           <div class="meta">${Number(c.percent || 0).toFixed(1)}% 完成 · ${c.done}/${c.total} 集 · ${c.notes || 0} 份笔记${c.failed_count ? ` · <span class="bad">${c.failed_count} 个失败</span>` : ''}</div>
           <div class="detail-stats"><div class="item"><b>${c.total}</b><span>总集数</span></div><div class="item"><b>${c.done}</b><span>已完成</span></div><div class="item"><b>${c.notes}</b><span>笔记</span></div><div class="item"><b>${c.failed_count}</b><span>失败</span></div></div>
-          <div class="actions"><button class="btn primary" id="detail-continue">继续处理</button><button class="btn" id="detail-export">导出 docx</button><a class="btn" href="${esc(c.source_url)}" target="_blank" rel="noreferrer">原视频</a><button class="btn danger" id="detail-delete">删除合集</button></div>
+          <div class="actions"><button class="btn primary" id="detail-continue">继续处理</button><button class="btn" id="detail-export">导出 docx</button><a class="btn" href="${esc(c.source_url)}" target="_blank" rel="noreferrer">原视频</a><button class="btn danger" id="detail-delete">移除记录</button></div>
         </div>
       </div>
       <div class="tabs">
@@ -116,7 +117,7 @@ export default async function courseDetail({ params }) {
           }).join('') : `<tr><td colspan="7">${emptyState('没有匹配的分集', '换个筛选条件试试。')}</td></tr>`}
         </tbody></table></div>
         <div class="pager"><span class="pageinfo">第 ${pageNo}/${pages} 页</span><button class="btn small" id="ep-prev" ${pageNo<=1?'disabled':''}>上一页</button><button class="btn small" id="ep-next" ${pageNo>=pages?'disabled':''}>下一页</button></div>
-      ` : `<div class="card"><div class="card-body">${(c.failed||[]).length ? `<div class="fail-list">${c.failed.map((f)=>`<div class="fail-item"><div class="fail-info"><div class="fail-title">P${f.idx} ${esc(f.title)}</div><div class="fail-meta"><b class="fail-code">${esc(f.code||f.stage||'失败')}</b>${f.msg?` · ${esc(f.msg)}`:''}</div></div><button class="btn small" data-retry="${f.idx}">重试</button></div>`).join('')}</div>` : emptyState('没有失败项', '这个合集目前运行正常。')}</div></div>`}
+      ` : `<div class="card"><div class="card-body">${(c.failed||[]).length ? `<div class="fail-list">${c.failed.map((f)=>`<div class="fail-item"><div class="fail-info"><div class="fail-title">P${f.idx} ${esc(f.title)}</div><div class="fail-meta"><b class="fail-code">${esc(f.code||f.stage||'失败')}</b>${f.msg?` · ${esc(f.msg)}`:''}</div></div><div class="fail-actions"><button class="btn small" data-retry="${f.idx}">重试</button><button class="btn small danger" data-delete-fail="${f.idx}">删除</button></div></div>`).join('')}</div>` : emptyState('没有失败项', '这个合集目前运行正常。')}</div></div>`}
     `;
     wire();
     if (keepSearch) {
@@ -129,7 +130,12 @@ export default async function courseDetail({ params }) {
   }
 
   function wire() {
-    page.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { tab = b.dataset.tab; render(); });
+    page.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => {
+      tab = b.dataset.tab;
+      history.replaceState({}, '', `/courses/${encodeURIComponent(courseId)}${tab === 'failed' ? '?tab=failed' : ''}`);
+      render();
+      page.querySelector(`.tab[data-tab="${tab}"]`)?.focus({ preventScroll: true });
+    });
     page.querySelector('#ep-q')?.addEventListener('input', (e) => {
       q = e.target.value;
       pageNo = 1;
@@ -162,8 +168,33 @@ export default async function courseDetail({ params }) {
     page.querySelectorAll('[data-rerun]').forEach((b) => b.onclick = async () => {
       const ep = data.episodes.find((x) => String(x.idx) === b.dataset.rerun);
       if (!ep) return;
+      if (!await confirmDialog({
+        title: `重跑第 ${ep.idx} 集？`,
+        body: '<div class="mini">会忽略缓存重新采集、转写和生成，耗时与费用都会增加。</div>',
+        confirmText: '重跑',
+        danger: true,
+      })) return;
       try { await api.post('/api/grab', { url: ep.page_url, all_pages: false, force: true, quality: 'balanced', course_profile: 'auto' }); toast('已开始重跑'); navigate('/runs'); }
       catch (e) { toast(e.message, 'error'); }
+    });
+    page.querySelectorAll('[data-delete-fail]').forEach((b) => b.onclick = async () => {
+      const idx = Number(b.dataset.deleteFail);
+      if (!await confirmDialog({
+        title: `删除失败项 P${idx}？`,
+        body: '<div class="mini">只移除该集的数据库记录，data/ 中间产物与 notes/ 成品会保留。再次运行链接时可以重新创建。</div>',
+        confirmText: '删除记录',
+        danger: true,
+      })) return;
+      b.disabled = true;
+      try {
+        await api.delete(`/api/courses/${encodeURIComponent(courseId)}/episodes/${idx}`, { records: true });
+        data = await api.get(`/api/courses/${encodeURIComponent(courseId)}`);
+        toast('已删除失败记录');
+        render();
+      } catch (e) {
+        toast(e.message, 'error');
+        b.disabled = false;
+      }
     });
     page.querySelectorAll('[data-retry]').forEach((b) => b.onclick = async () => {
       try { await api.post('/api/retry', { course_id: courseId, idxs: [Number(b.dataset.retry)] }); toast('已提交重试'); navigate('/runs'); }

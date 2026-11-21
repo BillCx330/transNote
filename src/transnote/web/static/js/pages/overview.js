@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261121-rc1';
-import { esc, fmtWhen, fmtDuration, emptyState, thumb, toast } from '../ui.js?v=20261121-rc1';
+import { api } from '../api.js?v=20261121-rc3';
+import { esc, fmtWhen, fmtDuration, emptyState, thumb, toast } from '../ui.js?v=20261121-rc3';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -64,7 +64,7 @@ function recentCourses(items) {
 function failureList(items) {
   if (!items?.length) return '<div class="mini" style="padding:14px 0">没有失败项。</div>';
   return `<div class="fail-list">${items.map((f) => `
-    <div class="fail-item"><div class="fail-info"><div class="fail-title">P${f.idx} ${esc(f.title || '')}</div><div class="fail-meta"><b class="fail-code">${esc(f.code || f.stage || '失败')}</b></div></div><a class="btn small subtle" href="/courses/${encodeURIComponent(f.course_id)}" data-link>查看</a></div>`).join('')}</div>`;
+    <div class="fail-item"><div class="fail-info"><div class="fail-title">P${f.idx} ${esc(f.title || '')}</div><div class="fail-meta"><b class="fail-code">${esc(f.code || f.stage || '失败')}</b></div></div><a class="btn small subtle" href="/courses/${encodeURIComponent(f.course_id)}?tab=failed" data-link>查看</a></div>`).join('')}</div>`;
 }
 
 export default async function overview() {

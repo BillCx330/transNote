@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc1';
-import { esc, toast, confirmDialog } from '../ui.js?v=20261121-rc1';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc1';
+import { api } from '../api.js?v=20261121-rc3';
+import { esc, toast, confirmDialog } from '../ui.js?v=20261121-rc3';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc3';
 
 const SECTIONS = [
   ['credentials', '凭据'],
@@ -33,6 +33,7 @@ export default async function settings({ query }) {
       section = b.dataset.section;
       history.replaceState({}, '', `/settings?tab=${section}`);
       render({ animate: true });
+      page.querySelector(`[data-section="${section}"]`)?.focus({ preventScroll: true });
     });
     wire();
     if (animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {

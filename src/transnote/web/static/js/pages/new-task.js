@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc1';
-import { esc, toast } from '../ui.js?v=20261121-rc1';
-import { navigate } from '../router.js?v=20261121-rc1';
+import { api } from '../api.js?v=20261121-rc3';
+import { esc, toast } from '../ui.js?v=20261121-rc3';
+import { navigate } from '../router.js?v=20261121-rc3';
 
 const state = {
   step: 1,
@@ -253,7 +253,7 @@ export default async function newTask() {
     page.querySelector('#nt-next')?.addEventListener('click', () => { state.step = 2; paint(); });
     page.querySelectorAll('input[name="scope"]').forEach((r) => r.addEventListener('change', () => { state.scope = r.value; paint(); }));
     page.querySelector('#nt-limit')?.addEventListener('change', (e) => { state.limit = Math.max(1, +e.target.value || 1); paint(); });
-    page.querySelector('#nt-p')?.addEventListener('input', (e) => { state.p = e.target.value; });
+    page.querySelector('#nt-p')?.addEventListener('input', (e) => { state.p = e.target.value; updateSummary(); });
     page.querySelector('#nt-back')?.addEventListener('click', () => { state.step = 1; paint(); });
     page.querySelector('#nt-next2')?.addEventListener('click', () => { state.step = 3; paint(); });
     page.querySelector('#nt-back2')?.addEventListener('click', () => { state.step = 2; paint(); });

@@ -6,6 +6,7 @@ retry / export / models / serve。图形界面在 `serve`（本地 Web，见 web
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -58,6 +59,10 @@ def serve(
 ) -> None:
     """启动本地 Web 界面（Ctrl+C 退出）。"""
     cfg = _load(config)
+    if config is not None:
+        # Web 应用自己通过 config_path() 读取配置；把 CLI 指定的路径固定下来，
+        # 否则 --config 只影响 serve 自己，接口仍会读写默认 config.yaml。
+        os.environ["TRANSNOTE_CONFIG"] = str(Path(config).resolve())
     try:
         import uvicorn
 

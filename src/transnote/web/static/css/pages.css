@@ -190,6 +190,7 @@
 .fail-item .fail-title { font-size: 12.5px; font-weight: 550; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fail-item .fail-meta { font-size: 10.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fail-item .fail-code { color: var(--danger); font-weight: 600; letter-spacing: .01em; }
+.fail-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .fail-item .btn { flex: 0 0 auto; }
 
 .env-line {
