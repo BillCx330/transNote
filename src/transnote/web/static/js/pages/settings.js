@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc5';
-import { esc, toast, confirmDialog } from '../ui.js?v=20261121-rc5';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc5';
+import { api } from '../api.js?v=20261121-rc8';
+import { esc, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc8';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc8';
 
 const SECTIONS = [
   ['credentials', '凭据'],
@@ -36,6 +36,7 @@ export default async function settings({ query }) {
       page.querySelector(`[data-section="${section}"]`)?.focus({ preventScroll: true });
     });
     wire();
+    enhanceSelects(page);
     if (animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       page.querySelector('#settings-body')?.animate(
         [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }],

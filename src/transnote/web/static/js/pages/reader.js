@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc5';
-import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc5';
-import { navigate } from '../router.js?v=20261121-rc5';
+import { api } from '../api.js?v=20261121-rc8';
+import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc8';
+import { navigate } from '../router.js?v=20261121-rc8';
 
 const DROP_TAGS = 'script,iframe,object,embed,link,meta,form,base,style,noscript';
 

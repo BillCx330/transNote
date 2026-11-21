@@ -1,5 +1,5 @@
-import { api, qs } from '../api.js?v=20261121-rc5';
-import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, thumb, openDeleteScope } from '../ui.js?v=20261121-rc5';
+import { api, qs } from '../api.js?v=20261121-rc8';
+import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, thumb, openDeleteScope, enhanceSelects } from '../ui.js?v=20261121-rc8';
 
 const state = { q: '', status: 'all', sort: 'recent', page: 1, limit: 20, selected: new Set() };
 
@@ -88,6 +88,7 @@ export default async function courses() {
         <button class="btn small" id="next-page" ${data.page>=data.total_pages?'disabled':''}>下一页</button>
       </div>`;
     wire(data);
+    enhanceSelects(page);
     if (keepSearch) {
       const input = page.querySelector('#course-q');
       if (input) {
