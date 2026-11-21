@@ -425,7 +425,7 @@ body.reader-immersive .note-paper h2, body.reader-immersive .note-paper h3 { scr
   max-width: 1184px;
 }
 .reader-topbar .title { min-width: 0; flex: 1; }
-.reader-topbar > a.btn.subtle { align-self: flex-start; margin-top: 1px; }
+.reader-topbar > a.btn.subtle { align-self: center; margin-top: 0; }
 .reader-topbar .title b { display: block; font-size: 16px; font-weight: 700; letter-spacing: -.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reader-topbar .title span { font-size: 11px; color: var(--text-3); }
 .reader-search { display: flex; align-items: center; gap: 6px; padding: 4px 9px; border: 1px solid var(--stroke-strong); border-radius: 6px; background: var(--surface); }

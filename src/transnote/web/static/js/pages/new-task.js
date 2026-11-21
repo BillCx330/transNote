@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc9';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc9';
-import { navigate } from '../router.js?v=20261121-rc9';
+import { api } from '../api.js?v=20261121-rc11';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc11';
+import { navigate } from '../router.js?v=20261121-rc11';
 
 const state = {
   step: 1,
