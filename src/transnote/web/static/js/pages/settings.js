@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc12';
-import { esc, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc12';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc12';
+import { api } from '../api.js?v=20261121-rc15';
+import { esc, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc15';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc15';
 
 const SECTIONS = [
   ['credentials', '凭据'],
@@ -94,7 +94,7 @@ export default async function settings({ query }) {
     </div><div class="hint" style="margin-top:10px">暗色主题也会影响笔记阅读页和代码块。</div></div></div>
     <div class="card settings-card"><div class="card-head"><h3>强调色</h3></div><div class="card-body">
       <div class="accent-picker">${ACCENTS.map(([k, l]) => `<button class="accent-choice ${accent === k ? 'active' : ''}" data-accent="${k}" aria-pressed="${accent === k}"><span class="accent-dot"></span>${l}</button>`).join('')}</div>
-      <div class="hint" style="margin-top:10px">影响顶部导航下划线、进度条、标题短线和焦点；正文保持中性，不跟随变色。</div>
+      <div class="hint" style="margin-top:10px">影响 logo 点、进度条、标题短线和焦点；正文保持中性，不跟随变色。</div>
     </div></div>
     <div class="card settings-card"><div class="card-head"><h3>界面</h3></div><div class="card-body"><div class="stack">
       <div class="summary-row"><span>危险操作二次确认</span><b>固定开启</b></div>

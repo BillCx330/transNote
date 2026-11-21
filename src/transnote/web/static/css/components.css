@@ -130,7 +130,11 @@ textarea.input { min-height: 112px; resize: vertical; font-family: var(--font-mo
   transition: border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease), background-color var(--dur-2) var(--ease);
 }
 .select-trigger:hover { border-color: var(--text-3); }
-.select-trigger[aria-expanded="true"],
+.select-trigger[aria-expanded="true"] {
+  outline: none;
+  border-color: var(--text-3);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 8%, transparent);
+}
 .select-trigger:focus-visible {
   outline: none;
   border-color: var(--brand);
@@ -155,7 +159,7 @@ textarea.input { min-height: 112px; resize: vertical; font-family: var(--font-mo
 }
 .select-wrap.open .select-chevron {
   margin-top: 2px;
-  border-color: var(--brand);
+  border-color: var(--text-3);
   transform: rotate(225deg);
 }
 .select-menu {
@@ -187,7 +191,7 @@ textarea.input { min-height: 112px; resize: vertical; font-family: var(--font-mo
   min-height: 34px;
   padding: 7px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text);
   font-size: 13px;
@@ -200,8 +204,8 @@ textarea.input { min-height: 112px; resize: vertical; font-family: var(--font-mo
   color: var(--text);
 }
 .select-option[aria-selected="true"] {
-  background: var(--brand-soft);
-  color: var(--brand-ink);
+  background: var(--surface-hover);
+  color: var(--text);
   font-weight: 600;
 }
 .select-option:disabled { opacity: .4; }
@@ -213,7 +217,7 @@ textarea.input { min-height: 112px; resize: vertical; font-family: var(--font-mo
 }
 .select-check {
   width: 12px;
-  color: var(--brand-ink);
+  color: var(--text-2);
   font-size: 11px;
   opacity: 0;
   flex: 0 0 auto;
@@ -349,8 +353,14 @@ table.data th {
   text-transform: uppercase;
   white-space: nowrap;
 }
-table.data tbody tr { transition: background .14s ease; }
-table.data tbody tr:hover { background: color-mix(in srgb, var(--text) 2.5%, transparent); }
+table.data tbody tr td { transition: background-color .14s ease; }
+@media (min-width: 761px) {
+  table.data tbody tr:hover td { background: var(--surface-hover); }
+  table.data tbody tr:hover td:first-child { border-radius: 8px 0 0 8px; }
+  table.data tbody tr:hover td:last-child { border-radius: 0 8px 8px 0; }
+  table.data tbody tr:hover td:only-child { border-radius: 8px; }
+  table.data tbody tr:hover td[colspan] { background: transparent; border-radius: 0; }
+}
 table.data tbody tr:last-child td { border-bottom: 0; }
 table.data td.num, table.data th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 table.data td.actions { white-space: nowrap; text-align: right; }
@@ -471,7 +481,7 @@ table.data input[type="checkbox"] { width: 15px; height: 15px; accent-color: var
   cursor: pointer;
   transition: border-color var(--dur-1) var(--ease), background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
-.check-control:hover { border-color: var(--text-3); color: var(--text); }
+.check-control:hover { border-color: var(--text-3); color: var(--text); background: var(--surface-hover); }
 .check-control input { width: 15px; height: 15px; accent-color: var(--ink); flex: 0 0 auto; }
 
 .skeleton { background: var(--surface-2); animation: pulse 1.4s ease-in-out infinite; border-radius: 6px; }
@@ -493,7 +503,7 @@ table.data input[type="checkbox"] { width: 15px; height: 15px; accent-color: var
   width: 100%;
   padding: 8px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text);
   font-size: 12px;

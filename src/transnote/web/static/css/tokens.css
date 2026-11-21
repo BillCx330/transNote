@@ -194,11 +194,11 @@ body {
 }
 .skip-link:focus-visible { transform: none; }
 a { color: inherit; text-decoration: none; }
-a:hover { color: var(--brand); }
+a:hover { color: var(--text); }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-::selection { background: color-mix(in srgb, var(--brand) 24%, transparent); }
+::selection { background: color-mix(in srgb, var(--text) 16%, transparent); }
 .note-paper a { color: var(--brand-ink); }
 .note-paper a:hover { text-decoration: underline; text-underline-offset: 3px; }
 
