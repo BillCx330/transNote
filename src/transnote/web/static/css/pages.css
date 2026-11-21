@@ -160,11 +160,16 @@
   gap: 14px;
   padding: 14px 0;
   border-bottom: 1px solid var(--stroke);
+  transition: background-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
+}
+.course-mini:hover {
+  background: color-mix(in srgb, var(--brand) 4%, transparent);
+  box-shadow: inset 2px 0 0 var(--brand);
 }
 .course-mini:last-child { border-bottom: 0; }
 .course-mini .cover { width: 44px; height: 30px; border-radius: 5px; }
 .course-mini .info { min-width: 0; }
-.course-mini .name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.course-mini .name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); transition: color var(--dur-1) var(--ease); }
 .course-mini .meta { margin-top: 3px; font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .course-mini .pct { font-size: 12px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .course-mini:hover .name { color: var(--brand); }
@@ -177,7 +182,9 @@
   min-width: 0;
   padding: 12px 0;
   border-bottom: 1px solid var(--stroke);
+  transition: background-color var(--dur-2) var(--ease);
 }
+.fail-item:hover { background: color-mix(in srgb, var(--text) 2%, transparent); }
 .fail-item:last-child { border-bottom: 0; }
 .fail-item .fail-info { flex: 1 1 0; min-width: 0; display: grid; gap: 3px; }
 .fail-item .fail-title { font-size: 12.5px; font-weight: 550; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -330,8 +337,9 @@
   color: var(--text-2);
   font-size: 12px;
   line-height: 1.5;
+  transition: color var(--dur-1) var(--ease), border-color var(--dur-2) var(--ease), transform var(--dur-1) var(--ease);
 }
-.toc-link:hover { color: var(--text); }
+.toc-link:hover { color: var(--text); transform: translateX(2px); }
 .toc-link.l3 { padding-left: 22px; font-size: 11px; }
 .toc-link.active { border-left-color: var(--text); color: var(--text); font-weight: 650; }
 .reader-meta { position: sticky; top: calc(var(--topbar-h) + 24px); display: grid; gap: 0; }
@@ -442,8 +450,8 @@ body.reader-immersive .page { max-width: none; padding-top: 24px; }
   gap: 22px;
   margin-bottom: 28px;
 }
-.step { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12px; font-weight: 550; }
-.step .n { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--stroke-strong); font-size: 10px; font-weight: 650; }
+.step { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12px; font-weight: 550; transition: color var(--dur-2) var(--ease); }
+.step .n { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--stroke-strong); font-size: 10px; font-weight: 650; transition: background-color var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease), color var(--dur-2) var(--ease); }
 .step.active { color: var(--text); font-weight: 650; }
 .step.active .n { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
 .step.done { color: var(--text-3); }
@@ -580,6 +588,7 @@ body.reader-immersive .page { max-width: none; padding-top: 24px; }
   font-size: 13px;
   font-weight: 550;
   white-space: nowrap;
+  transition: color var(--dur-1) var(--ease), border-color var(--dur-2) var(--ease);
 }
 .settings-nav button:hover { color: var(--text); }
 .settings-nav button.active { color: var(--text); border-bottom-color: var(--text); font-weight: 650; background: transparent; }

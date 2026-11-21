@@ -13,13 +13,14 @@
   font-size: var(--fs-13);
   font-weight: 550;
   white-space: nowrap;
-  transition: background .14s ease, border-color .14s ease, color .14s ease, opacity .14s ease;
+  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease), opacity var(--dur-1) var(--ease), transform var(--dur-1) var(--ease);
 }
 .btn:hover {
   background: var(--surface-2);
   border-color: var(--text-3);
   color: var(--text);
 }
+.btn:active:not(:disabled) { transform: translateY(1px) scale(.99); }
 .btn:disabled { opacity: .4; cursor: not-allowed; }
 .btn.primary {
   background: var(--ink);
@@ -98,7 +99,10 @@ label.field > span:first-child { font-weight: 600; }
   color: var(--text);
   font-size: var(--fs-14);
   outline: none;
-  transition: border-color .14s ease, box-shadow .14s ease;
+  transition: border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease), background-color var(--dur-2) var(--ease);
+}
+.input:hover:not(:focus), .select:hover:not(:focus), textarea.input:hover:not(:focus) {
+  border-color: var(--text-3);
 }
 .input:focus, .select:focus, textarea.input:focus {
   border-color: var(--brand);
@@ -124,9 +128,10 @@ textarea.input { min-height: 112px; resize: vertical; font-family: var(--font-mo
   font-size: var(--fs-12);
   font-weight: 550;
   white-space: nowrap;
-  transition: background .14s ease, color .14s ease, border-color .14s ease;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), transform var(--dur-1) var(--ease);
 }
 .chip:hover { background: var(--surface-2); color: var(--text); }
+.chip:active { transform: scale(.97); }
 .chip.active {
   background: var(--ink);
   border-color: var(--ink);
@@ -270,6 +275,7 @@ table.data input[type="checkbox"] { width: 15px; height: 15px; accent-color: var
 }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--text); border-bottom-color: var(--text); font-weight: 650; }
+.tab { transition: color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease); }
 
 .empty-state { padding: 48px 0; color: var(--text-2); }
 .empty-state .empty-icon { font-size: 22px; margin-bottom: 8px; opacity: .55; }
@@ -290,13 +296,13 @@ table.data input[type="checkbox"] { width: 15px; height: 15px; accent-color: var
   border: 1px solid var(--stroke-strong);
   box-shadow: var(--shadow-lg);
   font-size: var(--fs-13);
-  animation: toast-in .18s ease-out;
+  animation: toast-in var(--dur-2) var(--ease);
 }
 .toast .dot { margin-top: 6px; color: var(--success); }
 .toast.error .dot { color: var(--danger); }
 .toast .msg { flex: 1; word-break: break-word; }
 .toast .close { border: 0; background: transparent; color: var(--text-3); padding: 0 2px; }
-@keyframes toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
 
 .modal-backdrop {
   position: fixed;
@@ -315,7 +321,7 @@ table.data input[type="checkbox"] { width: 15px; height: 15px; accent-color: var
   border: 1px solid var(--stroke-strong);
   border-radius: 16px;
   box-shadow: var(--shadow-8);
-  animation: modal-in .18s ease-out;
+  animation: modal-in var(--dur-2) var(--ease);
 }
 .modal.wide { width: min(760px, 100%); }
 .modal-head { display: flex; align-items: flex-start; gap: 10px; padding: 22px 24px 10px; }
@@ -324,7 +330,7 @@ table.data input[type="checkbox"] { width: 15px; height: 15px; accent-color: var
 .modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 24px 20px; border-top: 1px solid var(--stroke); }
 .modal-close { border: 0; background: transparent; color: var(--text-3); width: 30px; height: 30px; border-radius: 6px; font-size: 18px; }
 .modal-close:hover { background: var(--surface-2); color: var(--text); }
-@keyframes modal-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes modal-in { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: none; } }
 .modal-foot .btn.danger {
   border-color: var(--danger);
   background: var(--danger);
@@ -352,6 +358,7 @@ table.data input[type="checkbox"] { width: 15px; height: 15px; accent-color: var
   font-size: var(--fs-13);
   color: var(--text-2);
   cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease), background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
 .check-control:hover { border-color: var(--text-3); color: var(--text); }
 .check-control input { width: 15px; height: 15px; accent-color: var(--ink); flex: 0 0 auto; }
@@ -411,5 +418,9 @@ table.data input[type="checkbox"] { width: 15px; height: 15px; accent-color: var
   .card-body { padding-bottom: 20px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }

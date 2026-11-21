@@ -1,6 +1,16 @@
 const routes = [];
 let current = null;
 let seq = 0;
+let enterTimer = null;
+
+function revealPage(page) {
+  page.classList.remove('page-enter');
+  // Restart the cascade when a route is replaced quickly.
+  void page.offsetWidth;
+  page.classList.add('page-enter');
+  clearTimeout(enterTimer);
+  enterTimer = setTimeout(() => page.classList.remove('page-enter'), 900);
+}
 
 function compile(pattern) {
   const names = [];
@@ -71,6 +81,7 @@ export async function render() {
     if (result?.title) setHeader(result.title, result.crumb || []);
     if (result?.unmount) current = result;
     page.setAttribute('aria-busy', 'false');
+    revealPage(page);
     window.scrollTo({ top: 0, behavior: 'instant' });
     document.dispatchEvent(new CustomEvent('tn:route', { detail: { path: location.pathname } }));
   } catch (err) {

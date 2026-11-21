@@ -57,6 +57,12 @@
   --s-6: 32px;
   --s-7: 40px;
 
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  --ease-in-out: cubic-bezier(.4, 0, .2, 1);
+  --dur-1: .14s;
+  --dur-2: .24s;
+  --dur-3: .36s;
+
   --shadow-sm: none;
   --shadow-md: none;
   --shadow-lg: 0 22px 60px -28px rgba(20, 20, 18, .28);

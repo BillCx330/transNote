@@ -1,6 +1,6 @@
-import { api, qs } from '../api.js?v=20261121-theme2';
-import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, debounce, thumb } from '../ui.js?v=20261121-theme2';
-import { navigate } from '../router.js?v=20261121-theme2';
+import { api, qs } from '../api.js?v=20261121-motion4';
+import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, debounce, thumb, dismissModal } from '../ui.js?v=20261121-motion4';
+import { navigate } from '../router.js?v=20261121-motion4';
 
 function deleteEpisodeDialog(course, ep) {
   return `<div class="modal" role="dialog" aria-modal="true">
@@ -22,7 +22,7 @@ async function openEpisodeDelete(course, ep, onDone) {
   wrap.className = 'modal-backdrop';
   wrap.innerHTML = deleteEpisodeDialog(course, ep);
   root.appendChild(wrap);
-  const close = () => wrap.remove();
+  const close = () => dismissModal(wrap);
   wrap.querySelectorAll('[data-act="close"]').forEach((b) => { b.onclick = close; });
   wrap.querySelector('[data-act="ok"]').onclick = async () => {
     const records = wrap.querySelector('#ep-records').checked;

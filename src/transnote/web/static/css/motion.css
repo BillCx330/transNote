@@ -1,0 +1,181 @@
+/*
+ * Motion system: quiet entrances, precise feedback, no decorative bounce.
+ * All durations are short so navigation still feels instant.
+ */
+
+html { scroll-behavior: smooth; }
+
+/* Page mount: only the router adds .page-enter, so in-page refreshes stay calm. */
+.page-enter > * { animation: page-in var(--dur-3) var(--ease) both; }
+.page-enter > *:nth-child(2) { animation-delay: 32ms; }
+.page-enter > *:nth-child(3) { animation-delay: 64ms; }
+.page-enter > *:nth-child(4) { animation-delay: 96ms; }
+.page-enter > *:nth-child(5) { animation-delay: 128ms; }
+.page-enter > *:nth-child(6) { animation-delay: 160ms; }
+
+.page-enter .page-head::after {
+  animation: accent-draw var(--dur-3) var(--ease) both;
+  transform-origin: left center;
+}
+.page-enter .section-head h2::before {
+  animation: tick-in var(--dur-3) var(--ease) both;
+  transform-origin: center bottom;
+}
+
+/* Cards enter with the route. Runs cards are built after the route resolves,
+   so they get their own entrance. In-page re-renders do not replay cards. */
+.page-enter .card { animation: card-in var(--dur-3) var(--ease) both; }
+.page-enter .settings-card:nth-child(2) { animation-delay: 48ms; }
+.page-enter .settings-card:nth-child(3) { animation-delay: 96ms; }
+.page-enter .settings-card:nth-child(4) { animation-delay: 144ms; }
+.run-grid .card { animation: card-in var(--dur-3) var(--ease) both; }
+
+/* Metric strip and list rows follow the page with a small cascade. */
+.metric { animation: item-in var(--dur-3) var(--ease) both; }
+.metric:nth-child(2) { animation-delay: 48ms; }
+.metric:nth-child(3) { animation-delay: 96ms; }
+.metric:nth-child(4) { animation-delay: 144ms; }
+
+.course-mini, .fail-item { animation: item-in var(--dur-3) var(--ease) both; }
+.course-mini:nth-child(2), .fail-item:nth-child(2) { animation-delay: 24ms; }
+.course-mini:nth-child(3), .fail-item:nth-child(3) { animation-delay: 48ms; }
+.course-mini:nth-child(4), .fail-item:nth-child(4) { animation-delay: 72ms; }
+.course-mini:nth-child(5), .fail-item:nth-child(5) { animation-delay: 96ms; }
+.course-mini:nth-child(6), .fail-item:nth-child(6) { animation-delay: 120ms; }
+
+table.data tbody tr { animation: row-in var(--dur-2) var(--ease) both; }
+table.data tbody tr:nth-child(2) { animation-delay: 18ms; }
+table.data tbody tr:nth-child(3) { animation-delay: 36ms; }
+table.data tbody tr:nth-child(4) { animation-delay: 54ms; }
+table.data tbody tr:nth-child(5) { animation-delay: 72ms; }
+table.data tbody tr:nth-child(6) { animation-delay: 90ms; }
+
+.progress > i {
+  animation: bar-grow .7s var(--ease) both;
+  transform-origin: left center;
+}
+
+.step-panel.active { animation: panel-in var(--dur-3) var(--ease) both; }
+
+/* New log lines only; a full log replay should not flicker. */
+.log-line.is-new { animation: log-in var(--dur-2) var(--ease) both; }
+
+/* Small state changes. */
+.status-dot.busy { animation: soft-pulse 1.8s var(--ease-in-out) infinite; }
+.section-head a { transition: color var(--dur-1) var(--ease); }
+
+.search-wrap .search-ico { transition: color var(--dur-1) var(--ease); }
+.search-wrap:focus-within .search-ico { color: var(--brand); }
+.reader-search { transition: border-color var(--dur-1) var(--ease); }
+.reader-search:focus-within { border-color: var(--brand); }
+
+/* Header and dropdown micro-interactions. */
+.brand-dot { display: inline-block; transition: transform var(--dur-2) var(--ease); }
+.brand:hover .brand-dot { transform: translateY(-2px) scale(1.18); }
+#theme-btn {
+  transition: transform var(--dur-2) var(--ease), background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease), opacity var(--dur-1) var(--ease);
+}
+#theme-btn:hover { transform: rotate(-12deg); }
+.accent-btn .accent-swatch { transition: transform var(--dur-2) var(--ease); }
+.accent-btn:hover .accent-swatch { transform: rotate(12deg) scale(1.12); }
+
+.row-menu.open .menu { animation: menu-in var(--dur-2) var(--ease) both; }
+
+.accent-choice {
+  transition: border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease), transform var(--dur-1) var(--ease);
+}
+.accent-choice:hover { transform: translateY(-1px); }
+.accent-choice:active { transform: scale(.98); }
+
+/* Toast / modal exits, paired with the JS dismissal helper. */
+.toast.leaving { animation: toast-out var(--dur-1) var(--ease) both; pointer-events: none; }
+.modal-backdrop { animation: backdrop-in var(--dur-2) var(--ease) both; }
+.modal-backdrop.closing { animation: backdrop-out var(--dur-2) var(--ease) both; pointer-events: none; }
+.modal-backdrop.closing .modal { animation: modal-out var(--dur-2) var(--ease) both; }
+
+/* Theme / accent switches briefly let colors glide instead of snapping. */
+html.theme-transition,
+html.theme-transition *,
+html.theme-transition *::before,
+html.theme-transition *::after {
+  transition: background-color .32s var(--ease), border-color .32s var(--ease), color .32s var(--ease), box-shadow .32s var(--ease) !important;
+}
+
+/* Mobile drawer entrance. */
+@keyframes drawer-item {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes card-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes item-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes row-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes accent-draw {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes tick-in {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+@keyframes bar-grow {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes panel-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes log-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes soft-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand) 32%, transparent); }
+  50% { box-shadow: 0 0 0 4px transparent; }
+}
+@keyframes menu-in {
+  from { opacity: 0; transform: translateY(-5px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes toast-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(6px) scale(.98); }
+}
+@keyframes backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes backdrop-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes modal-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(8px) scale(.985); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brand:hover .brand-dot,
+  #theme-btn:hover,
+  .accent-btn:hover .accent-swatch,
+  .accent-choice:hover,
+  .accent-choice:active,
+  .toc-link:hover,
+  .btn:active:not(:disabled) {
+    transform: none !important;
+  }
+}

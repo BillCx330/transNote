@@ -1,5 +1,5 @@
-import { api, qs } from '../api.js?v=20261121-theme2';
-import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, debounce, thumb } from '../ui.js?v=20261121-theme2';
+import { api, qs } from '../api.js?v=20261121-motion4';
+import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, debounce, thumb, dismissModal } from '../ui.js?v=20261121-motion4';
 
 const state = { q: '', status: 'all', sort: 'recent', page: 1, limit: 20, selected: new Set() };
 
@@ -41,7 +41,7 @@ async function openDelete(course, onDone) {
   wrap.className = 'modal-backdrop';
   wrap.innerHTML = deleteDialog(course);
   root.appendChild(wrap);
-  const close = () => wrap.remove();
+  const close = () => dismissModal(wrap);
   wrap.querySelectorAll('[data-act="close"]').forEach((b) => { b.onclick = close; });
   const notes = wrap.querySelector('#del-notes');
   wrap.querySelector('[data-act="ok"]').onclick = async () => {

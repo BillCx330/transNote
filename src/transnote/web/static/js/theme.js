@@ -1,5 +1,15 @@
 const KEY = 'tn-theme';
 const ACCENT_KEY = 'tn-accent';
+let colorTimer = null;
+
+function beginColorTransition() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const root = document.documentElement;
+  root.classList.add('theme-transition');
+  void root.offsetWidth;
+  clearTimeout(colorTimer);
+  colorTimer = setTimeout(() => root.classList.remove('theme-transition'), 360);
+}
 
 export const ACCENTS = [
   ['cobalt', '钴蓝'],
@@ -24,6 +34,7 @@ export function applyTheme(value = getTheme()) {
 
 export function setTheme(value) {
   try { localStorage.setItem(KEY, value); } catch { /* ignore */ }
+  beginColorTransition();
   applyTheme(value);
   document.dispatchEvent(new CustomEvent('tn:theme', { detail: { value } }));
 }
@@ -52,6 +63,7 @@ export function applyAccent(value = getAccent()) {
 
 export function setAccent(value) {
   try { localStorage.setItem(ACCENT_KEY, value); } catch { /* ignore */ }
+  beginColorTransition();
   applyAccent(value);
   document.dispatchEvent(new CustomEvent('tn:accent', { detail: { value } }));
 }

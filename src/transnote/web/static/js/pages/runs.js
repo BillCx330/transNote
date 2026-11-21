@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261121-theme2';
-import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText } from '../ui.js?v=20261121-theme2';
+import { api } from '../api.js?v=20261121-motion4';
+import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText } from '../ui.js?v=20261121-motion4';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -114,7 +114,11 @@ export default async function runs() {
     } else if (visible.length > renderedLogs.length) {
       const fragment = document.createElement('div');
       fragment.innerHTML = logsHtml(visible.slice(renderedLogs.length));
-      while (fragment.firstChild) box.appendChild(fragment.firstChild);
+      while (fragment.firstChild) {
+        const node = fragment.firstChild;
+        if (node.nodeType === 1 && node.classList.contains('log-line')) node.classList.add('is-new');
+        box.appendChild(node);
+      }
       renderedLogs = visible.slice();
     }
 

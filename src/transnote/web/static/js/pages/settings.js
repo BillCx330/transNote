@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-theme2';
-import { esc, toast, confirmDialog } from '../ui.js?v=20261121-theme2';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-theme2';
+import { api } from '../api.js?v=20261121-motion4';
+import { esc, toast, confirmDialog } from '../ui.js?v=20261121-motion4';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-motion4';
 
 const SECTIONS = [
   ['credentials', '凭据'],
@@ -25,14 +25,20 @@ export default async function settings({ query }) {
         <div id="settings-body">${body}</div>
       </div>`;
   }
-  function render() {
+  function render({ animate = false } = {}) {
     page.innerHTML = layout(sectionHtml());
     page.querySelectorAll('[data-section]').forEach((b) => b.onclick = () => {
       section = b.dataset.section;
       history.replaceState({}, '', `/settings?tab=${section}`);
-      render();
+      render({ animate: true });
     });
     wire();
+    if (animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      page.querySelector('#settings-body')?.animate(
+        [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }],
+        { duration: 220, easing: 'cubic-bezier(.2,.7,.2,1)' },
+      );
+    }
   }
 
   function sectionHtml() {

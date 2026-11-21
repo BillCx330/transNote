@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261121-theme2';
-import { esc, fmtWhen, fmtDuration, emptyState, thumb } from '../ui.js?v=20261121-theme2';
+import { api } from '../api.js?v=20261121-motion4';
+import { esc, fmtWhen, fmtDuration, emptyState, thumb } from '../ui.js?v=20261121-motion4';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',

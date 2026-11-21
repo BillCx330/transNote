@@ -62,10 +62,30 @@ export function toast(message, type = 'ok', timeout = 4200) {
   const el = document.createElement('div');
   el.className = `toast ${type === 'error' ? 'error' : ''}`;
   el.innerHTML = `<span class="dot"></span><div class="msg">${esc(message)}</div><button class="close" aria-label="关闭">×</button>`;
-  const remove = () => el.remove();
+  let leaving = false;
+  const remove = () => {
+    if (leaving || !el.isConnected) return;
+    leaving = true;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      el.remove();
+      return;
+    }
+    el.classList.add('leaving');
+    setTimeout(() => el.remove(), 180);
+  };
   el.querySelector('.close').onclick = remove;
   root.appendChild(el);
   setTimeout(remove, timeout);
+}
+
+export function dismissModal(wrap, delay = 260) {
+  if (!wrap || wrap.classList.contains('closing')) return;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    wrap.remove();
+    return;
+  }
+  wrap.classList.add('closing');
+  setTimeout(() => wrap.remove(), delay);
 }
 
 export function confirmDialog({ title, body = '', confirmText = '确定', cancelText = '取消', danger = false }) {
@@ -82,7 +102,11 @@ export function confirmDialog({ title, body = '', confirmText = '确定', cancel
           <button class="btn ${danger ? 'danger' : 'primary'}" data-act="ok">${esc(confirmText)}</button>
         </div>
       </div>`;
-    const close = (value) => { wrap.remove(); resolve(value); };
+    const close = (value) => {
+      if (wrap.classList.contains('closing')) return;
+      dismissModal(wrap);
+      resolve(value);
+    };
     wrap.querySelector('.modal-close').onclick = () => close(false);
     wrap.querySelector('[data-act="cancel"]').onclick = () => close(false);
     wrap.querySelector('[data-act="ok"]').onclick = () => close(true);
