@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-motion4';
-import { esc, toast, confirmDialog } from '../ui.js?v=20261121-motion4';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-motion4';
+import { api } from '../api.js?v=20261121-rc1';
+import { esc, toast, confirmDialog } from '../ui.js?v=20261121-rc1';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc1';
 
 const SECTIONS = [
   ['credentials', '凭据'],
@@ -15,8 +15,10 @@ export default async function settings({ query }) {
   let section = query.get('tab') || 'credentials';
   if (!SECTIONS.some(([k]) => k === section)) section = 'credentials';
   const [meta, settings] = await Promise.all([api.get('/api/meta'), api.get('/api/settings')]);
+  if (!page.isConnected) return null;
   const cfg = settings || {};
   let activePreset = cfg.llm?.preset || meta.llm_preset || '';
+  const events = new AbortController();
 
   function layout(body) {
     return `<div class="page-head"><div><h1>设置</h1><div class="sub">凭据、模型、外观与数据维护。</div></div></div>
@@ -86,15 +88,16 @@ export default async function settings({ query }) {
     const cur = getTheme();
     const accent = getAccent();
     return `<div class="card settings-card"><div class="card-head"><h3>主题</h3></div><div class="card-body"><div class="row wrap">
-      ${[['light', '亮色'], ['dark', '暗色'], ['system', '跟随系统']].map(([k, l]) => `<button class="chip ${cur === k ? 'active' : ''}" data-theme="${k}">${l}</button>`).join('')}
+      ${[['light', '亮色'], ['dark', '暗色'], ['system', '跟随系统']].map(([k, l]) => `<button class="chip ${cur === k ? 'active' : ''}" data-theme="${k}" aria-pressed="${cur === k}">${l}</button>`).join('')}
     </div><div class="hint" style="margin-top:10px">暗色主题也会影响笔记阅读页和代码块。</div></div></div>
     <div class="card settings-card"><div class="card-head"><h3>强调色</h3></div><div class="card-body">
-      <div class="accent-picker">${ACCENTS.map(([k, l]) => `<button class="accent-choice ${accent === k ? 'active' : ''}" data-accent="${k}"><span class="accent-dot"></span>${l}</button>`).join('')}</div>
+      <div class="accent-picker">${ACCENTS.map(([k, l]) => `<button class="accent-choice ${accent === k ? 'active' : ''}" data-accent="${k}" aria-pressed="${accent === k}"><span class="accent-dot"></span>${l}</button>`).join('')}</div>
       <div class="hint" style="margin-top:10px">影响顶部导航下划线、进度条、标题短线和焦点；正文保持中性，不跟随变色。</div>
     </div></div>
     <div class="card settings-card"><div class="card-head"><h3>界面</h3></div><div class="card-body"><div class="stack">
-      <label class="check-row"><input type="checkbox" checked disabled><span class="text"><b>危险操作二次确认</b><span>删除记录、产物或笔记前会显示确认范围。</span></span></label>
-      <label class="check-row"><input type="checkbox" checked disabled><span class="text"><b>日志跟随最新</b><span>任务页会自动滚动到最新日志。</span></span></label>
+      <div class="summary-row"><span>危险操作二次确认</span><b>固定开启</b></div>
+      <div class="summary-row"><span>日志自动跟随</span><b>固定开启</b></div>
+      <div class="hint">当前版本不提供关闭入口，避免误删或错过实时日志。</div>
     </div></div></div>`;
   }
 
@@ -103,7 +106,7 @@ export default async function settings({ query }) {
       <div class="summary-row"><span>数据目录</span><b class="mono">${esc(cfg.paths?.data_dir || '—')}</b></div>
       <div class="summary-row"><span>导出目录</span><b class="mono">${esc(cfg.paths?.export_dir || '—')}</b></div>
       <div class="summary-row"><span>成品笔记</span><b>打开「课程」页查看</b></div>
-      <div class="hint">清理中间产物和上传文件的功能会在下个阶段加入；现在请使用旧版设置或手动处理。</div>
+      <div class="hint">当前网页端只展示数据位置；清理中间产物和上传文件请使用旧版设置或手动处理。</div>
       <div><a class="btn" href="/legacy">打开旧版数据设置</a></div>
     </div></div></div>`;
   }
@@ -118,9 +121,25 @@ export default async function settings({ query }) {
     </div></div></div>`;
   }
 
+  function syncAppearance() {
+    if (section !== 'appearance') return;
+    page.querySelectorAll('[data-theme]').forEach((b) => {
+      const on = b.dataset.theme === getTheme();
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    page.querySelectorAll('[data-accent]').forEach((b) => {
+      const on = b.dataset.accent === getAccent();
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  }
+  document.addEventListener('tn:theme', syncAppearance, { signal: events.signal });
+  document.addEventListener('tn:accent', syncAppearance, { signal: events.signal });
+
   function wire() {
-    page.querySelectorAll('[data-theme]').forEach((b) => b.onclick = () => { setTheme(b.dataset.theme); render(); });
-    page.querySelectorAll('[data-accent]').forEach((b) => b.onclick = () => { setAccent(b.dataset.accent); render(); });
+    page.querySelectorAll('[data-theme]').forEach((b) => b.onclick = () => setTheme(b.dataset.theme));
+    page.querySelectorAll('[data-accent]').forEach((b) => b.onclick = () => setAccent(b.dataset.accent));
     if (section === 'credentials') wireCredentials();
   }
 
@@ -131,9 +150,11 @@ export default async function settings({ query }) {
       if (!cookie) return result('#cookie-result', false, '请先粘贴 Cookie');
       try {
         const r = await api.post('/api/settings/cookie', { cookie });
-        result('#cookie-result', r.verify?.ok, r.verify?.ok ? `保存成功：${r.verify.uname || '已登录'}` : `已保存，但验证失败：${r.verify?.detail || ''}`);
+        const ok = !!r.verify?.ok;
+        const msg = ok ? `保存成功：${r.verify.uname || '已登录'}` : `已保存，但验证失败：${r.verify?.detail || ''}`;
         toast('Cookie 已保存');
         const s = await api.get('/api/settings'); Object.assign(cfg, s); render();
+        result('#cookie-result', ok, msg);
       } catch (e) { result('#cookie-result', false, e.message); }
     });
     page.querySelector('#cookie-verify')?.addEventListener('click', async () => {
@@ -152,10 +173,11 @@ export default async function settings({ query }) {
       if (!key) return result('#key-result', false, '请先填写 API Key');
       try {
         const r = await api.post('/api/settings/llm', { api_key: key, preset: activePreset });
-        result('#key-result', r.test?.ok, r.test?.ok ? '保存成功，连通正常' : `已保存，但测试失败：${r.test?.detail || ''}`);
+        const ok = !!r.test?.ok;
+        const msg = ok ? '保存成功，连通正常' : `已保存，但测试失败：${r.test?.detail || ''}`;
         toast('API Key 已保存');
-        page.querySelector('#key-input').value = '';
         const s = await api.get('/api/settings'); Object.assign(cfg, s); render();
+        result('#key-result', ok, msg);
       } catch (e) { result('#key-result', false, e.message); }
     });
     page.querySelector('#key-test')?.addEventListener('click', async () => {
@@ -170,5 +192,5 @@ export default async function settings({ query }) {
   }
 
   render();
-  return { title: '设置', crumb: [] };
+  return { title: '设置', crumb: [], unmount: () => events.abort() };
 }

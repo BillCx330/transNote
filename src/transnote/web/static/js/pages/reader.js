@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-motion4';
-import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-motion4';
-import { navigate } from '../router.js?v=20261121-motion4';
+import { api } from '../api.js?v=20261121-rc1';
+import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc1';
+import { navigate } from '../router.js?v=20261121-rc1';
 
 const DROP_TAGS = 'script,iframe,object,embed,link,meta,form,base,style,noscript';
 
@@ -74,6 +74,7 @@ export default async function reader({ params }) {
     api.get(`/api/courses/${encodeURIComponent(courseId)}`),
     api.text(`/api/note?course_id=${encodeURIComponent(courseId)}&idx=${idx}`),
   ]);
+  if (!page.isConnected) return null;
   const course = detail.course;
   const ep = detail.episodes.find((x) => x.idx === idx);
   const eps = detail.episodes;
@@ -104,7 +105,7 @@ export default async function reader({ params }) {
       <button class="btn small danger" id="reader-delete">删除笔记</button>
     </div>
     <div class="reader-layout">
-      <aside class="reader-toc">
+      <aside class="reader-toc" aria-label="目录">
         <div class="toc-title">目录</div>
         ${withIds.toc.map((t) => `<a class="toc-link ${t.level === 3 ? 'l3' : ''}" href="#${t.id}" data-toc="${t.id}">${esc(t.text)}</a>`).join('') || '<div class="mini">没有小节</div>'}
       </aside>
@@ -171,17 +172,51 @@ export default async function reader({ params }) {
       toast('已删除笔记'); navigate(`/courses/${encodeURIComponent(courseId)}`);
     } catch (e) { toast(e.message, 'error'); }
   });
-  let size = 15;
+  let size = 16;
   page.querySelector('#font-inc')?.addEventListener('click', () => { size = Math.min(22, size + 1); paper.style.fontSize = `${size}px`; });
   page.querySelector('#font-dec')?.addEventListener('click', () => { size = Math.max(13, size - 1); paper.style.fontSize = `${size}px`; });
-  page.querySelector('#reader-immersive')?.addEventListener('click', () => {
-    document.body.classList.toggle('reader-immersive');
-  });
+
+  const immersiveBtn = page.querySelector('#reader-immersive');
+  const setImmersive = (on) => {
+    document.body.classList.toggle('reader-immersive', on);
+    if (immersiveBtn) immersiveBtn.textContent = on ? '退出沉浸' : '沉浸阅读';
+  };
+  immersiveBtn?.addEventListener('click', () => setImmersive(!document.body.classList.contains('reader-immersive')));
+  const onKey = (e) => {
+    if (e.key !== 'Escape' || document.querySelector('.modal-backdrop')) return;
+    if (document.body.classList.contains('reader-immersive')) setImmersive(false);
+  };
+  document.addEventListener('keydown', onKey);
+
+  const headings = [...paper.querySelectorAll('h2,h3')];
+  const tocLinks = [...page.querySelectorAll('.toc-link')];
+  let spyTick = false;
+  const syncToc = () => {
+    spyTick = false;
+    if (!headings.length) return;
+    const header = document.querySelector('.app-header');
+    const offset = (header && getComputedStyle(header).display !== 'none' ? header.getBoundingClientRect().height : 0) + 28;
+    let current = headings[0].id;
+    for (const h of headings) {
+      if (h.getBoundingClientRect().top <= offset) current = h.id;
+      else break;
+    }
+    tocLinks.forEach((a) => a.classList.toggle('active', a.dataset.toc === current));
+  };
+  const onScroll = () => {
+    if (spyTick) return;
+    spyTick = true;
+    requestAnimationFrame(syncToc);
+  };
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll, { passive: true });
+  syncToc();
+  const smooth = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
   page.querySelectorAll('[data-toc]').forEach((a) => a.addEventListener('click', (e) => {
     e.preventDefault();
-    page.querySelector(`#${a.dataset.toc}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    page.querySelectorAll('.toc-link').forEach((x) => x.classList.remove('active'));
-    a.classList.add('active');
+    const target = page.querySelector(`#${a.dataset.toc}`);
+    target?.scrollIntoView({ behavior: smooth, block: 'start' });
+    tocLinks.forEach((x) => x.classList.toggle('active', x === a));
   }));
   const search = page.querySelector('#note-search');
   search?.addEventListener('keydown', (e) => {
@@ -189,8 +224,17 @@ export default async function reader({ params }) {
     const needle = search.value.trim();
     if (!needle) return;
     const found = [...paper.querySelectorAll('h2,h3,p,li')].find((n) => n.textContent.includes(needle));
-    if (found) found.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (found) found.scrollIntoView({ behavior: smooth, block: 'center' });
     else toast('没有找到', 'error');
   });
-  return { title: ep?.title || `P${idx}`, crumb: [{ label: '课程库', href: '/courses' }, { label: course.title, href: `/courses/${courseId}` }] };
+  return {
+    title: displayTitle,
+    crumb: [{ label: '课程库', href: '/courses' }, { label: course.title, href: `/courses/${courseId}` }],
+    unmount: () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      document.removeEventListener('keydown', onKey);
+      setImmersive(false);
+    },
+  };
 }

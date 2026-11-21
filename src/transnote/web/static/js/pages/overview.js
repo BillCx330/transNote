@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261121-motion4';
-import { esc, fmtWhen, fmtDuration, emptyState, thumb } from '../ui.js?v=20261121-motion4';
+import { api } from '../api.js?v=20261121-rc1';
+import { esc, fmtWhen, fmtDuration, emptyState, thumb, toast } from '../ui.js?v=20261121-rc1';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -68,9 +68,10 @@ function failureList(items) {
 }
 
 export default async function overview() {
-  const data = await api.get('/api/overview');
-  const s = data.stats || {};
   const page = document.getElementById('page');
+  const data = await api.get('/api/overview');
+  if (!page.isConnected) return null;
+  const s = data.stats || {};
   const render = () => {
     const completion = s.episodes ? ((s.done ?? 0) / s.episodes) * 100 : 0;
     page.innerHTML = `
@@ -101,7 +102,9 @@ export default async function overview() {
         <span><b>大模型</b>${data.llm_configured ? '已配置' : '未配置'}</span>
         <span><b>服务</b>正常</span>
       </footer>`;
-    page.querySelector('#ov-refresh')?.addEventListener('click', () => overview());
+    page.querySelector('#ov-refresh')?.addEventListener('click', async () => {
+      try { await overview(); } catch (e) { toast(e.message, 'error'); }
+    });
   };
   render();
   return { title: '概览', crumb: [] };

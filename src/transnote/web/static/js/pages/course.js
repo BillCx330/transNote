@@ -1,6 +1,6 @@
-import { api, qs } from '../api.js?v=20261121-motion4';
-import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, debounce, thumb, dismissModal } from '../ui.js?v=20261121-motion4';
-import { navigate } from '../router.js?v=20261121-motion4';
+import { api, qs } from '../api.js?v=20261121-rc1';
+import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, thumb, dismissModal, bindModal } from '../ui.js?v=20261121-rc1';
+import { navigate } from '../router.js?v=20261121-rc1';
 
 function deleteEpisodeDialog(course, ep) {
   return `<div class="modal" role="dialog" aria-modal="true">
@@ -22,7 +22,9 @@ async function openEpisodeDelete(course, ep, onDone) {
   wrap.className = 'modal-backdrop';
   wrap.innerHTML = deleteEpisodeDialog(course, ep);
   root.appendChild(wrap);
-  const close = () => dismissModal(wrap);
+  const close = () => { unbind(); dismissModal(wrap); };
+  let unbind = () => {};
+  unbind = bindModal(wrap, close);
   wrap.querySelectorAll('[data-act="close"]').forEach((b) => { b.onclick = close; });
   wrap.querySelector('[data-act="ok"]').onclick = async () => {
     const records = wrap.querySelector('#ep-records').checked;
@@ -50,6 +52,7 @@ export default async function courseDetail({ params }) {
   let filter = 'all';
   let q = '';
   let pageNo = 1;
+  let searchTimer = null;
   const limit = 50;
   let tab = 'episodes';
 
@@ -67,11 +70,15 @@ export default async function courseDetail({ params }) {
   }
 
   function render() {
+    clearTimeout(searchTimer);
     const c = data.course;
     const eps = filtered();
     const pages = Math.max(1, Math.ceil(eps.length / limit));
     pageNo = Math.min(pageNo, pages);
     const shown = eps.slice((pageNo - 1) * limit, pageNo * limit);
+    const focused = document.activeElement;
+    const keepSearch = focused?.id === 'ep-q';
+    const caret = keepSearch ? focused.selectionStart : null;
     page.innerHTML = `
       <div class="page-head"><div><h1>${esc(c.title)}</h1><div class="sub">${esc(c.up_name || '')} · ${esc(c.course_id)} · 最近处理 ${fmtWhen(c.updated_at)}</div></div><div class="actions"><a class="btn" href="/courses" data-link>返回课程库</a></div></div>
       <div class="detail-head">
@@ -83,13 +90,13 @@ export default async function courseDetail({ params }) {
         </div>
       </div>
       <div class="tabs">
-        <button class="tab ${tab==='episodes'?'active':''}" data-tab="episodes">分集</button>
-        <button class="tab ${tab==='failed'?'active':''}" data-tab="failed">失败项 ${c.failed_count?`(${c.failed_count})`:''}</button>
+        <button class="tab ${tab==='episodes'?'active':''}" data-tab="episodes" aria-pressed="${tab==='episodes'}">分集</button>
+        <button class="tab ${tab==='failed'?'active':''}" data-tab="failed" aria-pressed="${tab==='failed'}">失败项 ${c.failed_count?`(${c.failed_count})`:''}</button>
       </div>
       ${tab === 'episodes' ? `
         <div class="toolbar">
           <div class="search-wrap search"><input class="input" id="ep-q" placeholder="搜索标题或集数" value="${esc(q)}"><span class="search-ico">⌕</span></div>
-          <div class="row wrap">${[['all','全部'],['done','已完成'],['failed','失败'],['pending','待处理'],['note','有笔记']].map(([k,l])=>`<button class="chip ${filter===k?'active':''}" data-filter="${k}">${l}</button>`).join('')}</div>
+          <div class="row wrap">${[['all','全部'],['done','已完成'],['failed','失败'],['pending','待处理'],['note','有笔记']].map(([k,l])=>`<button class="chip ${filter===k?'active':''}" data-filter="${k}" aria-pressed="${filter===k}">${l}</button>`).join('')}</div>
           <span class="mini">${eps.length} 集</span>
         </div>
         <div class="table-wrap episodes-wrap"><table class="data episodes-table"><thead><tr><th class="num" style="width:58px">集</th><th>标题</th><th>状态</th><th>字幕</th><th class="num">时长</th><th class="num">覆盖率</th><th class="actions">操作</th></tr></thead><tbody>
@@ -112,11 +119,23 @@ export default async function courseDetail({ params }) {
       ` : `<div class="card"><div class="card-body">${(c.failed||[]).length ? `<div class="fail-list">${c.failed.map((f)=>`<div class="fail-item"><div class="fail-info"><div class="fail-title">P${f.idx} ${esc(f.title)}</div><div class="fail-meta"><b class="fail-code">${esc(f.code||f.stage||'失败')}</b>${f.msg?` · ${esc(f.msg)}`:''}</div></div><button class="btn small" data-retry="${f.idx}">重试</button></div>`).join('')}</div>` : emptyState('没有失败项', '这个合集目前运行正常。')}</div></div>`}
     `;
     wire();
+    if (keepSearch) {
+      const input = page.querySelector('#ep-q');
+      if (input) {
+        input.focus({ preventScroll: true });
+        if (caret != null) input.setSelectionRange(caret, caret);
+      }
+    }
   }
 
   function wire() {
     page.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { tab = b.dataset.tab; render(); });
-    page.querySelector('#ep-q')?.addEventListener('input', debounce((e) => { q = e.target.value; pageNo = 1; render(); }, 220));
+    page.querySelector('#ep-q')?.addEventListener('input', (e) => {
+      q = e.target.value;
+      pageNo = 1;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(render, 220);
+    });
     page.querySelectorAll('[data-filter]').forEach((b) => b.onclick = () => { filter = b.dataset.filter; pageNo = 1; render(); });
     page.querySelector('#ep-prev')?.addEventListener('click', () => { pageNo -= 1; render(); });
     page.querySelector('#ep-next')?.addEventListener('click', () => { pageNo += 1; render(); });
@@ -133,7 +152,12 @@ export default async function courseDetail({ params }) {
     });
     page.querySelectorAll('[data-del]').forEach((b) => b.onclick = () => {
       const ep = data.episodes.find((x) => String(x.idx) === b.dataset.del);
-      if (ep) openEpisodeDelete(data.course, ep, async () => { data = await api.get(`/api/courses/${encodeURIComponent(courseId)}`); render(); });
+      if (ep) openEpisodeDelete(data.course, ep, async () => {
+        try {
+          data = await api.get(`/api/courses/${encodeURIComponent(courseId)}`);
+          render();
+        } catch (e) { toast(e.message, 'error'); }
+      });
     });
     page.querySelectorAll('[data-rerun]').forEach((b) => b.onclick = async () => {
       const ep = data.episodes.find((x) => String(x.idx) === b.dataset.rerun);

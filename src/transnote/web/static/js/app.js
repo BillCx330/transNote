@@ -1,15 +1,15 @@
-import { api } from './api.js?v=20261121-motion4';
-import { route, startRouter } from './router.js?v=20261121-motion4';
-import { cycleTheme, applyTheme, getTheme, cycleAccent, accentLabel, applyAccent, setTheme } from './theme.js?v=20261121-motion4';
-import { toast } from './ui.js?v=20261121-motion4';
-import overview from './pages/overview.js?v=20261121-motion4';
-import newTask from './pages/new-task.js?v=20261121-motion4';
-import runs from './pages/runs.js?v=20261121-motion4';
-import courses from './pages/courses.js?v=20261121-motion4';
-import courseDetail from './pages/course.js?v=20261121-motion4';
-import reader from './pages/reader.js?v=20261121-motion4';
-import settings from './pages/settings.js?v=20261121-motion4';
-import about from './pages/about.js?v=20261121-motion4';
+import { api } from './api.js?v=20261121-rc1';
+import { route, startRouter } from './router.js?v=20261121-rc1';
+import { cycleTheme, applyTheme, getTheme, cycleAccent, accentLabel, applyAccent, setTheme } from './theme.js?v=20261121-rc1';
+import { toast } from './ui.js?v=20261121-rc1';
+import overview from './pages/overview.js?v=20261121-rc1';
+import newTask from './pages/new-task.js?v=20261121-rc1';
+import runs from './pages/runs.js?v=20261121-rc1';
+import courses from './pages/courses.js?v=20261121-rc1';
+import courseDetail from './pages/course.js?v=20261121-rc1';
+import reader from './pages/reader.js?v=20261121-rc1';
+import settings from './pages/settings.js?v=20261121-rc1';
+import about from './pages/about.js?v=20261121-rc1';
 
 route('/', overview);
 route('/new', newTask);
@@ -37,7 +37,10 @@ function markNav(path) {
     : path.startsWith('/settings') ? 'settings'
     : path.startsWith('/about') ? 'about' : '';
   document.querySelectorAll('.nav-item[data-route]').forEach((a) => {
-    a.classList.toggle('active', a.dataset.route === key);
+    const on = a.dataset.route === key;
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
   });
 }
 
@@ -97,8 +100,18 @@ function setupHeaderMenu() {
   const button = document.getElementById('menu-btn');
   if (!header || !nav || !button) return;
   const toggle = (open) => {
+    const wasOpen = header.classList.contains('open');
     header.classList.toggle('open', open);
     button.setAttribute('aria-expanded', String(open));
+    if (open && !wasOpen) {
+      const first = nav.querySelector('.nav-item');
+      if (first) {
+        void nav.offsetHeight;
+        first.focus({ preventScroll: true });
+      }
+    } else if (!open && wasOpen && nav.contains(document.activeElement)) {
+      button.focus({ preventScroll: true });
+    }
   };
   button.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -113,6 +126,7 @@ function setupHeaderMenu() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') toggle(false);
   });
+  window.addEventListener('resize', () => { if (innerWidth > 860) toggle(false); });
   document.addEventListener('tn:route', () => toggle(false));
 }
 

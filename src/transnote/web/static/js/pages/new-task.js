@@ -1,11 +1,12 @@
-import { api } from '../api.js?v=20261121-motion4';
-import { esc, toast, debounce } from '../ui.js?v=20261121-motion4';
-import { navigate } from '../router.js?v=20261121-motion4';
+import { api } from '../api.js?v=20261121-rc1';
+import { esc, toast } from '../ui.js?v=20261121-rc1';
+import { navigate } from '../router.js?v=20261121-rc1';
 
 const state = {
   step: 1,
   url: '',
   peek: null,
+  peeking: false,
   scope: 'link',
   p: '',
   limit: 3,
@@ -18,7 +19,10 @@ const state = {
   timestamps: false,
   emoji: false,
   force: false,
+  initialized: false,
 };
+
+const modelsCache = new Map();
 
 function stepBar() {
   return `<div class="stepbar">
@@ -29,6 +33,7 @@ function stepBar() {
 }
 
 function peekCard() {
+  if (state.peeking) return `<div class="hint peek-loading"><span class="live-dot"></span>正在解析链接…</div>`;
   if (!state.peek) return `<div class="hint">粘贴链接后会自动解析合集信息。</div>`;
   const p = state.peek;
   if (!p.ok) return `<div class="error-banner">${esc(p.error || '无法解析链接')}</div>`;
@@ -119,28 +124,65 @@ function summary(meta, models) {
 }
 
 export default async function newTask() {
-  const meta = await api.get('/api/meta');
   const page = document.getElementById('page');
-  state.quality = meta.defaults?.quality || 'balanced';
-  state.profile = meta.defaults?.course_profile || 'auto';
-  state.preset = meta.defaults?.llm_preset || '';
-  state.glossaryMode = meta.defaults?.glossary_mode || 'title+subtitle';
-  state.frames = !!meta.defaults?.frames;
-  // 章节标题 emoji 默认关闭：画面摘录等标题更干净，需要的人可在选项里打开。
-  state.emoji = false;
+  const meta = await api.get('/api/meta');
+  if (!page.isConnected) return null;
+
+  function applyDefaults() {
+    state.quality = meta.defaults?.quality || 'balanced';
+    state.profile = meta.defaults?.course_profile || 'auto';
+    state.preset = meta.defaults?.llm_preset || '';
+    state.glossaryMode = meta.defaults?.glossary_mode || 'title+subtitle';
+    state.frames = !!meta.defaults?.frames;
+    state.timestamps = false;
+    state.emoji = false;
+    state.force = false;
+  }
+  if (!state.initialized) {
+    applyDefaults();
+    state.initialized = true;
+  }
+  state.peeking = false;
   let models = [];
+  let modelsSeq = 0;
+  let peekSeq = 0;
+  let peekTimer = null;
 
   async function loadModels() {
+    const presetKey = state.preset || '';
+    if (modelsCache.has(presetKey)) {
+      models = modelsCache.get(presetKey);
+      return;
+    }
+    const seq = ++modelsSeq;
     try {
       const r = await api.get('/api/models' + (state.preset ? `?preset=${encodeURIComponent(state.preset)}` : ''));
+      if (seq !== modelsSeq || presetKey !== (state.preset || '')) return;
       models = r.models || [];
-    } catch { models = []; }
+      modelsCache.set(presetKey, models);
+    } catch {
+      if (seq === modelsSeq && presetKey === (state.preset || '')) models = [];
+    }
   }
   async function peek() {
+    if (!page.isConnected) return;
     const url = state.url.trim();
-    if (!url) { state.peek = null; refreshPeekUI(); return; }
-    try { state.peek = await api.get(`/api/peek?url=${encodeURIComponent(url)}`); }
-    catch (e) { state.peek = { ok: false, error: e.message }; }
+    const seq = ++peekSeq;
+    if (!url) {
+      state.peek = null;
+      state.peeking = false;
+      refreshPeekUI();
+      return;
+    }
+    state.peeking = true;
+    state.peek = null;
+    refreshPeekUI();
+    let result;
+    try { result = await api.get(`/api/peek?url=${encodeURIComponent(url)}`); }
+    catch (e) { result = { ok: false, error: e.message }; }
+    if (seq !== peekSeq || !page.isConnected) return;
+    state.peek = result;
+    state.peeking = false;
     refreshPeekUI();
   }
 
@@ -198,8 +240,16 @@ export default async function newTask() {
 
   function wire() {
     const url = page.querySelector('#nt-url');
-    url?.addEventListener('input', debounce(() => { state.url = url.value; peek(); }, 700));
-    url?.addEventListener('blur', () => { state.url = url.value; peek(); });
+    url?.addEventListener('input', () => {
+      state.url = url.value;
+      state.peek = null;
+      state.peeking = false;
+      peekSeq += 1;
+      refreshPeekUI();
+      clearTimeout(peekTimer);
+      peekTimer = setTimeout(peek, 700);
+    });
+    url?.addEventListener('blur', () => { clearTimeout(peekTimer); state.url = url.value; peek(); });
     page.querySelector('#nt-next')?.addEventListener('click', () => { state.step = 2; paint(); });
     page.querySelectorAll('input[name="scope"]').forEach((r) => r.addEventListener('change', () => { state.scope = r.value; paint(); }));
     page.querySelector('#nt-limit')?.addEventListener('change', (e) => { state.limit = Math.max(1, +e.target.value || 1); paint(); });
@@ -252,6 +302,15 @@ export default async function newTask() {
     try {
       await api.post('/api/grab', body);
       toast('任务已开始');
+      state.step = 1;
+      state.url = '';
+      state.peek = null;
+      state.peeking = false;
+      state.scope = 'link';
+      state.p = '';
+      state.limit = 3;
+      state.model = '';
+      applyDefaults();
       navigate('/runs');
     } catch (e) {
       toast(e.message, 'error');
@@ -259,7 +318,14 @@ export default async function newTask() {
     }
   }
 
-  await loadModels();
   paint();
+  loadModels().then(() => {
+    if (!page.isConnected) return;
+    const select = page.querySelector('#nt-model');
+    if (select) {
+      select.innerHTML = `<option value="">供应商默认</option>${models.map((m) => `<option value="${esc(m.id)}" ${state.model === m.id ? 'selected' : ''}>${esc(m.name || m.id)}</option>`).join('')}`;
+    }
+    updateSummary();
+  });
   return { title: '新建任务', crumb: [] };
 }

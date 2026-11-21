@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261121-motion4';
-import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText } from '../ui.js?v=20261121-motion4';
+import { api } from '../api.js?v=20261121-rc1';
+import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText, confirmDialog } from '../ui.js?v=20261121-rc1';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -72,7 +72,12 @@ export default async function runs() {
     logPinned = true;
 
     left.querySelector('#run-stop')?.addEventListener('click', async () => {
-      if (!confirm('停止当前任务？当前单集收尾后不再继续，成果会保留。')) return;
+      if (!await confirmDialog({
+        title: '停止当前任务？',
+        body: '<div class="mini">当前单集收尾后不再继续，已经生成的成果会保留。</div>',
+        confirmText: '停止任务',
+        danger: true,
+      })) return;
       try { await api.post('/api/cancel'); toast('已请求停止'); } catch (e) { toast(e.message, 'error'); }
     });
     left.querySelector('#log-copy')?.addEventListener('click', () => {
@@ -228,7 +233,11 @@ export default async function runs() {
   }
 
   await refresh();
-  timer = setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, 1000);
+  if (!page.isConnected) return { title: '任务', crumb: [] };
+  timer = setInterval(() => {
+    if (!page.isConnected) { clearInterval(timer); timer = null; return; }
+    if (!document.hidden) refresh().catch(() => {});
+  }, 1000);
   return {
     title: '任务',
     crumb: [],

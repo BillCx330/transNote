@@ -1,5 +1,5 @@
-import { api, qs } from '../api.js?v=20261121-motion4';
-import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, debounce, thumb, dismissModal } from '../ui.js?v=20261121-motion4';
+import { api, qs } from '../api.js?v=20261121-rc1';
+import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, thumb, dismissModal, bindModal } from '../ui.js?v=20261121-rc1';
 
 const state = { q: '', status: 'all', sort: 'recent', page: 1, limit: 20, selected: new Set() };
 
@@ -41,7 +41,9 @@ async function openDelete(course, onDone) {
   wrap.className = 'modal-backdrop';
   wrap.innerHTML = deleteDialog(course);
   root.appendChild(wrap);
-  const close = () => dismissModal(wrap);
+  const close = () => { unbind(); dismissModal(wrap); };
+  let unbind = () => {};
+  unbind = bindModal(wrap, close);
   wrap.querySelectorAll('[data-act="close"]').forEach((b) => { b.onclick = close; });
   const notes = wrap.querySelector('#del-notes');
   wrap.querySelector('[data-act="ok"]').onclick = async () => {
@@ -73,26 +75,42 @@ async function openDelete(course, onDone) {
 
 export default async function courses() {
   const page = document.getElementById('page');
-  await load();
-  async function load() {
-    const data = await api.get('/api/courses' + qs({ q: state.q, status: state.status, sort: state.sort, page: state.page, limit: state.limit }));
+  let searchTimer = null;
+  let loadSeq = 0;
+  await load({ initial: true });
+  async function load(opts = {}) {
+    const initial = opts.initial === true;
+    clearTimeout(searchTimer);
+    const seq = ++loadSeq;
+    let data;
+    try {
+      data = await api.get('/api/courses' + qs({ q: state.q, status: state.status, sort: state.sort, page: state.page, limit: state.limit }));
+    } catch (e) {
+      if (initial) throw e;
+      if (seq === loadSeq && page.isConnected) toast(e.message, 'error');
+      return;
+    }
+    if (seq !== loadSeq) return;
     render(data);
   }
   function render(data) {
     const allChecked = data.items.length > 0 && data.items.every((c) => state.selected.has(c.course_id));
+    const focused = document.activeElement;
+    const keepSearch = focused?.id === 'course-q';
+    const caret = keepSearch ? focused.selectionStart : null;
     page.innerHTML = `
       <div class="page-head"><div><h1>课程库</h1><div class="sub">所有处理过的合集与成品笔记。</div></div></div>
       <div class="toolbar">
         <div class="search-wrap search"><input class="input" id="course-q" placeholder="搜索标题、UP 或 BV 号" value="${esc(state.q)}" aria-label="搜索课程"><span class="search-ico">⌕</span></div>
         <div class="row wrap" id="course-filters">
-          ${[['all','全部'],['active','进行中'],['done','已完成'],['failed','有失败'],['pending','未开始']].map(([k,l]) => `<button class="chip ${state.status===k?'active':''}" data-status="${k}">${l}</button>`).join('')}
+          ${[['all','全部'],['active','进行中'],['done','已完成'],['failed','有失败'],['pending','未开始']].map(([k,l]) => `<button class="chip ${state.status===k?'active':''}" data-status="${k}" aria-pressed="${state.status===k}">${l}</button>`).join('')}
         </div>
         <select class="select" id="course-sort" aria-label="排序">
           <option value="recent" ${state.sort==='recent'?'selected':''}>最近处理</option>
           <option value="progress" ${state.sort==='progress'?'selected':''}>进度</option>
           <option value="title" ${state.sort==='title'?'selected':''}>标题</option>
         </select>
-        <button class="btn icon subtle" id="course-refresh" title="刷新">↻</button>
+        <button class="btn icon subtle" id="course-refresh" title="刷新" aria-label="刷新课程列表">↻</button>
       </div>
       <div id="bulkbar"></div>
       <div class="table-wrap courses-wrap"><table class="data courses-table">
@@ -107,6 +125,13 @@ export default async function courses() {
         <button class="btn small" id="next-page" ${data.page>=data.total_pages?'disabled':''}>下一页</button>
       </div>`;
     wire(data);
+    if (keepSearch) {
+      const input = page.querySelector('#course-q');
+      if (input) {
+        input.focus({ preventScroll: true });
+        if (caret != null) input.setSelectionRange(caret, caret);
+      }
+    }
   }
   function updateBulk() {
     const n = state.selected.size;
@@ -126,7 +151,12 @@ export default async function courses() {
   function wire(data) {
     updateBulk();
     const q = page.querySelector('#course-q');
-    q?.addEventListener('input', debounce(() => { state.q = q.value.trim(); state.page = 1; load(); }, 260));
+    q?.addEventListener('input', () => {
+      state.q = q.value.trim();
+      state.page = 1;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(load, 260);
+    });
     page.querySelectorAll('[data-status]').forEach((b) => b.addEventListener('click', () => { state.status = b.dataset.status; state.page = 1; load(); }));
     page.querySelector('#course-sort')?.addEventListener('change', (e) => { state.sort = e.target.value; state.page = 1; load(); });
     page.querySelector('#course-refresh')?.addEventListener('click', load);

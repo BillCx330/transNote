@@ -12,7 +12,12 @@ async function request(path, options = {}) {
     headers['Content-Type'] = 'application/json';
     options.body = JSON.stringify(options.body);
   }
-  const res = await fetch(path, { ...options, headers });
+  let res;
+  try {
+    res = await fetch(path, { ...options, headers });
+  } catch {
+    throw new ApiError('网络请求失败，请检查连接');
+  }
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
@@ -26,7 +31,12 @@ async function request(path, options = {}) {
 export const api = {
   get: (path) => request(path),
   text: async (path) => {
-    const res = await fetch(path);
+    let res;
+    try {
+      res = await fetch(path);
+    } catch {
+      throw new ApiError('网络请求失败，请检查连接');
+    }
     const body = await res.text();
     if (!res.ok) throw new ApiError(body.slice(0, 200) || `HTTP ${res.status}`, res.status);
     return body;

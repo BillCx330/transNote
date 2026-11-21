@@ -379,6 +379,8 @@
 .note-paper h1 { font-size: 33px; line-height: 1.25; letter-spacing: -.045em; font-weight: 780; margin: 0 0 20px; }
 .note-paper h2 { font-size: 23px; margin: 38px 0 14px; padding-bottom: 9px; border-bottom: 1px solid var(--stroke); font-weight: 750; letter-spacing: -.03em; }
 .note-paper h3 { font-size: 17px; margin: 26px 0 9px; font-weight: 700; }
+.note-paper h2, .note-paper h3 { scroll-margin-top: calc(var(--topbar-h) + 24px); }
+body.reader-immersive .note-paper h2, body.reader-immersive .note-paper h3 { scroll-margin-top: 24px; }
 .note-paper p { margin: 12px 0; }
 .note-paper ul, .note-paper ol { padding-left: 24px; }
 .note-paper li { margin: 4px 0; }
@@ -472,6 +474,7 @@ body.reader-immersive .page { max-width: none; padding-top: 24px; }
 .summary-row span { color: var(--text-3); }
 .summary-row b { text-align: right; font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
 .peek-card { display: flex; gap: 12px; padding: 12px; margin-top: 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--stroke); }
+.peek-loading { display: flex; align-items: center; gap: 7px; margin-top: 12px; }
 .peek-card img { width: 112px; height: 68px; object-fit: cover; border-radius: 4px; background: var(--surface); }
 .peek-card .info { min-width: 0; }
 .peek-card .name { font-weight: 650; font-size: 13px; }
@@ -608,6 +611,10 @@ body.reader-immersive .page { max-width: none; padding-top: 24px; }
 }
 .accent-choice:hover { border-color: var(--text-3); color: var(--text); }
 .accent-choice.active { border-color: var(--brand); color: var(--text); box-shadow: inset 0 0 0 1px var(--brand); }
+:root[data-theme="dark"] .accent-choice[data-accent="cobalt"] { --brand: #8fb0ff; }
+:root[data-theme="dark"] .accent-choice[data-accent="pine"] { --brand: #5eead4; }
+:root[data-theme="dark"] .accent-choice[data-accent="clay"] { --brand: #f0b35a; }
+:root[data-theme="dark"] .accent-choice[data-accent="plum"] { --brand: #c4a2f5; }
 .accent-dot { width: 13px; height: 13px; border-radius: 50%; background: var(--brand); flex: 0 0 auto; }
 #settings-body { max-width: 760px; }
 .settings-card { margin-bottom: 0; }

@@ -3,6 +3,17 @@ let current = null;
 let seq = 0;
 let enterTimer = null;
 
+function mountPage() {
+  const old = document.getElementById('page');
+  const page = document.createElement('main');
+  page.id = 'page';
+  page.className = 'page';
+  page.tabIndex = -1;
+  if (old) old.replaceWith(page);
+  else document.getElementById('app').appendChild(page);
+  return page;
+}
+
 function revealPage(page) {
   page.classList.remove('page-enter');
   // Restart the cascade when a route is replaced quickly.
@@ -58,12 +69,14 @@ function match(path) {
 }
 
 export async function render() {
-  const page = document.getElementById('page');
-  if (!page) return;
+  const page = mountPage();
   const hit = match(location.pathname);
   if (!hit) {
-    page.innerHTML = `<div class="empty-state"><div class="empty-icon">404</div><h3>页面不存在</h3><p>没有找到这个地址。</p><a class="btn primary" href="/" data-link>回到概览</a></div>`;
+    page.innerHTML = `<div class="page-head"><div><h1>页面不存在</h1><div class="sub">没有找到这个地址。</div></div></div>
+      <div class="empty-state"><div class="empty-icon">404</div><p>检查一下链接，或回到概览继续。</p><a class="btn primary" href="/" data-link>回到概览</a></div>`;
+    page.setAttribute('aria-busy', 'false');
     setHeader('页面不存在');
+    revealPage(page);
     return;
   }
   const my = ++seq;
@@ -87,8 +100,15 @@ export async function render() {
   } catch (err) {
     if (my !== seq) return;
     console.error(err);
-    page.innerHTML = `<div class="error-banner">页面加载失败：${String(err?.message || err)}</div><div class="row" style="margin-top:12px"><button class="btn" onclick="location.reload()">刷新</button></div>`;
+    page.innerHTML = `<div class="page-head"><div><h1>页面加载失败</h1><div class="sub">请确认本地服务仍在运行。</div></div></div>
+      <div class="error-banner"></div>
+      <div class="row" style="margin-top:12px"><button class="btn" id="page-retry">刷新</button></div>`;
+    const banner = page.querySelector('.error-banner');
+    if (banner) banner.textContent = `页面加载失败：${String(err?.message || err)}`;
+    page.querySelector('#page-retry')?.addEventListener('click', () => location.reload());
     page.setAttribute('aria-busy', 'false');
+    setHeader('页面加载失败');
+    revealPage(page);
   }
 }
 

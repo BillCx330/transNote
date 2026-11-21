@@ -74,6 +74,7 @@ export function toast(message, type = 'ok', timeout = 4200) {
     setTimeout(() => el.remove(), 180);
   };
   el.querySelector('.close').onclick = remove;
+  while (root.children.length >= 3) root.firstElementChild.remove();
   root.appendChild(el);
   setTimeout(remove, timeout);
 }
@@ -86,6 +87,22 @@ export function dismissModal(wrap, delay = 260) {
   }
   wrap.classList.add('closing');
   setTimeout(() => wrap.remove(), delay);
+}
+
+export function bindModal(wrap, close) {
+  const onKey = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    }
+  };
+  const onBackdrop = (e) => { if (e.target === wrap) close(); };
+  document.addEventListener('keydown', onKey);
+  wrap.addEventListener('click', onBackdrop);
+  return () => {
+    document.removeEventListener('keydown', onKey);
+    wrap.removeEventListener('click', onBackdrop);
+  };
 }
 
 export function confirmDialog({ title, body = '', confirmText = '确定', cancelText = '取消', danger = false }) {
@@ -104,13 +121,15 @@ export function confirmDialog({ title, body = '', confirmText = '确定', cancel
       </div>`;
     const close = (value) => {
       if (wrap.classList.contains('closing')) return;
+      unbind();
       dismissModal(wrap);
       resolve(value);
     };
+    let unbind = () => {};
+    unbind = bindModal(wrap, () => close(false));
     wrap.querySelector('.modal-close').onclick = () => close(false);
     wrap.querySelector('[data-act="cancel"]').onclick = () => close(false);
     wrap.querySelector('[data-act="ok"]').onclick = () => close(true);
-    wrap.addEventListener('click', (e) => { if (e.target === wrap) close(false); });
     root.appendChild(wrap);
     wrap.querySelector('[data-act="ok"]').focus();
   });

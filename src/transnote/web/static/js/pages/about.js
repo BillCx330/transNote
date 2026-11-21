@@ -1,10 +1,11 @@
-import { api } from '../api.js?v=20261121-motion4';
-import { esc } from '../ui.js?v=20261121-motion4';
+import { api } from '../api.js?v=20261121-rc1';
+import { esc } from '../ui.js?v=20261121-rc1';
 
 export default async function about() {
   const page = document.getElementById('page');
   let meta = {};
   try { meta = await api.get('/api/meta'); } catch { /* ignore */ }
+  if (!page.isConnected) return null;
   page.innerHTML = `<div class="page-head"><div><h1>诊断与关于</h1><div class="sub">本机服务状态、版本和文档入口。</div></div></div>
     <div class="grid cols-2">
       <div class="card"><div class="card-head"><h3>运行环境</h3></div><div class="card-body stack">
