@@ -1,15 +1,15 @@
-import { api } from './api.js?v=20261120-fix12';
-import { route, startRouter } from './router.js?v=20261120-fix12';
-import { cycleTheme, applyTheme, getTheme } from './theme.js?v=20261120-fix12';
-import { toast } from './ui.js?v=20261120-fix12';
-import overview from './pages/overview.js?v=20261120-fix12';
-import newTask from './pages/new-task.js?v=20261120-fix12';
-import runs from './pages/runs.js?v=20261120-fix12';
-import courses from './pages/courses.js?v=20261120-fix12';
-import courseDetail from './pages/course.js?v=20261120-fix12';
-import reader from './pages/reader.js?v=20261120-fix12';
-import settings from './pages/settings.js?v=20261120-fix12';
-import about from './pages/about.js?v=20261120-fix12';
+import { api } from './api.js?v=20261121-theme2';
+import { route, startRouter } from './router.js?v=20261121-theme2';
+import { cycleTheme, applyTheme, getTheme, cycleAccent, accentLabel, applyAccent } from './theme.js?v=20261121-theme2';
+import { toast } from './ui.js?v=20261121-theme2';
+import overview from './pages/overview.js?v=20261121-theme2';
+import newTask from './pages/new-task.js?v=20261121-theme2';
+import runs from './pages/runs.js?v=20261121-theme2';
+import courses from './pages/courses.js?v=20261121-theme2';
+import courseDetail from './pages/course.js?v=20261121-theme2';
+import reader from './pages/reader.js?v=20261121-theme2';
+import settings from './pages/settings.js?v=20261121-theme2';
+import about from './pages/about.js?v=20261121-theme2';
 
 route('/', overview);
 route('/new', newTask);
@@ -43,6 +43,7 @@ function markNav(path) {
 
 function setupTheme() {
   applyTheme();
+  applyAccent();
   const btn = document.getElementById('theme-btn');
   const paint = () => {
     const cur = getTheme();
@@ -51,6 +52,20 @@ function setupTheme() {
   };
   paint();
   btn.addEventListener('click', () => { cycleTheme(); paint(); });
+  const accentBtn = document.getElementById('accent-btn');
+  const paintAccent = () => {
+    if (!accentBtn) return;
+    const label = accentLabel();
+    accentBtn.title = `强调色：${label}（点击切换）`;
+    accentBtn.setAttribute('aria-label', `强调色：${label}，点击切换`);
+  };
+  accentBtn?.addEventListener('click', () => {
+    const next = cycleAccent();
+    paintAccent();
+    toast(`强调色：${accentLabel(next)}`);
+  });
+  paintAccent();
+  document.addEventListener('tn:accent', paintAccent);
   const media = matchMedia('(prefers-color-scheme: dark)');
   media.addEventListener?.('change', () => { if (getTheme() === 'system') applyTheme(); });
   document.addEventListener('tn:theme', paint);

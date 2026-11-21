@@ -159,18 +159,33 @@ textarea.input { min-height: 112px; resize: vertical; font-family: var(--font-mo
   place-items: center;
   overflow: hidden;
   border-radius: 6px;
-  background: var(--surface-2);
-  color: var(--text-2);
+  background: var(--thumb-bg, var(--surface-2));
+  color: var(--thumb-fg, var(--text-2));
   flex: 0 0 auto;
+}
+.thumb::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--thumb-edge, transparent);
+  pointer-events: none;
 }
 .thumb .thumb-letter { font-size: 14px; font-weight: 700; letter-spacing: -.02em; }
 .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.thumb.tone-0, .thumb.tone-3 { background: #e8eefb; color: #2c4a75; }
-.thumb.tone-1, .thumb.tone-4 { background: #eff0ed; color: #565650; }
-.thumb.tone-2 { background: #e3ebfa; color: #1e40af; }
-[data-theme="dark"] .thumb.tone-0, [data-theme="dark"] .thumb.tone-3 { background: #1a2434; color: #b9cbe7; }
-[data-theme="dark"] .thumb.tone-1, [data-theme="dark"] .thumb.tone-4 { background: #232320; color: #c4c4bc; }
-[data-theme="dark"] .thumb.tone-2 { background: #1a2740; color: #a8c0ec; }
+.thumb.tone-0 { --thumb-bg: #e8eefb; --thumb-fg: #2c4a75; --thumb-edge: #3b6fb0; }
+.thumb.tone-1 { --thumb-bg: #e7f3ef; --thumb-fg: #225f56; --thumb-edge: #3d8274; }
+.thumb.tone-2 { --thumb-bg: #f6ece2; --thumb-fg: #7c4a22; --thumb-edge: #b06a33; }
+.thumb.tone-3 { --thumb-bg: #eff1df; --thumb-fg: #4f5d2f; --thumb-edge: #7a8a45; }
+.thumb.tone-4 { --thumb-bg: #f2e9f7; --thumb-fg: #613a72; --thumb-edge: #8a5a9e; }
+[data-theme="dark"] .thumb.tone-0 { --thumb-bg: #1a2434; --thumb-fg: #b9cbe7; --thumb-edge: #5f8dcc; }
+[data-theme="dark"] .thumb.tone-1 { --thumb-bg: #172a26; --thumb-fg: #a7d8cc; --thumb-edge: #4f9b8a; }
+[data-theme="dark"] .thumb.tone-2 { --thumb-bg: #2b2119; --thumb-fg: #e0b58a; --thumb-edge: #b97a45; }
+[data-theme="dark"] .thumb.tone-3 { --thumb-bg: #25261a; --thumb-fg: #cdd3a6; --thumb-edge: #8f9b5d; }
+[data-theme="dark"] .thumb.tone-4 { --thumb-bg: #261c2d; --thumb-fg: #d6b8e6; --thumb-edge: #9d6cb5; }
+.detail-cover::after { width: 3px; }
 
 .search-wrap { position: relative; }
 .search-wrap .search-ico {

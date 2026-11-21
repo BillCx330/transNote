@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261120-fix12';
-import { esc, toast, confirmDialog } from '../ui.js?v=20261120-fix12';
-import { getTheme, setTheme } from '../theme.js?v=20261120-fix12';
+import { api } from '../api.js?v=20261121-theme2';
+import { esc, toast, confirmDialog } from '../ui.js?v=20261121-theme2';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-theme2';
 
 const SECTIONS = [
   ['credentials', '凭据'],
@@ -78,9 +78,14 @@ export default async function settings({ query }) {
 
   function appearanceHtml() {
     const cur = getTheme();
+    const accent = getAccent();
     return `<div class="card settings-card"><div class="card-head"><h3>主题</h3></div><div class="card-body"><div class="row wrap">
       ${[['light', '亮色'], ['dark', '暗色'], ['system', '跟随系统']].map(([k, l]) => `<button class="chip ${cur === k ? 'active' : ''}" data-theme="${k}">${l}</button>`).join('')}
     </div><div class="hint" style="margin-top:10px">暗色主题也会影响笔记阅读页和代码块。</div></div></div>
+    <div class="card settings-card"><div class="card-head"><h3>强调色</h3></div><div class="card-body">
+      <div class="accent-picker">${ACCENTS.map(([k, l]) => `<button class="accent-choice ${accent === k ? 'active' : ''}" data-accent="${k}"><span class="accent-dot"></span>${l}</button>`).join('')}</div>
+      <div class="hint" style="margin-top:10px">影响顶部导航下划线、进度条、标题短线和焦点；正文保持中性，不跟随变色。</div>
+    </div></div>
     <div class="card settings-card"><div class="card-head"><h3>界面</h3></div><div class="card-body"><div class="stack">
       <label class="check-row"><input type="checkbox" checked disabled><span class="text"><b>危险操作二次确认</b><span>删除记录、产物或笔记前会显示确认范围。</span></span></label>
       <label class="check-row"><input type="checkbox" checked disabled><span class="text"><b>日志跟随最新</b><span>任务页会自动滚动到最新日志。</span></span></label>
@@ -109,6 +114,7 @@ export default async function settings({ query }) {
 
   function wire() {
     page.querySelectorAll('[data-theme]').forEach((b) => b.onclick = () => { setTheme(b.dataset.theme); render(); });
+    page.querySelectorAll('[data-accent]').forEach((b) => b.onclick = () => { setAccent(b.dataset.accent); render(); });
     if (section === 'credentials') wireCredentials();
   }
 

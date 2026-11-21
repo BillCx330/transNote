@@ -1,6 +1,6 @@
-import { api, qs } from '../api.js?v=20261120-fix12';
-import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, debounce, thumb } from '../ui.js?v=20261120-fix12';
-import { navigate } from '../router.js?v=20261120-fix12';
+import { api, qs } from '../api.js?v=20261121-theme2';
+import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, debounce, thumb } from '../ui.js?v=20261121-theme2';
+import { navigate } from '../router.js?v=20261121-theme2';
 
 function deleteEpisodeDialog(course, ep) {
   return `<div class="modal" role="dialog" aria-modal="true">
