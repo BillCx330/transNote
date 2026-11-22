@@ -1,7 +1,7 @@
-import { api } from '../api.js?v=20261122-rc59';
-import { esc, safeHref, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261122-rc59';
-import { navigate } from '../router.js?v=20261122-rc59';
-import DOMPurify from '../../vendor/purify.es.js?v=20261122-rc59';
+import { api } from '../api.js?v=20261122-rc60';
+import { esc, safeHref, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261122-rc60';
+import { navigate } from '../router.js?v=20261122-rc60';
+import DOMPurify from '../../vendor/purify.es.js?v=20261122-rc60';
 
 // Notes are authored by an LLM from Bilibili titles/subtitles, so the body is
 // untrusted. DOMPurify is the primary filter; the config below narrows it to
@@ -48,6 +48,33 @@ function sanitizeHtml(html) {
   const t = document.createElement('template');
   t.innerHTML = String(clean);
   return t.content;
+}
+
+function auditHtml(audit, fm) {
+  const fab = audit?.fabrication || [];
+  const count = Number(audit?.fabrication_count ?? fm.fabrication_issues ?? 0);
+  const unsupported = audit?.unsupported_evidence || [];
+  const others = (audit?.issues || []).filter((x) => x.type !== '编造');
+  const blocks = [];
+  if (count > 0) {
+    const items = fab.map((x) => `<li><span class="badge danger">${esc(x.type || '编造')}</span> ${esc(x.detail || '')}</li>`).join('');
+    blocks.push(`<div class="audit-box danger">
+      <div class="audit-head"><b>审校指出 ${esc(count)} 条事实 / 归属风险</b><span class="mini">建议对照原视频核对关键数字、API 和行为描述</span></div>
+      ${items ? `<details class="audit-details" open><summary>查看具体位置</summary><ol class="audit-list">${items}</ol></details>` : `<div class="mini">这份旧笔记只记录了数量；重新生成后可查看具体问题位置。</div>`}
+    </div>`);
+  }
+  if (unsupported.length) {
+    blocks.push(`<div class="audit-box warn">
+      <div class="audit-head"><b>以下内容在原文 / 画面中找不到依据</b><span class="mini">可能是作者补充或转写听错，建议核对</span></div>
+      <div class="audit-tokens">${unsupported.map((t) => `<code>${esc(t)}</code>`).join('')}</div>
+    </div>`);
+  }
+  if (others.length) {
+    blocks.push(`<details class="audit-box neutral"><summary>审校还留有 ${others.length} 条提示</summary>
+      <ol class="audit-list">${others.map((x) => `<li><span class="badge">${esc(x.type || '问题')}</span> ${esc(x.detail || '')}</li>`).join('')}</ol>
+    </details>`);
+  }
+  return blocks.join('');
 }
 
 function protectMath(md) {
@@ -128,6 +155,10 @@ export default async function reader({ params, query }) {
       <div class="row"><a class="btn primary" href="/courses/${encodeURIComponent(courseId)}?tab=episodes" data-link>返回合集</a><a class="btn" href="/runs" data-link>查看任务</a></div></div>`;
     return { title, crumb: [{ label: '课程库', href: '/courses' }, { label: course.title, href: `/courses/${encodeURIComponent(courseId)}` }] };
   }
+  let audit = null;
+  try {
+    audit = await api.get(`/api/note/audit?course_id=${encodeURIComponent(courseId)}&idx=${idx}`);
+  } catch { /* 旧服务/旧笔记没有 audit 接口时退回 frontmatter 数量 */ }
   if (!page.isConnected) return null;
   const { fm, body } = splitFrontmatter(raw);
   let noteContent;
@@ -156,7 +187,7 @@ export default async function reader({ params, query }) {
       <button class="btn small subtle" id="reader-rerun">重跑此集</button>
       <button class="btn small danger" id="reader-delete">删除笔记</button>
     </div>
-    ${Number(fm.fabrication_issues || 0) > 0 ? `<div class="error-banner" style="margin-bottom:16px"><b>审校仍有 ${esc(fm.fabrication_issues)} 条编造风险</b> · 建议对照原视频核对关键数字、API 和行为描述。</div>` : ''}
+    ${auditHtml(audit, fm)}
     <div class="reader-layout">
       <aside class="reader-toc" aria-label="目录">
         <div class="toc-title">目录</div>

@@ -1925,6 +1925,95 @@ def _emoji_headings_disabled(text: str) -> bool:
     return not (match and match.group(1) == "true")
 
 
+@app.get("/api/note/audit")
+def note_audit(course_id: str, idx: int) -> dict:
+    """阅读页的审校详情：具体是哪条问题、哪些词在原文/画面里找不到依据。"""
+    course_id = _safe_course_id(course_id)
+    cfg = _cfg()
+    ep_dir = cfg.data_dir / "courses" / course_id / "episodes" / f"p{idx:03d}"
+    note_path = ep_dir / "note.md"
+    summary_path = ep_dir / "summary.json"
+    if not note_path.is_file():
+        raise HTTPException(404, "笔记不存在")
+
+    # 旧笔记只有 frontmatter 里的数量，没有 detail；先留一个兜底数量。
+    front_count = 0
+    try:
+        note_text = note_path.read_text(encoding="utf-8", errors="replace")
+        m = re.search(r"^fabrication_issues:\s*(\d+)", note_text, re.M)
+        front_count = int(m.group(1)) if m else 0
+    except OSError:
+        pass
+
+    if not summary_path.is_file():
+        return {
+            "ok": True,
+            "exists": False,
+            "fabrication": [],
+            "fabrication_count": front_count,
+            "issues": [],
+            "unsupported_evidence": [],
+            "hard_warnings": [],
+            "score": 0,
+            "rounds": 0,
+        }
+    try:
+        data = json.loads(summary_path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, json.JSONDecodeError):
+        data = None
+    if not isinstance(data, dict):
+        return {
+            "ok": True,
+            "exists": False,
+            "fabrication": [],
+            "fabrication_count": front_count,
+            "issues": [],
+            "unsupported_evidence": [],
+            "hard_warnings": [],
+            "score": 0,
+            "rounds": 0,
+        }
+
+    usage = data.get("usage")
+    if not isinstance(usage, dict):
+        usage = {}
+    quality = usage.get("quality")
+    if not isinstance(quality, dict):
+        quality = {}
+    review = usage.get("review")
+    if not isinstance(review, dict):
+        review = {}
+    try:
+        score = int(float(usage.get("quality_score") or 0))
+    except (TypeError, ValueError):
+        score = 0
+    try:
+        rounds = int(float(usage.get("review_rounds") or 0))
+    except (TypeError, ValueError):
+        rounds = 0
+    final = []
+    for item in (review.get("final_issues") or [])[:12]:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("type") or "问题").strip()
+        detail = str(item.get("detail") or "").strip()
+        if not detail:
+            continue
+        final.append({"type": kind, "detail": detail[:1200], "round": item.get("round") or 0})
+    fabrication = [x for x in final if x["type"] == "编造"]
+    return {
+        "ok": True,
+        "exists": True,
+        "fabrication": fabrication,
+        "fabrication_count": max(front_count, len(fabrication)),
+        "issues": final,
+        "unsupported_evidence": list(quality.get("unsupported_evidence") or [])[:8],
+        "hard_warnings": list(quality.get("hard_warnings") or [])[:8],
+        "score": score,
+        "rounds": rounds,
+    }
+
+
 @app.get("/api/note", response_class=PlainTextResponse)
 def note(course_id: str, idx: int, download: bool = False) -> str:
     course_id = _safe_course_id(course_id)

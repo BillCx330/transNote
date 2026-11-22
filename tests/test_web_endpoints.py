@@ -52,6 +52,58 @@ def test_spa_shell_and_retired_legacy_route(tmp_path, monkeypatch):
         assert missing_api.status_code == 404
 
 
+def test_note_audit_returns_issue_details_and_evidence(tmp_path, monkeypatch):
+    import json
+    import transnote.web.app as web_app
+
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(web_app, "_cfg", lambda: cfg)
+    ep_dir = cfg.data_dir / "courses" / "BVaudit" / "episodes" / "p001"
+    ep_dir.mkdir(parents=True)
+    (ep_dir / "note.md").write_text(
+        '---\nfabrication_issues: 1\n---\n\n## 内容\n\n正文。\n',
+        encoding="utf-8",
+    )
+    (ep_dir / "summary.json").write_text(
+        json.dumps(
+            {
+                "usage": {
+                    "quality_score": 87,
+                    "review_rounds": 2,
+                    "quality": {
+                        "unsupported_evidence": ["GPT-4"],
+                        "hard_warnings": [],
+                    },
+                    "review": {
+                        "final_issues": [
+                            {"type": "编造", "detail": "P12 把老师的推测写成了结论", "round": 2},
+                            {"type": "压缩", "detail": "延伸讲解被压缩", "round": 1},
+                        ]
+                    },
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with TestClient(web_app.app) as client:
+        out = client.get("/api/note/audit", params={"course_id": "BVaudit", "idx": 1}).json()
+    assert out["fabrication_count"] == 1
+    assert out["fabrication"][0]["detail"].startswith("P12")
+    assert out["unsupported_evidence"] == ["GPT-4"]
+    assert {x["type"] for x in out["issues"]} == {"编造", "压缩"}
+
+
+def test_note_audit_unknown_note_is_404(tmp_path, monkeypatch):
+    import transnote.web.app as web_app
+
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(web_app, "_cfg", lambda: cfg)
+    with TestClient(web_app.app) as client:
+        assert client.get("/api/note/audit", params={"course_id": "BVnone", "idx": 1}).status_code == 404
+
+
 def test_meta_reports_asr_environment(tmp_path, monkeypatch):
     import transnote.web.app as web_app
 
