@@ -377,7 +377,7 @@
 }
 .toc-link:hover { color: var(--text); transform: translateX(2px); }
 .toc-link.l3 { padding-left: 22px; font-size: 11px; }
-.toc-link.active { border-left-color: var(--text); color: var(--text); font-weight: 650; }
+.toc-link.active { border-left-color: var(--brand); color: var(--text); font-weight: 650; }
 .reader-meta { position: sticky; top: calc(var(--topbar-h) + 24px); display: grid; gap: 0; }
 .reader-meta .meta-card {
   padding: 14px 0 16px;
@@ -690,7 +690,7 @@ body.reader-immersive .page { max-width: none; padding-top: 24px; }
   transition: color var(--dur-1) var(--ease), border-color var(--dur-2) var(--ease);
 }
 .settings-nav button:hover { color: var(--text); }
-.settings-nav button.active { color: var(--text); border-bottom-color: var(--text); font-weight: 650; background: transparent; }
+.settings-nav button.active { color: var(--text); border-bottom-color: var(--brand); font-weight: 650; background: transparent; }
 .accent-picker { display: flex; flex-wrap: wrap; gap: 8px; }
 .accent-choice {
   display: inline-flex;

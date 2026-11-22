@@ -92,7 +92,7 @@
   color: var(--text);
   font-weight: 650;
 }
-.nav-item.active .nav-label::after { background: var(--text); transform: scaleX(1); }
+.nav-item.active .nav-label::after { background: var(--brand); transform: scaleX(1); }
 .nav-badge {
   position: absolute;
   left: 100%;

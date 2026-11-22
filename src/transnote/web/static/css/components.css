@@ -395,7 +395,7 @@ table.data input[type="checkbox"] { width: 15px; height: 15px; accent-color: var
   white-space: nowrap;
 }
 .tab:hover { color: var(--text); }
-.tab.active { color: var(--text); border-bottom-color: var(--text); font-weight: 650; }
+.tab.active { color: var(--text); border-bottom-color: var(--brand); font-weight: 650; }
 .tab { transition: color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease); }
 
 .empty-state { padding: 48px 0; color: var(--text-2); }
