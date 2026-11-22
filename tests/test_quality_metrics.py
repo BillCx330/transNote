@@ -292,6 +292,29 @@ def test_plan_knowledge_point_coverage_flags_missing_point():
     assert any("疑似漏写知识点" in w for w in r.hard_warnings)
 
 
+def test_plan_coverage_accepts_title_match_when_asr_terms_are_noisy():
+    """知识点标题已在笔记里出现时，不因 ASR 关键词命中率低而误报漏写。"""
+    plan = NotePlan(
+        sections=[
+            PlanSection(title="行列式的计算", role="定义", from_line=1, to_line=1),
+            PlanSection(title="PyCharm 缩进与复制快捷键", role="步骤", from_line=2, to_line=3),
+        ]
+    )
+    det = "行列式 按行展开 代数余子式 计算 余子式"
+    noisy = [
+        _seg("p2", "这一块是不是有大量的缩进啊 唉我想把它顶到最前面 顶格对齐", 10_000),
+        _seg("p3", "你按你的制表符 也就是这个 table 键 它是往后走", 20_000),
+    ]
+    plan_segs = [_seg("p1", det, 0)] + noisy
+    note = (
+        "## 1. 📦 行列式的计算\n\n按行展开，用代数余子式逐项计算。\n\n"
+        "## 2. ⌨️ PyCharm 缩进与复制快捷键\n\n"
+        "选中多行后按 Tab，按 Shift+Tab 顶格对齐；按 Ctrl+D 复制当前行。\n"
+    )
+    r = analyze(note, plan=plan, plan_segments=plan_segs)
+    assert r.missing_plan_sections == []
+
+
 def test_plan_knowledge_point_coverage_accepts_covered_note():
     plan, plan_segs = _plan_fixture()
     note = (

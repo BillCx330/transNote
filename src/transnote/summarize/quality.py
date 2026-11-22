@@ -395,6 +395,11 @@ def _plan_coverage(
     if plan is None or not plan.sections or not plan_segments:
         return []
     note = _normalize(_body(md))
+    headings = "".join(
+        _normalize(_EMOJI.sub("", _heading_text(line)))
+        for line in md.splitlines()
+        if line.startswith("## ")
+    )
     checked = 0
     missing: list[str] = []
     seen: set[str] = set()
@@ -408,10 +413,15 @@ def _plan_coverage(
         if not terms:
             continue
         checked += 1
+        title = (sec.title or "").strip()
+        # 标题就是知识点本身。ASR 片段的关键词命中率会被噪声碎片拉低，
+        # 只要笔记里已有同名 ## 小节，就不再报“漏写知识点”。
+        title_key = _normalize(title)
+        if title_key and title_key in headings:
+            continue
         hit = sum(1 for t in terms if t in note) / len(terms)
         if hit >= 0.3:
             continue
-        title = (sec.title or "").strip()
         if title and title not in seen:
             seen.add(title)
             missing.append(title)
