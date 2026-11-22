@@ -1,5 +1,5 @@
-import { api, qs } from '../api.js?v=20261121-rc32';
-import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, thumb, openDeleteScope, enhanceSelects } from '../ui.js?v=20261121-rc32';
+import { api, qs } from '../api.js?v=20261121-rc36';
+import { esc, fmtWhen, statusBadge, toast, emptyState, thumb, openDeleteScope, enhanceSelects } from '../ui.js?v=20261121-rc36';
 
 const state = { q: '', status: 'all', sort: 'recent', page: 1, limit: 20, selected: new Set() };
 
@@ -100,15 +100,27 @@ export default async function courses() {
   function updateBulk() {
     const n = state.selected.size;
     const bar = page.querySelector('#bulkbar');
-    bar.innerHTML = n ? `<div class="bulkbar"><b>${n}</b> 门课程已选择<span class="spacer"></span><button class="btn small" id="bulk-clear">取消选择</button><button class="btn small danger" id="bulk-delete">删除记录</button></div>` : '';
+    bar.innerHTML = n ? `<div class="bulkbar"><b>${n}</b> 门课程已选择<span class="spacer"></span><button class="btn small" id="bulk-clear">取消选择</button><button class="btn small danger" id="bulk-delete">删除</button></div>` : '';
     bar.querySelector('#bulk-clear')?.addEventListener('click', () => { state.selected.clear(); load(); });
     bar.querySelector('#bulk-delete')?.addEventListener('click', async () => {
-      if (!await confirmDialog({ title: `删除 ${n} 条课程记录？`, body: '<div class="mini">只删除数据库记录，data/ 与 notes/ 文件会保留。</div>', confirmText: '删除记录', danger: true })) return;
-      for (const id of [...state.selected]) {
-        try { await api.delete(`/api/courses/${encodeURIComponent(id)}`, { records: true }); } catch (e) { toast(e.message, 'error'); }
-      }
+      const ids = [...state.selected];
+      if (!ids.length) return;
+      const scope = await openDeleteScope({
+        title: `删除选中的 ${ids.length} 门课程？`,
+        intro: '默认只移除数据库记录；中间产物和导出成品可选，删除会先进入回收站，可在设置 → 数据中恢复。',
+        recordsHint: '课程、单集、任务与产物索引；不会动磁盘文件',
+        dataHint: 'data/courses 下这些课程的字幕、转写、截图与笔记',
+        notesHint: 'notes/ 下这些课程的 Markdown、assets 与目录',
+        onConfirm: async (chosen) => {
+          for (const id of ids) {
+            await api.delete(`/api/courses/${encodeURIComponent(id)}`, chosen);
+          }
+          return true;
+        },
+      });
+      if (!scope) return;
       state.selected.clear();
-      toast('已删除记录');
+      toast('已删除');
       await load();
     });
   }

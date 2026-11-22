@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261121-rc32';
-import { esc } from '../ui.js?v=20261121-rc32';
+import { api } from '../api.js?v=20261121-rc36';
+import { esc } from '../ui.js?v=20261121-rc36';
 
 export default async function about() {
   const page = document.getElementById('page');
@@ -18,7 +18,7 @@ export default async function about() {
       <div class="card"><div class="card-head"><h3>自检入口</h3></div><div class="card-body stack">
         <a class="btn" href="/api/health" target="_blank">打开 /api/health</a>
         <a class="btn" href="/api/meta" target="_blank">打开 /api/meta</a>
-        <a class="btn" href="/legacy">打开旧版界面</a>
+        <a class="btn" href="/settings?tab=models" data-link>打开模型与档位设置</a>
         <div class="hint">环境依赖（ffmpeg、CUDA、模型下载）请运行 <code>transnote doctor</code>。</div>
       </div></div>
       <div class="card"><div class="card-head"><h3>文档</h3></div><div class="card-body stack">

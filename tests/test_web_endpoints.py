@@ -36,7 +36,7 @@ def _cfg(tmp_path):
     )
 
 
-def test_spa_shell_and_legacy_routes():
+def test_spa_shell_and_retired_legacy_route():
     import transnote.web.app as web_app
 
     with TestClient(web_app.app) as client:
@@ -45,7 +45,7 @@ def test_spa_shell_and_legacy_routes():
         assert "transNote" in shell.text
         legacy = client.get("/legacy")
         assert legacy.status_code == 200
-        assert "载入中" in legacy.text or "transNote" in legacy.text
+        assert legacy.text == client.get("/").text
         missing_api = client.get("/api/not-a-real-endpoint")
         assert missing_api.status_code == 404
 

@@ -140,11 +140,27 @@ def test_frontend_protects_math_from_markdown_escaping():
 
     base = Path("src/transnote/web/static")
     reader = (base / "js" / "pages" / "reader.js").read_text(encoding="utf-8")
-    legacy = (base / "legacy.html").read_text(encoding="utf-8")
     css = (base / "css" / "pages.css").read_text(encoding="utf-8")
     assert "function protectMath" in reader
-    assert "protectMath(body)" in legacy
     assert ".katex-display" in css
+
+
+def test_new_task_frontend_covers_the_grab_contract():
+    """新建任务必须把 GrabReq 的每个选项都发给后端，避免高级选项只做了一半。"""
+    from pathlib import Path
+
+    from transnote.web.app import GrabReq
+
+    base = Path("src/transnote/web/static/js/pages")
+    js = (base / "new-task.js").read_text(encoding="utf-8")
+    missing = [name for name in GrabReq.model_fields if f"{name}:" not in js]
+    assert missing == [], missing
+    assert "/api/subtitle" in js
+    assert "parseEpisodes" in js
+
+    settings = (base / "settings.js").read_text(encoding="utf-8")
+    assert "/api/tiers/custom" in settings
+    assert "tier-save" in settings
 
 
 def test_frontend_progress_payload_fields_match_backend():

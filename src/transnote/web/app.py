@@ -787,11 +787,6 @@ def index() -> str:
     return (_STATIC / "index.html").read_text(encoding="utf-8")
 
 
-@app.get("/legacy", response_class=HTMLResponse)
-def legacy() -> str:
-    return (_STATIC / "legacy.html").read_text(encoding="utf-8")
-
-
 def _tier_payload(tier) -> dict:
     return {
         "key": tier.key,

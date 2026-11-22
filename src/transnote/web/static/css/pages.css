@@ -569,6 +569,21 @@ body.reader-immersive .page { max-width: none; padding-top: 24px; }
 .ep-pick .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .advanced-section { border: 1px solid var(--stroke); border-radius: 8px; padding: 14px; margin-top: 12px; background: var(--surface); }
 .advanced-section h4 { margin: 0 0 10px; font-size: 12px; color: var(--text-2); }
+.advanced-section input[type="file"].input { padding: 7px 9px; color: var(--text-2); }
+.advanced-section input[type="file"].input::file-selector-button { margin-right: 10px; padding: 5px 10px; border: 1px solid var(--stroke-strong); border-radius: 6px; background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }
+.advanced-section input[type="file"].input::file-selector-button:hover { background: var(--surface-hover); }
+.advanced { margin-top: 18px; border-top: 1px solid var(--stroke); padding-top: 14px; }
+.advanced > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; font-size: 12px; font-weight: 650; color: var(--text-2); }
+.advanced > summary::-webkit-details-marker { display: none; }
+.advanced > summary::after { content: '＋'; margin-left: auto; color: var(--text-3); font-weight: 400; }
+.advanced[open] > summary::after { content: '－'; }
+.advanced > summary .badge { font-weight: 500; }
+.advanced .advbody { padding-top: 16px; }
+.advanced .adv-checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; margin-top: 14px; }
+.advanced .adv-checks .check-control { min-height: 38px; }
+.tier-compare { font-size: 12px; }
+.tier-compare th, .tier-compare td { white-space: nowrap; }
+.tier-compare tbody th { text-align: left; font-weight: 600; color: var(--text-2); }
 @media (max-width: 1050px) {
   .newtask-layout { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   .summary-card { position: static; border-left: 0; padding-left: 0; border-top: 1px solid var(--stroke); padding-top: 20px; }
@@ -578,6 +593,7 @@ body.reader-immersive .page { max-width: none; padding-top: 24px; }
   .step { padding-right: 2px; }
   .step-arrow { display: none; }
   .tier-params { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .advanced .adv-checks { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Runs */

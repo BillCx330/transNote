@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc32';
-import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc32';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc32';
+import { api } from '../api.js?v=20261121-rc36';
+import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc36';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc36';
 
 function fmtBytes(n) {
   const value = Number(n || 0);
@@ -22,7 +22,8 @@ export default async function settings({ query }) {
   const page = document.getElementById('page');
   let section = query.get('tab') || 'credentials';
   if (!SECTIONS.some(([k]) => k === section)) section = 'credentials';
-  const [meta, settings] = await Promise.all([api.get('/api/meta'), api.get('/api/settings')]);
+  const [metaInitial, settings] = await Promise.all([api.get('/api/meta'), api.get('/api/settings')]);
+  let meta = metaInitial;
   if (!page.isConnected) return null;
   const cfg = settings || {};
   let activePreset = cfg.llm?.preset || meta.llm_preset || '';
@@ -84,14 +85,41 @@ export default async function settings({ query }) {
   }
 
   function modelsHtml() {
+    const custom = (meta.tiers || []).find((t) => t.key === 'custom');
+    const base = custom || (meta.tiers || []).find((t) => t.key === 'balanced') || {};
+    const windowMin = Math.round(Number(base.window_ms || 600_000) / 60_000);
+    const tiers = (meta.tiers || []).filter((t) => !t.placeholder);
+    const compareRows = [
+      ['转写模型', (t) => t.asr_model],
+      ['补字幕缺口', (t) => (t.fill_gaps ? '开启' : '关闭')],
+      ['章节窗口', (t) => `${Math.round(Number(t.window_ms || 0) / 60_000)} 分钟`],
+      ['审校轮数', (t) => t.review_rounds],
+      ['自评阈值', (t) => t.review_threshold],
+    ];
     return `<div class="card settings-card"><div class="card-head"><h3>当前模型</h3></div><div class="card-body"><div class="stack">
       <div class="summary-row"><span>供应商</span><b>${esc(meta.llm_preset || '—')}</b></div>
       <div class="summary-row"><span>模型</span><b>${esc(meta.model || '—')}</b></div>
       <div class="summary-row"><span>可用供应商</span><b>${esc((meta.llm_presets || []).map((p) => p.label || p.key).join(' / '))}</b></div>
       <div class="summary-row"><span>课程类型预设</span><b>${esc((meta.course_profiles || []).map((p) => p.label).join(' / '))}</b></div>
-      <div class="hint">模型和 base_url 在 config.yaml 的 llm.presets 里维护；网页只负责选择与测试。</div>
-      <div><a class="btn" href="/legacy">打开旧版详细设置</a></div>
-    </div></div></div>`;
+      <div class="hint">模型和 base_url 在 config.yaml 的 llm.presets 里维护；网页负责选择、测试与本次任务覆盖。</div>
+    </div></div></div>
+    <div class="card settings-card"><div class="card-head"><h3>自定义质量档位</h3><div class="right"><span class="badge ${custom ? 'success' : 'warn'}">${custom ? `已配置 · ${esc(custom.label)}` : '未配置'}</span></div></div><div class="card-body">
+      <div class="form-grid">
+        <label class="field"><span>档位名称</span><input class="input" id="tier-label" maxlength="8" placeholder="例如 精读" value="${esc(custom?.label || '')}"></label>
+        <label class="field"><span>转写模型</span><select class="select" id="tier-asr">${[['tiny', 'tiny（最快）'], ['base', 'base'], ['small', 'small'], ['medium', 'medium'], ['large-v3', 'large-v3（最准）']].map(([k, l]) => `<option value="${k}" ${base.asr_model === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="field"><span>章节窗口（分钟）</span><input class="input" id="tier-window" type="number" min="2" max="30" value="${esc(windowMin)}"></label>
+        <label class="field"><span>审校轮数</span><input class="input" id="tier-rounds" type="number" min="0" max="4" value="${esc(base.review_rounds ?? 2)}"></label>
+        <label class="field"><span>自评阈值</span><input class="input" id="tier-threshold" type="number" min="50" max="95" value="${esc(base.review_threshold ?? 80)}"></label>
+        <label class="field"><span>字幕缺口</span><label class="check-control"><input type="checkbox" id="tier-gaps" ${base.fill_gaps !== false ? 'checked' : ''}><span>覆盖率低于 90% 时补缺口</span></label></label>
+      </div>
+      <div class="row wrap" style="margin-top:14px"><button class="btn primary" id="tier-save">保存自定义档位</button><button class="btn danger" id="tier-delete" ${custom ? '' : 'disabled'}>删除自定义</button></div>
+      <div class="hint" id="tier-result" style="margin-top:8px">${custom ? '保存后会覆盖当前自定义档位；新任务里可直接选择。' : '保存后会在新建任务的质量档位里出现。'}</div>
+    </div></div>
+    <div class="card settings-card"><div class="card-head"><h3>档位对比</h3></div><div class="card-body">
+      <div class="table-wrap"><table class="data tier-compare"><thead><tr><th>参数</th>${tiers.map((t) => `<th>${esc(t.label)}</th>`).join('')}</tr></thead><tbody>
+        ${compareRows.map(([label, fn]) => `<tr><th>${label}</th>${tiers.map((t) => `<td>${esc(fn(t) ?? '—')}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div>
+    </div></div>`;
   }
 
   function appearanceHtml() {
@@ -224,10 +252,58 @@ export default async function settings({ query }) {
   document.addEventListener('tn:theme', syncAppearance, { signal: events.signal });
   document.addEventListener('tn:accent', syncAppearance, { signal: events.signal });
 
+  function wireModels() {
+    const result = (msg, ok) => {
+      const el = page.querySelector('#tier-result');
+      if (el) {
+        el.textContent = msg;
+        el.style.color = ok ? 'var(--success)' : 'var(--danger)';
+      }
+    };
+    page.querySelector('#tier-save')?.addEventListener('click', async () => {
+      const label = page.querySelector('#tier-label').value.trim() || '自定义';
+      const asrModel = page.querySelector('#tier-asr').value;
+      const windowMin = Number(page.querySelector('#tier-window').value);
+      const rounds = Number(page.querySelector('#tier-rounds').value);
+      const threshold = Number(page.querySelector('#tier-threshold').value);
+      if (!(windowMin >= 2 && windowMin <= 30)) return result('章节窗口需在 2–30 分钟之间', false);
+      if (!(rounds >= 0 && rounds <= 4)) return result('审校轮数需在 0–4 之间', false);
+      if (!(threshold >= 50 && threshold <= 95)) return result('自评阈值需在 50–95 之间', false);
+      try {
+        await api.post('/api/tiers/custom', {
+          label,
+          asr_model: asrModel,
+          fill_gaps: page.querySelector('#tier-gaps').checked,
+          window_ms: Math.round(windowMin * 60_000),
+          review_rounds: rounds,
+          review_threshold: threshold,
+        });
+        toast('自定义档位已保存');
+        meta = await api.get('/api/meta');
+        render();
+      } catch (e) { result(e.message, false); }
+    });
+    page.querySelector('#tier-delete')?.addEventListener('click', async () => {
+      if (!await confirmDialog({
+        title: '删除自定义档位？',
+        body: '<div class="mini">删除后，正在使用「自定义」的任务会退回标准档位；已经生成的笔记不受影响。</div>',
+        confirmText: '删除',
+        danger: true,
+      })) return;
+      try {
+        await api.delete('/api/tiers/custom');
+        toast('已删除自定义档位');
+        meta = await api.get('/api/meta');
+        render();
+      } catch (e) { result(e.message, false); }
+    });
+  }
+
   function wire() {
     page.querySelectorAll('[data-theme]').forEach((b) => b.onclick = () => setTheme(b.dataset.theme));
     page.querySelectorAll('[data-accent]').forEach((b) => b.onclick = () => setAccent(b.dataset.accent));
     if (section === 'credentials') wireCredentials();
+    if (section === 'models') wireModels();
     if (section === 'data') wireData();
   }
 
