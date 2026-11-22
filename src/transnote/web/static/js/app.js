@@ -1,15 +1,15 @@
-import { api } from './api.js?v=20261121-rc21';
-import { route, startRouter, navigate } from './router.js?v=20261121-rc21';
-import { cycleTheme, applyTheme, getTheme, cycleAccent, accentLabel, applyAccent, setTheme } from './theme.js?v=20261121-rc21';
-import { toast, esc } from './ui.js?v=20261121-rc21';
-import overview from './pages/overview.js?v=20261121-rc21';
-import newTask from './pages/new-task.js?v=20261121-rc21';
-import runs from './pages/runs.js?v=20261121-rc21';
-import courses from './pages/courses.js?v=20261121-rc21';
-import courseDetail from './pages/course.js?v=20261121-rc21';
-import reader from './pages/reader.js?v=20261121-rc21';
-import settings from './pages/settings.js?v=20261121-rc21';
-import about from './pages/about.js?v=20261121-rc21';
+import { api } from './api.js?v=20261121-rc23';
+import { route, startRouter, navigate } from './router.js?v=20261121-rc23';
+import { cycleTheme, applyTheme, getTheme, cycleAccent, accentLabel, applyAccent, setTheme } from './theme.js?v=20261121-rc23';
+import { toast, esc } from './ui.js?v=20261121-rc23';
+import overview from './pages/overview.js?v=20261121-rc23';
+import newTask from './pages/new-task.js?v=20261121-rc23';
+import runs from './pages/runs.js?v=20261121-rc23';
+import courses from './pages/courses.js?v=20261121-rc23';
+import courseDetail from './pages/course.js?v=20261121-rc23';
+import reader from './pages/reader.js?v=20261121-rc23';
+import settings from './pages/settings.js?v=20261121-rc23';
+import about from './pages/about.js?v=20261121-rc23';
 
 route('/', overview);
 route('/new', newTask);
@@ -228,7 +228,7 @@ function setupSearch() {
     }
     box.innerHTML = items.map((x, i) => `<button class="command-item ${i === active ? 'active' : ''}" data-index="${i}">
       <span class="title">${esc(x.title)}</span>
-      <span class="meta">${esc([x.type === 'course' ? '课程' : '分集', x.subtitle, x.snippet].filter(Boolean).join(' · '))}</span>
+      <span class="meta">${esc([x.type === 'course' ? '课程' : '分集', x.subtitle, x.type === 'episode' && x.has_note === false ? '尚未生成笔记' : x.snippet].filter(Boolean).join(' · '))}</span>
     </button>`).join('');
     box.querySelectorAll('.command-item').forEach((el) => {
       el.onclick = () => {

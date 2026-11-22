@@ -285,3 +285,30 @@ def test_search_finds_course_and_note_text(tmp_path, monkeypatch):
         by_note = client.get("/api/search", params={"q": "小括号"}).json()["items"]
         assert any(x["type"] == "episode" and x["idx"] == 1 for x in by_note)
         assert by_note[0]["snippet"]
+
+def test_search_links_pending_episode_to_course_not_reader(tmp_path, monkeypatch):
+    from transnote.domain.models import Episode
+    from transnote.store.db import Database
+
+    cfg, *_ = _setup(tmp_path)
+    db = Database(cfg.data_dir / "transnote.db")
+    db.upsert_episode(Episode(
+        id="BVtest_p002", course_id="BVtest", idx=2, bvid="BVtest", cid=2,
+        title="第二讲 未生成", duration_ms=60_000, page_url="https://example.com/BVtest?p=2",
+    ))
+    db.close()
+
+    client, _ = _client(monkeypatch, cfg)
+    with client:
+        before = client.get("/api/search", params={"q": "第二讲"}).json()["items"]
+        pending = next(x for x in before if x["idx"] == 2)
+        assert pending["has_note"] is False
+        assert pending["href"] == "/courses/BVtest?tab=episodes"
+
+        note = cfg.data_dir / "courses" / "BVtest" / "episodes" / "p002" / "note.md"
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text("# 第二讲\n", encoding="utf-8")
+        after = client.get("/api/search", params={"q": "第二讲"}).json()["items"]
+        ready = next(x for x in after if x["idx"] == 2)
+        assert ready["has_note"] is True
+        assert ready["href"] == "/courses/BVtest/episodes/2"

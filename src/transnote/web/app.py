@@ -1245,36 +1245,39 @@ def search(q: str = "", limit: int = 20) -> dict:
                 items.append({
                     "type": "course", "course_id": c["id"], "title": title,
                     "subtitle": str(c.get("up_name") or ""), "snippet": "",
-                    "href": f"/courses/{c['id']}", "score": 2,
+                    "href": f"/courses/{c['id']}", "score": 3,
                 })
         for cid, c in courses.items():
             for ep in db.list_episodes(cid):
                 title = str(ep["title"] or "")
-                href = f"/courses/{cid}/episodes/{ep['idx']}"
-                found = term in title.casefold()
+                note_path = cfg.data_dir / "courses" / cid / "episodes" / f"p{ep['idx']:03d}" / "note.md"
+                has_note = note_path.is_file()
+                title_hit = term in title.casefold()
+                found = title_hit
                 snippet = ""
-                if not found:
-                    note = cfg.data_dir / "courses" / cid / "episodes" / f"p{ep['idx']:03d}" / "note.md"
-                    if note.is_file():
-                        try:
-                            body = note.read_text(encoding="utf-8", errors="replace")
-                            if body.startswith("---"):
-                                body = body.split("---", 2)[-1]
-                            pos = body.casefold().find(term)
-                            if pos >= 0:
-                                found = True
-                                snippet = " ".join(body[max(0, pos - 40):pos + 120].split())
-                        except OSError:
-                            pass
+                if has_note and not title_hit:
+                    try:
+                        body = note_path.read_text(encoding="utf-8", errors="replace")
+                        if body.startswith("---"):
+                            body = body.split("---", 2)[-1]
+                        pos = body.casefold().find(term)
+                        if pos >= 0:
+                            found = True
+                            snippet = " ".join(body[max(0, pos - 40):pos + 120].split())
+                    except OSError:
+                        pass
                 if found:
                     items.append({
                         "type": "episode", "course_id": cid, "idx": int(ep["idx"]),
                         "title": title, "subtitle": str(c.get("title") or ""),
-                        "snippet": snippet, "href": href, "score": 3 if term in title.casefold() else 1,
+                        "snippet": snippet,
+                        "has_note": has_note,
+                        "href": f"/courses/{cid}/episodes/{ep['idx']}" if has_note else f"/courses/{cid}?tab=episodes",
+                        "score": (4 if title_hit else 1) if has_note else 0,
                     })
     finally:
         db.close()
-    items.sort(key=lambda x: (-int(x["score"]), x["title"].casefold()))
+    items.sort(key=lambda x: (-float(x["score"]), x["title"].casefold()))
     return {"items": items[:limit], "total": len(items)}
 
 

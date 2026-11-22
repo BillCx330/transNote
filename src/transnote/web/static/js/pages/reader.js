@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc21';
-import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc21';
-import { navigate } from '../router.js?v=20261121-rc21';
+import { api } from '../api.js?v=20261121-rc23';
+import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc23';
+import { navigate } from '../router.js?v=20261121-rc23';
 
 const DROP_TAGS = 'script,iframe,object,embed,link,meta,form,base,style,noscript';
 
@@ -70,15 +70,29 @@ export default async function reader({ params }) {
   const courseId = params.id;
   const idx = Number(params.idx);
   const page = document.getElementById('page');
-  const [detail, raw] = await Promise.all([
-    api.get(`/api/courses/${encodeURIComponent(courseId)}`),
-    api.text(`/api/note?course_id=${encodeURIComponent(courseId)}&idx=${idx}`),
-  ]);
+  const detail = await api.get(`/api/courses/${encodeURIComponent(courseId)}`);
   if (!page.isConnected) return null;
   const course = detail.course;
   const ep = detail.episodes.find((x) => x.idx === idx);
   const eps = detail.episodes;
   const pos = eps.findIndex((x) => x.idx === idx);
+  let raw;
+  try {
+    raw = await api.text(`/api/note?course_id=${encodeURIComponent(courseId)}&idx=${idx}`);
+  } catch (e) {
+    if (!page.isConnected) return null;
+    if (e.status && e.status !== 404) {
+      page.innerHTML = `<div class="page-head"><div><h1>页面加载失败</h1><div class="sub">${esc(course.title)} · P${idx}</div></div></div>
+        <div class="error-banner">${esc(e.message || '读取笔记失败')}</div>`;
+      return { title: course.title, crumb: [{ label: '课程库', href: '/courses' }] };
+    }
+    const title = ep?.title || `P${idx}`;
+    page.innerHTML = `<div class="page-head"><div><h1>${esc(title)}</h1><div class="sub">${esc(course.title)} · 这一集还没有生成笔记。</div></div></div>
+      <div class="empty-state"><div class="empty-icon">·</div><h3>还没有笔记</h3><p>这集可能仍在处理、已停止，或只保留了中间产物。回到合集可以查看状态、继续处理或重跑。</p>
+      <div class="row"><a class="btn primary" href="/courses/${encodeURIComponent(courseId)}?tab=episodes" data-link>返回合集</a><a class="btn" href="/runs" data-link>查看任务</a></div></div>`;
+    return { title, crumb: [{ label: '课程库', href: '/courses' }, { label: course.title, href: `/courses/${encodeURIComponent(courseId)}` }] };
+  }
+  if (!page.isConnected) return null;
   const { fm, body } = splitFrontmatter(raw);
   let html = '';
   if (window.marked) {
