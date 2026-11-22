@@ -60,6 +60,7 @@ def test_meta_reports_asr_environment():
     assert all({"downloaded", "download_mb"} <= set(m) for m in asr["models"])
     assert {"ok", "detail"} <= set(asr["cuda"])
     assert asr["cache_dir"]
+    assert "general" in {p["key"] for p in payload["course_profiles"]}
 
 
 def test_settings_llm_key_is_saved_per_preset(tmp_path, monkeypatch):

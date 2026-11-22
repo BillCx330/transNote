@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc41';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc41';
-import { navigate } from '../router.js?v=20261121-rc41';
+import { api } from '../api.js?v=20261121-rc44';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc44';
+import { navigate } from '../router.js?v=20261121-rc44';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -14,6 +14,8 @@ const ASR_MODELS = [
   ['medium', 'medium（更准，更慢）'],
   ['large-v3', 'large-v3（最准，最慢）'],
 ];
+
+const REASONING_LABELS = { high: '高', medium: '中', low: '低' };
 
 const state = {
   step: 1,
@@ -189,6 +191,60 @@ function cudaInfo() {
   return meta?.asr?.cuda || { ok: false, detail: '尚未检测' };
 }
 
+function asrSourceLabel() {
+  if (state.asrModel) return '手动覆盖';
+  const p = profileInfo();
+  if (state.quality === 'balanced' && p.entry?.asr_model && p.entry.asr_model !== tierFor().asr_model) {
+    return `${p.entry.label || p.label}预设`;
+  }
+  return '质量档位';
+}
+
+function profileHintText() {
+  const p = profileInfo();
+  if (state.profile === 'auto' && !state.peek?.profile) {
+    return '粘贴链接后按标题自动识别；预设只补充术语表和必要的 ASR/思考设置。';
+  }
+  const entry = p.entry;
+  if (!entry) return '不套预设；转写、术语表和思考强度完全跟随质量档位与手选项。';
+  const bits = [];
+  const baseAsr = tierFor().asr_model || '—';
+  if (entry.asr_model) {
+    if (state.asrModel) bits.push(`ASR 手动 ${state.asrModel}`);
+    else if (state.quality === 'balanced' && entry.asr_model !== baseAsr) bits.push(`ASR ${baseAsr} → ${entry.asr_model}`);
+    else if (state.quality === 'balanced') bits.push(`ASR ${baseAsr}`);
+    else bits.push(`ASR 保持档位 ${baseAsr}`);
+  }
+  if (entry.reasoning_effort) {
+    if (state.reasoningEffort) bits.push(`思考手动 ${REASONING_LABELS[state.reasoningEffort] || state.reasoningEffort}`);
+    else if (state.quality === 'balanced' || state.quality === 'thorough') {
+      bits.push(`思考 ${REASONING_LABELS[entry.reasoning_effort] || entry.reasoning_effort}`);
+    } else {
+      bits.push('思考保持当前设置');
+    }
+  }
+  if (state.glossaryMode === 'off') bits.push('术语表关闭（预设不补）');
+  else if (state.glossaryMode === 'subtitle') bits.push('术语表从字幕补充');
+  else if (state.glossary.trim()) bits.push('术语表使用手填内容');
+  else bits.push('补充课程术语表');
+  return `${bits.join('；')}。笔记结构仍由内容判断。`;
+}
+
+function qualityHintText() {
+  const t = tierFor();
+  const base = t.asr_model || '—';
+  const eff = effectiveAsr();
+  const p = profileInfo();
+  let note;
+  if (state.asrModel) note = `基础 ${base} → 手动 ${eff}`;
+  else if (state.quality === 'balanced' && p.entry?.asr_model && eff !== base) {
+    note = `基础 ${base} → 本课 ${eff}（${p.entry.label || p.label}预设）`;
+  } else {
+    note = `转写 ${eff}`;
+  }
+  return [t.tagline || '', `${note}${asrCacheSuffix(eff)}`].filter(Boolean).join(' · ');
+}
+
 function asrEnvHtml() {
   const info = meta?.asr || {};
   const cuda = cudaInfo();
@@ -239,10 +295,11 @@ function summary() {
     ? `${state.glossary.trim().split(/[,，\n]/)[0]}…（手动）`
     : ({ 'title+subtitle': '标题 + 字幕', title: '只用标题', subtitle: '只用字幕', off: '不用' }[state.glossaryMode] || state.glossaryMode);
   const reasoning = state.reasoningEffort
-    ? ({ high: '高（本次覆盖）', medium: '中（本次覆盖）', low: '低（本次覆盖）' }[state.reasoningEffort] || state.reasoningEffort)
+    ? `${REASONING_LABELS[state.reasoningEffort] || state.reasoningEffort}（本次覆盖）`
     : ((state.quality === 'balanced' || state.quality === 'thorough') && profile.entry?.reasoning_effort
-      ? ({ high: '高', medium: '中', low: '低' }[profile.entry.reasoning_effort] || profile.entry.reasoning_effort)
+      ? `${REASONING_LABELS[profile.entry.reasoning_effort] || profile.entry.reasoning_effort}（${profile.entry.label || profile.label}预设）`
       : '');
+  const asrSource = asrSourceLabel();
   const lang = { zh: '中文', en: '英文', ja: '日文' }[state.subtitleLang] || state.subtitleLang;
   return `<div class="card summary-card"><div class="card-head"><h3>任务摘要</h3></div><div class="card-body">
     <div class="summary-row"><span>课程</span><b>${esc(state.peek?.title || '尚未解析')}</b></div>
@@ -251,7 +308,7 @@ function summary() {
     <div class="summary-row"><span>质量档位</span><b>${esc(tierFor().label || state.quality)}</b></div>
     <div class="tier-detail compact">
       <div class="tier-params">
-        <div><span>转写</span><b>${esc(effectiveAsr())}${state.asrDevice !== 'auto' ? ` · ${esc(state.asrDevice)}` : ''}${esc(asrCacheSuffix(effectiveAsr()))}</b></div>
+        <div><span>转写</span><b>${esc(effectiveAsr())}${asrSource !== '质量档位' ? `（${esc(asrSource)}）` : ''}${state.asrDevice !== 'auto' ? ` · ${esc(state.asrDevice)}` : ''}${esc(asrCacheSuffix(effectiveAsr()))}</b></div>
         <div><span>补全遗漏</span><b>${esc(p.fill)}</b></div>
         <div><span>审校</span><b>${esc(reviewLabel())}</b></div>
         <div><span>分段窗口</span><b>${esc(p.window)}</b></div>
@@ -516,8 +573,8 @@ export default async function newTask() {
           </div>
           <div class="step-panel ${step === 3 ? 'active' : ''}">
             <div class="form-grid">
-              <label class="field"><span>质量档位</span><select class="select" id="nt-quality">${(meta.tiers || []).map((t) => `<option value="${esc(t.key)}" ${state.quality === t.key ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select><span class="hint">${esc(tierFor().tagline || '')} · 转写 ${esc(effectiveAsr())}${esc(asrCacheSuffix(effectiveAsr()))}</span></label>
-              <label class="field"><span>课程类型</span><select class="select" id="nt-profile"><option value="auto" ${state.profile === 'auto' ? 'selected' : ''}>自动识别</option>${(meta.course_profiles || []).map((p) => `<option value="${esc(p.key)}" ${state.profile === p.key ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}<option value="none" ${state.profile === 'none' ? 'selected' : ''}>不套预设</option></select><span class="hint">只影响转写模型、术语表和推理强度；笔记结构由内容自动判断。</span></label>
+              <label class="field"><span>质量档位</span><select class="select" id="nt-quality">${(meta.tiers || []).map((t) => `<option value="${esc(t.key)}" ${state.quality === t.key ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select><span class="hint">${esc(qualityHintText())}</span></label>
+              <label class="field"><span>课程类型</span><select class="select" id="nt-profile"><option value="auto" ${state.profile === 'auto' ? 'selected' : ''}>自动识别</option>${(meta.course_profiles || []).map((p) => `<option value="${esc(p.key)}" ${state.profile === p.key ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}<option value="none" ${state.profile === 'none' ? 'selected' : ''}>不套预设</option></select><span class="hint">${esc(profileHintText())}</span></label>
               <label class="field"><span>模型供应商</span><select class="select" id="nt-preset">${(meta.llm_presets || []).map((p) => `<option value="${esc(p.key)}" ${state.preset === p.key ? 'selected' : ''}>${esc(p.label || p.key)}</option>`).join('')}</select></label>
               <label class="field"><span>模型</span><select class="select" id="nt-model"><option value="">供应商默认</option>${models.map((m) => `<option value="${esc(m.id)}" ${state.model === m.id ? 'selected' : ''}>${esc(m.name || m.id)}</option>`).join('')}</select><span class="hint" id="nt-model-hint">${state.modelsLoading ? '正在读取可用模型…' : state.modelsError ? `模型列表获取失败：${esc(state.modelsError)}。可在高级选项里手动填写模型名。` : `共 ${models.length} 个可用模型`}</span></label>
               <label class="field"><span>自动术语表</span><select class="select" id="nt-glossary-mode"><option value="title+subtitle" ${state.glossaryMode === 'title+subtitle' ? 'selected' : ''}>标题 + 字幕</option><option value="title" ${state.glossaryMode === 'title' ? 'selected' : ''}>只用标题</option><option value="subtitle" ${state.glossaryMode === 'subtitle' ? 'selected' : ''}>只用字幕</option><option value="off" ${state.glossaryMode === 'off' ? 'selected' : ''}>不用</option></select></label>

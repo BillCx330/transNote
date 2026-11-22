@@ -848,7 +848,6 @@ def meta() -> dict:
             "reasoning_effort": p.reasoning_effort,
         }
         for key, p in PROFILES.items()
-        if key != "general"
     ]
     return {
         "tiers": [_tier_payload(t) for t in list_tiers(cfg.data_dir)],

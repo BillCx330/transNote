@@ -150,3 +150,14 @@ def test_none_profile_changes_nothing() -> None:
     new, info = apply_course_profile(cfg, course, "none")
     assert info is None
     assert new is cfg
+
+
+def test_balanced_alias_gets_the_same_profile_upgrade() -> None:
+    """配置里写 default/standard 等别名时，课程预设仍应识别为标准档。"""
+    cfg = Config(quality={"profile": "default"}, asr={"initial_prompt": None})
+    course = _course("Python 编程课", ["Python 基础"])
+    new, info = apply_course_profile(cfg, course, "programming")
+    assert info is not None
+    assert new.quality_spec.key == "balanced"
+    assert new.quality_spec.asr_model == "medium"
+    assert new.llm.reasoning_effort == "high"

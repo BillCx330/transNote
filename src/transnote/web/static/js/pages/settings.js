@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc41';
-import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc41';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc41';
+import { api } from '../api.js?v=20261121-rc44';
+import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc44';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc44';
 
 function fmtBytes(n) {
   const value = Number(n || 0);
@@ -142,6 +142,7 @@ export default async function settings({ query }) {
       <div class="table-wrap"><table class="data tier-compare"><thead><tr><th>参数</th>${tiers.map((t) => `<th>${esc(t.label)}</th>`).join('')}</tr></thead><tbody>
         ${compareRows.map(([label, fn]) => `<tr><th>${label}</th>${tiers.map((t) => `<td>${esc(fn(t) ?? '—')}</td>`).join('')}</tr>`).join('')}
       </tbody></table></div>
+      <div class="hint" style="margin-top:10px">课程预设只在标准档把编程 / 数学的 ASR 从 small 升到 medium，并在标准 / 精读档补充思考强度；手选的 ASR、术语表和思考强度优先。其他档位不覆盖 ASR。</div>
     </div></div>`;
   }
 

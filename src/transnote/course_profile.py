@@ -281,11 +281,12 @@ def apply_course_profile(cfg, course, name: str | None):
 
     data = cfg.model_dump()
     changes: dict[str, object] = {}
+    tier_key = cfg.quality_spec.key
 
     quality = dict(data.get("quality") or {})
     overrides = dict(quality.get("overrides") or {})
     if (
-        cfg.quality.profile == "balanced"
+        tier_key == "balanced"
         and "asr_model" not in overrides
         and p.asr_model
         and p.asr_model != cfg.quality_spec.asr_model
@@ -308,7 +309,7 @@ def apply_course_profile(cfg, course, name: str | None):
     llm = dict(data.get("llm") or {})
     if (
         p.reasoning_effort
-        and cfg.quality.profile in {"balanced", "thorough"}
+        and tier_key in {"balanced", "thorough"}
         and not llm.get("reasoning_effort")
     ):
         llm["reasoning_effort"] = p.reasoning_effort
