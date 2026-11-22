@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261122-rc65';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261122-rc65';
-import { navigate } from '../router.js?v=20261122-rc65';
+import { api } from '../api.js?v=20261122-rc66';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261122-rc66';
+import { navigate } from '../router.js?v=20261122-rc66';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -32,7 +32,7 @@ const state = {
   model: '',
   modelManual: '',
   glossaryMode: 'title+subtitle',
-  frames: false,
+  frames: true,
   timestamps: false,
   emoji: false,
   force: false,
@@ -92,10 +92,23 @@ function peekCard() {
 }
 
 function parseEpisodes(raw) {
-  const parts = String(raw || '').replace(/[，、\s]+/g, ',').split(',').map((x) => x.trim()).filter(Boolean);
-  if (!parts.length) return [];
-  if (!parts.every((x) => /^\d+$/.test(x) && Number(x) >= 1)) return null;
-  return [...new Set(parts.map(Number))];
+  const text = String(raw || '').replace(/[，、；;]/g, ',');
+  if (!text.trim()) return [];
+  // 先把区间两侧的空格收紧，兼容“1 - 9”；再按逗号和空白拆成单个数字或区间。
+  const tokens = text.replace(/\s*([-~～–—])\s*/g, '$1')
+    .split(',').flatMap((x) => x.trim().split(/\s+/)).filter(Boolean);
+  const out = new Set();
+  for (const token of tokens) {
+    const m = token.match(/^(\d+)(?:-(\d+))?$/);
+    if (!m) return null;
+    let start = Number(m[1]);
+    let end = m[2] === undefined ? start : Number(m[2]);
+    if (start < 1 || end < 1) return null;
+    if (start > end) [start, end] = [end, start];
+    if (end - start + 1 > 2000) return null;
+    for (let i = start; i <= end; i += 1) out.add(i);
+  }
+  return [...out].sort((a, b) => a - b);
 }
 
 function pCount() {
@@ -633,7 +646,7 @@ export default async function newTask() {
           <div class="step-panel ${step === 2 ? 'active' : ''}">
             <div class="section-title">处理范围</div>
             ${[['link', '链接默认（有 ?p= 只跑该集，否则优先定位当前单集）'], ['all', '整个合集'], ['limit', '只处理前 N 集'], ['single', '只处理指定分集']].map(([k, l]) => `<label class="check-row radio-row"><input type="radio" name="scope" value="${k}" ${state.scope === k ? 'checked' : ''}><span class="text"><b>${l}</b></span></label>`).join('')}
-            <div id="scope-extra" style="margin-top:12px">${state.scope === 'limit' ? `<label class="field"><span>N</span><input class="input" id="nt-limit" type="number" min="1" max="200" value="${state.limit}"></label>` : state.scope === 'single' ? `<label class="field"><span>第几集（可填多个，逗号分隔）</span><input class="input" id="nt-p" type="text" placeholder="例如 1,2,49" value="${esc(state.p)}"><span class="hint">支持 1,2,5 或中文逗号；只处理这些分集</span></label>` : ''}</div>
+            <div id="scope-extra" style="margin-top:12px">${state.scope === 'limit' ? `<label class="field"><span>N</span><input class="input" id="nt-limit" type="number" min="1" max="200" value="${state.limit}"></label>` : state.scope === 'single' ? `<label class="field"><span>第几集（数字或区间）</span><input class="input" id="nt-p" type="text" placeholder="例如 1-9,12,20-25" value="${esc(state.p)}"><span class="hint">支持 1,2,5、1-9，区间与数字可用逗号混用；只处理这些分集</span></label>` : ''}</div>
             <div class="row between" style="margin-top:18px"><button class="btn" id="nt-back">上一步</button><button class="btn primary" id="nt-next2">下一步</button></div>
           </div>
           <div class="step-panel ${step === 3 ? 'active' : ''}">
@@ -647,10 +660,10 @@ export default async function newTask() {
               <label class="field"><span>按需截图</span><label class="check-control"><input type="checkbox" id="nt-frames" ${state.frames ? 'checked' : ''}><span>让模型自己决定看画面</span></label></label>
               <label class="field"><span>图片用法</span>
                 <div class="row wrap">
-                  <label class="check-control" title="允许模型把关系图、代码界面、公式截图放进相关正文"><input type="checkbox" id="nt-inline-frames" ${state.inlineFrames ? 'checked' : ''}><span>正文内联图示 / 截图</span></label>
-                  <label class="check-control" title="文末追加带时间的截图与画面文字"><input type="checkbox" id="nt-frame-appendix" ${state.frameAppendix ? 'checked' : ''}><span>文末附「画面摘录」</span></label>
+                  <label class="check-control ${state.frames ? '' : 'is-disabled'}" title="允许模型把关系图、代码界面、公式截图放进相关正文"><input type="checkbox" id="nt-inline-frames" ${state.inlineFrames ? 'checked' : ''} ${state.frames ? '' : 'disabled'}><span>正文内联图示 / 截图</span></label>
+                  <label class="check-control ${state.frames ? '' : 'is-disabled'}" title="文末追加带时间的截图与画面文字"><input type="checkbox" id="nt-frame-appendix" ${state.frameAppendix ? 'checked' : ''} ${state.frames ? '' : 'disabled'}><span>文末附「画面摘录」</span></label>
                 </div>
-                <span class="hint">都关掉时只保留画面文字，不往笔记里放图片；对已缓存的截图也生效</span>
+                <span class="hint">${state.frames ? '都关掉时只保留画面文字，不往笔记里放图片；对已缓存的截图也生效' : '先勾选「按需截图」才能调整图片用法'}</span>
               </label>
               <label class="field"><span>笔记时间戳</span><label class="check-control"><input type="checkbox" id="nt-timestamps" ${state.timestamps ? 'checked' : ''}><span>文末生成时间轴</span></label></label>
               <label class="field full"><span>缓存</span><label class="check-control"><input type="checkbox" id="nt-force" ${state.force ? 'checked' : ''}><span>忽略已有产物，全部重跑</span></label></label>
@@ -775,7 +788,7 @@ export default async function newTask() {
     if (!state.peek?.ok) return;
     const parsed = parseEpisodes(state.p);
     if (state.scope === 'single' && parsed === null) {
-      toast('分集格式应为 1,2,5 这样的数字列表', 'error');
+      toast('分集格式应为 1,2,5 或 1-9,12 这样的数字/区间列表', 'error');
       return;
     }
     if (state.scope === 'single' && !parsed.length) {

@@ -531,6 +531,8 @@ table.data input[type="checkbox"] { width: 15px; height: 15px; accent-color: var
 }
 .check-control:hover { border-color: var(--text-3); color: var(--text); background: var(--surface-hover); }
 .check-control input { width: 15px; height: 15px; accent-color: var(--ink); flex: 0 0 auto; }
+.check-control.is-disabled, .check-control.is-disabled:hover { opacity: .45; cursor: not-allowed; border-color: var(--stroke-strong); color: var(--text-2); background: var(--surface); }
+.check-control.is-disabled input { cursor: not-allowed; }
 
 .skeleton { background: var(--surface-2); animation: pulse 1.4s ease-in-out infinite; border-radius: 6px; }
 @keyframes pulse { 50% { opacity: .5; } }

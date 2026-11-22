@@ -99,10 +99,10 @@ llm:
   write_tools: true          # 写作阶段允许模型回看转写/补看画面（关掉=单次调用）
   prompt_version: 33           # 改提示词时递增，会自动重跑笔记
 
-# 按需截图（P1）。默认关闭，网页高级选项或 --frames 可临时开启。
+# 按需截图（P1）。默认开启；不需要时在网页取消勾选，或用 --no-frames 临时关闭。
 # max_per_episode 是单集上限；视觉模型是思考型，预算给小了会只返回空正文。
 frames:
-  enabled: false
+  enabled: true
   mode: agent              # agent：模型自己决定看哪帧；keywords：固定词表（词表模式已不推荐）
   agent_max_steps: 12      # 工具循环上限；每轮一次模型调用
   vision_max_tokens: 5000

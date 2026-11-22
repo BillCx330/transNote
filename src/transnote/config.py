@@ -211,7 +211,8 @@ class LlmConfig(_Section):
 
 
 class FramesConfig(_Section):
-    enabled: bool = False
+    # 默认开启：截图能让公式/代码/关系图真正进笔记；不需要时在网页取消勾选。
+    enabled: bool = True
     # agent：模型自己决定看哪一帧（工具循环）；keywords：旧的固定词表。
     # 模型不支持 tool calling 或调用失败时，agent 会自动退回 keywords。
     mode: Literal["agent", "keywords"] = "agent"

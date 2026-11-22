@@ -18,6 +18,7 @@ from rich.table import Table
 from . import __version__
 from .config import Config
 from .errors import ErrorCode, FatalError, TransNoteError
+from .util.pages import EpisodeSpecError, parse_episode_spec
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, help="B 站课程视频 → 结构化学习笔记")
 console = Console()
@@ -201,7 +202,7 @@ def doctor(config: Path = typer.Option(None, "--config", "-c", help="配置文�
 @app.command()
 def grab(
     url: str = typer.Argument(..., help="B 站视频/合集链接，支持 b23.tv 短链"),
-    p: str = typer.Option(None, "--p", "-p", help="只处理指定单集，如 3 或 1,2,5"),
+    p: str = typer.Option(None, "--p", "-p", help="只处理指定单集，如 3、1,2,5 或 1-9,12"),
     limit: int = typer.Option(None, "--limit", "-n", help="只处理前 N 个分集"),
     subtitle_file: Path = typer.Option(None, "--subtitle-file", "-s", help="手动导入字幕（.srt/.json），只用于第一个分集"),
     quality: str = typer.Option(None, "--quality", "-q", help="质量档位：draft/fast/balanced/thorough/custom"),
@@ -258,9 +259,9 @@ def grab(
     only = None
     if p:
         try:
-            only = [int(x) for x in p.replace("，", ",").split(",") if x.strip()]
-        except ValueError as e:
-            console.print(f"[red]--p 参数格式错误：{p}[/red]")
+            only = parse_episode_spec(p) or None
+        except EpisodeSpecError as e:
+            console.print(f"[red]--p 参数格式错误：{e}[/red]")
             raise typer.Exit(2) from e
 
     from .pipeline.runner import run_course
@@ -504,7 +505,7 @@ def plan(
     if len(course.pages) > limit:
         console.print(f"… 还有 {len(course.pages) - limit} 个分集（用 -n 调整显示数量）")
     console.print(
-        f"\n处理示例：\n  transnote grab \"{url}\" --p 1,2,3\n"
+        f"\n处理示例：\n  transnote grab \"{url}\" --p 1-3,5\n"
         f"  transnote grab \"{url}\" --limit 5"
     )
 

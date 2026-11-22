@@ -40,6 +40,7 @@ from ..errors import TransNoteError
 from ..pipeline.progress import stage_priors
 from ..pipeline.runner import STAGES, run_course, status as course_status
 from ..quality import delete_custom_tier, list_tiers, resolve_profile, save_custom_tier
+from ..util.pages import EpisodeSpecError, parse_episode_spec
 from .maintenance import (
     data_usage,
     move_to_trash,
@@ -1623,11 +1624,9 @@ def grab(req: GrabReq) -> dict:
     only = None
     if req.p:
         try:
-            only = [int(x) for x in req.p.replace("，", ",").split(",") if x.strip()]
-        except ValueError as e:
-            raise HTTPException(400, "--p 格式错误") from e
-        if any(i < 1 for i in only):
-            raise HTTPException(400, "--p 必须是从 1 开始的集数")
+            only = parse_episode_spec(req.p) or None
+        except EpisodeSpecError as e:
+            raise HTTPException(400, f"分集格式错误：{e}") from e
 
     if req.from_stage and req.from_stage not in STAGES:
         raise HTTPException(400, f"未知阶段：{req.from_stage}")
