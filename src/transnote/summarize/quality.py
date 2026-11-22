@@ -90,11 +90,30 @@ def _strip_fences(md: str) -> str:
     return "\n".join(out)
 
 
+def _structure_body(md: str) -> str:
+    """结构检查用正文：代码块用占位行保留“这里确实有内容”。
+
+    旧逻辑直接 `_strip_fences` 删掉代码，导致 `## 示例` 下面只有代码块时
+    被误判成空小节。占位行不参与公式/标题检查，但能让空小节判断正确。
+    """
+    out: list[str] = []
+    in_fence = False
+    for ln in md.splitlines():
+        if ln.lstrip().startswith("```"):
+            if not in_fence:
+                out.append("[代码块]")
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            out.append(ln)
+    return "\n".join(out)
+
+
 def _structure_issues(md: str) -> tuple[list[str], dict[str, int]]:
     """确定性结构检查：代码围栏、公式分隔符、空小节、重复小节标题。"""
     lines = md.splitlines()
     fences = sum(1 for ln in lines if ln.lstrip().startswith("```"))
-    body = _strip_fences(md)
+    body = _structure_body(md)
 
     info = {"fences": fences, "empty_sections": 0, "dup_headings": 0}
     issues: list[str] = []
@@ -542,11 +561,17 @@ def _coverage(md: str, sections: list[Section], segments: list[Segment]) -> tupl
     不用"关键词命中率"当对外指标：中文没有分词，二元组里必然混进跨词碎片
     （开余、式代），好笔记的命中率也只有五六成，读起来像"写砸了"。
     对外只报"有多少小节被覆盖"，内部仍用命中率判定某个小节是否漏写。
+    笔记已有同名 `##` 标题时直接视为覆盖，避免 ASR 噪声导致误报。
     """
     if not sections or not segments:
         return 1.0, []
     by_id = {s.id: s for s in segments}
     note = _normalize(_body(md))
+    headings = "".join(
+        _normalize(_EMOJI.sub("", _heading_text(line)))
+        for line in md.splitlines()
+        if line.startswith("## ")
+    )
     considered = 0
     covered = 0
     missing: list[str] = []
@@ -554,6 +579,11 @@ def _coverage(md: str, sections: list[Section], segments: list[Segment]) -> tupl
         segs = [by_id[i] for i in sec.seg_ids if i in by_id]
         text = "".join(s.text for s in segs)
         if len(text) < 80:
+            continue
+        title_key = _normalize(sec.title or "")
+        if title_key and title_key in headings:
+            considered += 1
+            covered += 1
             continue
         terms = _top_terms(segs)
         if not terms:
@@ -652,7 +682,8 @@ def analyze(
 
     # 下面这些是"看一眼就该管"的信号，写进日志和 summary.json
     if plan_sections and report.sections and report.sections < plan_sections - 1:
-        report.warn(f"小节数 {report.sections} 少于规划 {plan_sections}", hard=True)
+        # 相邻知识点可以合法合并；是否真的漏写由 missing_plan_sections 判断。
+        report.warn(f"小节数 {report.sections} 少于规划 {plan_sections}（可能合并了相邻知识点）")
     if require_emoji and h2 and emoji < len(h2) * 0.8:
         report.warn(f"emoji 标题 {emoji}/{len(h2)}")
     if report.duplicate_ratio >= 0.15:

@@ -791,8 +791,10 @@ def test_prompts_allow_author_supplements_but_forbid_false_attribution():
 
     assert "学习建议" in WRITE_PROMPT
     assert "不要写成“老师说" in WRITE_PROMPT
+    assert "老师讲过的例子" in WRITE_PROMPT
     assert "错误归属" in REVIEW_PROMPT
     assert "不要报「编造」" in REVIEW_PROMPT
+    assert "紧凑的结论清单" in REVIEW_PROMPT
 
 
 def test_review_prompt_orders_transcript_before_draft():

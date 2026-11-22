@@ -93,10 +93,23 @@ def test_emoji_and_length_ratio_warnings():
     assert any("篇幅" in w for w in r.warnings)
 
 
-def test_fewer_sections_than_plan_is_flagged():
+def test_fewer_sections_than_plan_is_soft_warning():
+    """相邻知识点可以合法合并；小节数少不等于漏写，不能硬拦。"""
     secs, segs = _sections()
     r = analyze(GOOD_NOTE, sections=secs, segments=segs, plan_sections=5)
     assert any("小节数" in w for w in r.warnings)
+    assert not any("小节数" in w for w in r.hard_warnings)
+
+
+def test_coverage_accepts_matching_heading_even_with_noisy_terms():
+    secs, segs = _sections()
+    note = (
+        "## 1. 📦 行列式的计算\n\n这一节按标题已对上，正文措辞与转写不完全一致。\n\n"
+        "## 2. 🧮 特征值与对角化\n\n这一节也按标题对上，避免 ASR 噪声误报。\n"
+    )
+    r = analyze(note, sections=secs, segments=segs)
+    assert r.coverage == 1.0
+    assert r.missing_sections == []
 
 
 def test_code_block_is_ignored_by_duplicate_check():
@@ -203,6 +216,14 @@ def test_structure_checks_catch_broken_markdown():
     assert "$$" in joined
     assert "重复小节标题" in joined
     assert r.structure["dup_headings"] == 1
+
+
+def test_code_only_section_is_not_empty():
+    """只放代码块的“示例”小节是合法结构，不能判成空小节。"""
+    note = "## 1. 示例\n\n```python\nprint('hello')\n```\n"
+    r = analyze(note)
+    assert not any("空小节" in w for w in r.warnings)
+    assert not any("空小节" in w for w in r.hard_warnings)
 
 
 def test_unclosed_code_fence_is_flagged():
