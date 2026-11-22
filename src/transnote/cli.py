@@ -73,7 +73,9 @@ def serve(
         raise typer.Exit(2) from e
 
     p = port or cfg.app.port
-    console.print(f"打开 [bold]http://{cfg.app.host}:{p}[/bold]")
+    # 控制台可能处于 65001/旧代码页混合状态，中文启动提示在部分 Windows
+    # 终端会重复字符；这里用 ASCII，避免把“打开”显示成“打打开开”。
+    console.print(f"Open http://{cfg.app.host}:{p}")
     uvicorn.run(web_app, host=cfg.app.host, port=p, log_level="warning")
 
 
