@@ -1,24 +1,49 @@
 export class ApiError extends Error {
   constructor(message, status = 0, body = null) {
     super(message);
+    this.name = 'ApiError';
     this.status = status;
     this.body = body;
   }
 }
 
-async function request(path, options = {}) {
-  const headers = { ...(options.headers || {}) };
-  if (options.body !== undefined && typeof options.body !== 'string') {
+const DEFAULT_TIMEOUT_MS = 20_000;
+
+async function fetchText(path, options = {}) {
+  const { timeout = DEFAULT_TIMEOUT_MS, ...init } = options;
+  const headers = { ...(init.headers || {}) };
+  let body = init.body;
+  if (body !== undefined && typeof body !== 'string') {
     headers['Content-Type'] = 'application/json';
-    options.body = JSON.stringify(options.body);
+    body = JSON.stringify(body);
   }
+
+  const controller = new AbortController();
+  const timer = timeout > 0 ? setTimeout(() => controller.abort(), timeout) : null;
+  if (init.signal) {
+    if (init.signal.aborted) controller.abort();
+    else init.signal.addEventListener('abort', () => controller.abort(), { once: true });
+  }
+
   let res;
+  let text;
   try {
-    res = await fetch(path, { ...options, headers });
-  } catch {
+    res = await fetch(path, { ...init, body, headers, signal: controller.signal });
+    text = await res.text();
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      const seconds = Math.max(1, Math.round(timeout / 1000));
+      throw new ApiError(`请求超时（${seconds} 秒），请稍后重试`, 0);
+    }
     throw new ApiError('网络请求失败，请检查连接');
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  const text = await res.text();
+  return { res, text };
+}
+
+async function request(path, options = {}) {
+  const { res, text } = await fetchText(path, options);
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
   if (!res.ok) {
@@ -29,22 +54,16 @@ async function request(path, options = {}) {
 }
 
 export const api = {
-  get: (path) => request(path),
-  text: async (path) => {
-    let res;
-    try {
-      res = await fetch(path);
-    } catch {
-      throw new ApiError('网络请求失败，请检查连接');
-    }
-    const body = await res.text();
-    if (!res.ok) throw new ApiError(body.slice(0, 200) || `HTTP ${res.status}`, res.status);
-    return body;
+  get: (path, options) => request(path, options),
+  text: async (path, options) => {
+    const { res, text } = await fetchText(path, options);
+    if (!res.ok) throw new ApiError(text.slice(0, 200) || `HTTP ${res.status}`, res.status);
+    return text;
   },
-  post: (path, body) => request(path, { method: 'POST', body }),
-  put: (path, body) => request(path, { method: 'PUT', body }),
-  patch: (path, body) => request(path, { method: 'PATCH', body }),
-  delete: (path, body) => request(path, { method: 'DELETE', body }),
+  post: (path, body, options) => request(path, { ...options, method: 'POST', body }),
+  put: (path, body, options) => request(path, { ...options, method: 'PUT', body }),
+  patch: (path, body, options) => request(path, { ...options, method: 'PATCH', body }),
+  delete: (path, body, options) => request(path, { ...options, method: 'DELETE', body }),
 };
 
 export function qs(params) {

@@ -37,7 +37,8 @@ _STOP = {
 }
 # 含这些字的二元组基本是"跨词碎片"（式的、的计、我们…），当关键词会把覆盖率算低
 _FUNC_CHARS = set("的了是在和就都也很与及或者我你他她它这那有没个们上下来去到说要做对给被把从以")
-_PARA_SKIP = ("#", "|", "```", ">", "-", "*", "!", "[", "1.", "2.", "3.", "4.", "5.")
+_PARA_SKIP = ("#", "|", "```", ">", "-", "*", "!", "[")
+_ORDERED_PREFIX = re.compile(r"^\d+[.、]\s")
 
 
 def _strip_fences(md: str) -> str:
@@ -268,7 +269,7 @@ def _body(md: str) -> str:
 
 def _heading_text(line: str) -> str:
     """去掉 `## ` 与自动编号，拿到标题正文（用来判断有没有 emoji）。"""
-    return re.sub(r"^##\s+(?:\d+[.、]\s*)?", "", line).strip()
+    return re.sub(r"^##\s+(?:\d+[.、]\s+)?", "", line).strip()
 
 
 def _paragraphs(md: str) -> list[str]:
@@ -279,7 +280,7 @@ def _paragraphs(md: str) -> list[str]:
         text = " ".join(ln.strip() for ln in block.splitlines() if ln.strip())
         if len(text) < 40:
             continue
-        if text.startswith(_PARA_SKIP):
+        if text.startswith(_PARA_SKIP) or _ORDERED_PREFIX.match(text):
             continue
         picked.append(text)
     return picked

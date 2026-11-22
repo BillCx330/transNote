@@ -133,6 +133,59 @@ def test_glossary_is_sent_as_hotwords(monkeypatch, tmp_path: Path) -> None:
     assert "initial_prompt" not in captured
 
 
+def test_transcribe_accepts_per_call_hotwords(monkeypatch, tmp_path: Path) -> None:
+    """逐集术语表要能在同一次 transcribe 里覆盖实例默认值。"""
+    seen: list = []
+
+    class FakeModel:
+        def transcribe(self, audio_input, **kwargs):
+            seen.append(kwargs.get("hotwords"))
+            return iter([]), None
+
+    eng = FasterWhisperEngine(model="tiny", initial_prompt="默认术语")
+    monkeypatch.setattr(eng, "_load", lambda: FakeModel())
+    monkeypatch.setattr(
+        "transnote.asr.faster_whisper._read_wav",
+        lambda _p: np.zeros(16000, dtype=np.float32),
+    )
+    wav = tmp_path / "a.wav"
+    wav.write_bytes(b"")
+
+    eng.transcribe(wav, 1000, hotwords="本集术语")
+    eng.transcribe(wav, 1000)
+
+    assert seen == ["本集术语", "默认术语"]
+
+
+def test_cuda_fallback_does_not_repeat_already_emitted_chunks(monkeypatch, tmp_path: Path) -> None:
+    """GPU 中途炸掉后 CPU 从头重跑，前半段不能写两遍。"""
+    attempts = {"n": 0}
+
+    def flaky_run(audio_input, model, total_ms=0, on_progress=None, on_seg=None):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            on_seg(_Seg(0.0, 2.0, "前半"))
+            raise RuntimeError("cublas64_12.dll is not found")
+        on_seg(_Seg(0.0, 2.0, "前半"))
+        on_seg(_Seg(2.0, 4.0, "后半"))
+        return [], None
+
+    eng = _engine(monkeypatch, flaky_run)
+    monkeypatch.setattr(
+        "transnote.asr.faster_whisper._read_wav",
+        lambda _p: np.zeros(16000 * 10, dtype=np.float32),
+    )
+    wav = tmp_path / "a.wav"
+    wav.write_bytes(b"")
+
+    written = []
+    chunks = eng.transcribe(wav, 10_000, on_chunk=written.append)
+
+    assert [c.text for c in chunks] == ["前半", "后半"]
+    assert [c.text for c in written] == ["前半", "后半"]  # 增量落盘也不重复
+    assert eng.device == "cpu"
+
+
 def test_resume_still_offsets_when_audio_is_decodable(monkeypatch, tmp_path: Path) -> None:
     """正常续写（能解码）必须继续按 start_ms 裁剪并偏移。"""
     seen: dict = {}

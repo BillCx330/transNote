@@ -1,5 +1,5 @@
-import { api, qs } from '../api.js?v=20261121-rc51';
-import { esc, fmtWhen, statusBadge, toast, emptyState, thumb, openDeleteScope, enhanceSelects } from '../ui.js?v=20261121-rc51';
+import { api, qs } from '../api.js?v=20261122-rc54';
+import { esc, fmtWhen, statusBadge, toast, emptyState, thumb, openDeleteScope, enhanceSelects } from '../ui.js?v=20261122-rc54';
 
 const state = { q: '', status: 'all', sort: 'recent', page: 1, limit: 20, selected: new Set() };
 
@@ -38,6 +38,9 @@ async function openDelete(course, onDone) {
 
 export default async function courses() {
   const page = document.getElementById('page');
+  // The state object lives at module scope so filters survive a refresh; the
+  // selection must not survive a route change, or stale invisible ids get acted on.
+  state.selected.clear();
   let searchTimer = null;
   let loadSeq = 0;
   await load({ initial: true });
@@ -151,5 +154,9 @@ export default async function courses() {
       if (c) openDelete(c, load);
     }));
   }
-  return { title: '课程库', crumb: [] };
+  return {
+    title: '课程库',
+    crumb: [],
+    unmount: () => { state.selected.clear(); },
+  };
 }

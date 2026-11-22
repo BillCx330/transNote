@@ -142,3 +142,69 @@ def test_course_index_encodes_special_chars(tmp_path) -> None:
     dest = m.group(1)
     assert "%20" in dest and "%28" in dest and "%29" in dest
     assert unquote(dest) == "001-第 1 讲(上).md"
+
+
+def test_frontmatter_yaml_escapes_titles_and_newlines() -> None:
+    """标题里的引号/反斜杠/冒号/换行不能破坏 YAML frontmatter。"""
+    import yaml
+
+    from transnote.render.markdown import render_note
+
+    for structured in (True, False):
+        course, ep, doc, segs, secs, cfg, summary = _build(timestamps=False)
+        ep.title = '第 1 讲 "引号" \\ 反斜杠: 冒号\n第二行'
+        course.title = '课程: "A" \\ B'
+        summary.note_title = '笔记 "标题":\n第二行'
+        summary.model = "model\\x"
+        md = render_note(
+            course, ep, doc, segs, secs, cfg,
+            summary=summary if structured else None,
+        )
+        frontmatter = md.split("---", 2)[1]
+        data = yaml.safe_load(frontmatter)
+        assert data["title"] == ep.title
+        assert data["course"] == course.title
+        assert "tags" in data
+        if structured:
+            assert data["note_title"] == summary.note_title
+            assert data["summary_model"] == summary.model
+
+
+def test_raw_fallback_keeps_segment_timestamps_when_timeline_off() -> None:
+    """兜底原始笔记的逐段时间戳是唯一时间锚点，不能被 timestamps=False 洗掉。"""
+    from transnote.render.markdown import render_note
+
+    course, ep, doc, segs, secs, cfg, _summary = _build(timestamps=False)
+    md = render_note(course, ep, doc, segs, secs, cfg, summary=None)
+    assert "**[00:00]**" in md
+    assert "**[00:50]**" in md
+
+
+def test_render_tolerates_legacy_issue_without_type() -> None:
+    """历史数据里 issues 条目可能缺 type，模板不能因此整集渲染失败。"""
+    from transnote.render.markdown import render_note
+
+    course, ep, doc, segs, secs, cfg, summary = _build(timestamps=False)
+    summary.usage = {"review": {"final_issues": [{"detail": "缺字段"}]}}
+    md = render_note(course, ep, doc, segs, secs, cfg, summary=summary)
+    assert "fabrication_issues: 0" in md
+
+
+def test_emoji_flag_frontmatter_stays_compatible_with_download_filter() -> None:
+    """frontmatter 的 emoji_headings 必须能被 web 下载过滤器的正则识别。
+
+    标题里即使出现 `---`，也不能让过滤器的朴素 split 截断到 flag 之前。
+    """
+    from transnote.render.markdown import render_note
+    from transnote.web.app import _emoji_headings_disabled
+
+    for enabled in (True, False):
+        course, ep, doc, segs, secs, _cfg, summary = _build(timestamps=False)
+        ep.title = "第 1 讲 --- 特殊标题"
+        course.title = "课程 --- 特殊标题"
+        cfg = Config(render={"timestamps": False, "emoji_headings": enabled})
+        md = render_note(course, ep, doc, segs, secs, cfg, summary=summary)
+
+        assert ("emoji_headings: true" in md) is enabled
+        assert ("emoji_headings: false" in md) is (not enabled)
+        assert _emoji_headings_disabled(md) is (not enabled)

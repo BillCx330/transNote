@@ -3,7 +3,28 @@
 from __future__ import annotations
 
 from transnote.errors import ErrorCode, FatalError
-from transnote.source.bili_api import BiliClient
+from transnote.source.bili_api import BiliClient, parse_netscape_cookies
+
+
+def test_netscape_parser_keeps_httponly_sessdata_and_filters_domains(tmp_path) -> None:
+    """Chrome 导出的 SESSDATA 带 #HttpOnly_ 前缀；外站 Cookie 不能发给 B 站。"""
+    path = tmp_path / "cookies.txt"
+    path.write_text(
+        "# Netscape HTTP Cookie File\n"
+        "#HttpOnly_.bilibili.com\tTRUE\t/\tTRUE\t1999999999\tSESSDATA\tsecret\n"
+        ".bilibili.tv\tTRUE\t/\tTRUE\t1999999999\tbuvid3\tbili-tv\n"
+        ".example.com\tTRUE\t/\tTRUE\t1999999999\ttracking\tnope\n"
+        "evilbilibili.com\tTRUE\t/\tTRUE\t1999999999\tbad\tvalue\n",
+        encoding="utf-8",
+    )
+
+    cookies = parse_netscape_cookies(path)
+
+    assert cookies == {"SESSDATA": "secret", "buvid3": "bili-tv"}
+
+    client = BiliClient(cookie_file=path)
+    assert "SESSDATA=secret" in client._cookie_header
+    assert "tracking" not in client._cookie_header
 
 
 def test_player_merges_zh_and_en_subtitles(monkeypatch) -> None:

@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+from types import SimpleNamespace
+
+
+def _cfg_with_key(key: str = "sk-test"):
+    return SimpleNamespace(
+        llm=SimpleNamespace(api_key=key, model="x", base_url="https://example.com/v1", active_preset="")
+    )
 
 
 def test_models_endpoint_maps_fields(monkeypatch) -> None:
     import transnote.web.app as web_app
+
+    monkeypatch.setattr(web_app, "_cfg", _cfg_with_key)
 
     class Resp:
         status_code = 200
@@ -43,6 +52,8 @@ def test_models_endpoint_maps_fields(monkeypatch) -> None:
 def test_models_endpoint_maps_opencode_metadata(monkeypatch) -> None:
     """OpenCode Go 用 modalities/limit/capabilities，不能把能力标签丢成空。"""
     import transnote.web.app as web_app
+
+    monkeypatch.setattr(web_app, "_cfg", _cfg_with_key)
 
     class Resp:
         status_code = 200

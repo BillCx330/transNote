@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261121-rc51';
-import { esc, fmtWhen, fmtDuration, emptyState, thumb, toast } from '../ui.js?v=20261121-rc51';
+import { api } from '../api.js?v=20261122-rc54';
+import { esc, fmtWhen, fmtDuration, emptyState, thumb, toast } from '../ui.js?v=20261122-rc54';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -33,14 +33,14 @@ function activeRun(running) {
   const barPct = single ? pct : Number(p.course_percent || 0);
   const part = String(ep.title || '').trim();
   const course = String(running.course_title || '').trim();
-  const partNote = !single && part && part !== course ? ` · 分P「${part}」` : '';
+  const partNote = !single && part && part !== course ? ` · 分P「${esc(part)}」` : '';
   return `<div class="now-copy">
     <div class="now-kicker"><span class="live-dot"></span>正在处理${p.stage ? ` · ${esc(STAGE_LABELS[p.stage] || p.stage)}` : ''}</div>
     <h2>${esc(course || part || '准备中…')}</h2>
-    <p>第 ${pos} 集${total ? ` / 共 ${total} 集` : ''}${partNote} · 已用 ${fmtDuration(p.elapsed_s)}</p>
+    <p>第 ${esc(pos)} 集${total ? ` / 共 ${esc(total)} 集` : ''}${partNote} · 已用 ${fmtDuration(p.elapsed_s)}</p>
     <div class="stage-line">${pills}</div>
     <div class="progress large"><i style="width:${Math.min(100, Math.max(0, barPct))}%"></i></div>
-    <div class="now-progress-meta"><span>${single ? '本集' : '合集'} ${single ? pct.toFixed(1) : Number(p.course_percent || 0).toFixed(1)}%</span><span>${p.episodes_done || 0}/${p.episodes_total || 0} 集${p.episodes_failed ? ` · 失败 ${p.episodes_failed}` : ''}</span></div>
+    <div class="now-progress-meta"><span>${single ? '本集' : '合集'} ${single ? pct.toFixed(1) : Number(p.course_percent || 0).toFixed(1)}%</span><span>${esc(p.episodes_done || 0)}/${esc(p.episodes_total || 0)} 集${p.episodes_failed ? ` · 失败 ${esc(p.episodes_failed)}` : ''}</span></div>
   </div>
   <div class="now-aside">
     <div class="now-value">${pct.toFixed(0)}<small>%</small></div>
@@ -56,7 +56,7 @@ function recentCourses(items) {
   return items.map((c) => `
     <a class="course-mini" href="/courses/${encodeURIComponent(c.course_id)}" data-link style="color:inherit">
       ${thumb(c.title, c.cover_url, 'cover')}
-      <div class="info"><div class="name">${esc(c.title)}</div><div class="meta">${esc(c.up_name || '')} · ${c.done}/${c.total} 集 · ${fmtWhen(c.updated_at)}</div></div>
+      <div class="info"><div class="name">${esc(c.title)}</div><div class="meta">${esc(c.up_name || '')} · ${esc(c.done)}/${esc(c.total)} 集 · ${fmtWhen(c.updated_at)}</div></div>
       <div class="pct">${Number(c.percent || 0).toFixed(0)}%</div>
     </a>`).join('');
 }
@@ -64,7 +64,7 @@ function recentCourses(items) {
 function failureList(items) {
   if (!items?.length) return '<div class="mini" style="padding:14px 0">没有失败项。</div>';
   return `<div class="fail-list">${items.map((f) => `
-    <div class="fail-item"><div class="fail-info"><div class="fail-title">P${f.idx} ${esc(f.title || '')}</div><div class="fail-meta"><b class="fail-code">${esc(f.code || f.stage || '失败')}</b></div></div><a class="btn small subtle" href="/courses/${encodeURIComponent(f.course_id)}?tab=failed" data-link>查看</a></div>`).join('')}</div>`;
+    <div class="fail-item"><div class="fail-info"><div class="fail-title">P${esc(f.idx)} ${esc(f.title || '')}</div><div class="fail-meta"><b class="fail-code">${esc(f.code || f.stage || '失败')}</b></div></div><a class="btn small subtle" href="/courses/${encodeURIComponent(f.course_id)}?tab=failed" data-link>查看</a></div>`).join('')}</div>`;
 }
 
 export default async function overview() {

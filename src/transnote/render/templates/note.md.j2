@@ -1,24 +1,24 @@
 ---
-title: "{{ episode.title }}"
-source: "{{ episode.page_url }}"
-course: "{{ course.title }}"
-course_id: "{{ course.id }}"
-up: "{{ course.up_name }}"
-duration: "{{ duration_h }}"
-subtitle_source: "{{ doc.source }}"
+emoji_headings: {{ 'true' if emoji_headings else 'false' }}
+title: {{ episode.title | yaml_scalar }}
+source: {{ episode.page_url | yaml_scalar }}
+course: {{ course.title | yaml_scalar }}
+course_id: {{ course.id | yaml_scalar }}
+up: {{ course.up_name | yaml_scalar }}
+duration: {{ duration_h | yaml_scalar }}
+subtitle_source: {{ doc.source | yaml_scalar }}
 coverage: {{ "%.3f"|format(doc.coverage) }}
 subtitle_coverage: {{ "%.3f"|format(doc.coverage) }}
-summary_mode: "{{ summary.mode }}"
-summary_model: "{{ summary.model or '-' }}"
-note_title: "{{ summary.note_title }}"
-content_type: "{{ summary.content_type }}"
-tags: [transnote, {{ summary.content_type }}]
+summary_mode: {{ summary.mode | yaml_scalar }}
+summary_model: {{ (summary.model or '-') | yaml_scalar }}
+note_title: {{ summary.note_title | yaml_scalar }}
+content_type: {{ summary.content_type | yaml_scalar }}
+tags: [transnote, {{ summary.content_type | yaml_scalar }}]
 heading_count: {{ total_bullets }}
 quality_score: {{ summary.usage.get('quality_score', 0) }}
 review_rounds: {{ summary.usage.get('review_rounds', 0) }}
-fabrication_issues: {{ (summary.usage.get('review', {}).get('final_issues', []) | selectattr('type', 'equalto', '编造') | list | length) }}
-emoji_headings: {{ 'true' if emoji_headings else 'false' }}
-generated_at: "{{ generated_at }}"
+fabrication_issues: {{ (summary.usage.get('review', {}).get('final_issues', []) | selectattr('type', 'defined') | selectattr('type', 'equalto', '编造') | list | length) }}
+generated_at: {{ generated_at | yaml_scalar }}
 ---
 
 # {{ summary.note_title or episode.title }}

@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261121-rc51';
-import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText, confirmDialog, openDeleteScope } from '../ui.js?v=20261121-rc51';
+import { api } from '../api.js?v=20261122-rc54';
+import { esc, safeHref, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText, confirmDialog, openDeleteScope } from '../ui.js?v=20261122-rc54';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -9,6 +9,7 @@ const STAGE_LABELS = {
 export default async function runs() {
   const page = document.getElementById('page');
   let timer = null;
+  let pollBusy = false;
   let mode = '';
   let idleKey = '';
   let failedKey = null;
@@ -174,7 +175,7 @@ export default async function runs() {
       : `${Number(p.course_percent || 0).toFixed(1)}% · ${p.episodes_done || 0}/${p.episodes_total || 0} 集`;
     left.querySelector('#run-bar').style.width = `${Math.min(100, Math.max(0, barPct))}%`;
     left.querySelector('#run-stats').style.display = single ? 'none' : 'flex';
-    left.querySelector('#run-stats').innerHTML = `<div class="item"><b>${p.episodes_done || 0}</b><span>已完成</span></div><div class="item"><b>${p.episodes_failed || 0}</b><span>失败</span></div><div class="item"><b>${p.remaining_episodes ?? '—'}</b><span>剩余集数</span></div>`;
+    left.querySelector('#run-stats').innerHTML = `<div class="item"><b>${esc(p.episodes_done || 0)}</b><span>已完成</span></div><div class="item"><b>${esc(p.episodes_failed || 0)}</b><span>失败</span></div><div class="item"><b>${esc(p.remaining_episodes ?? '—')}</b><span>剩余集数</span></div>`;
     left.querySelector('#run-error').innerHTML = running.last_error
       ? `<div class="error-banner"><b>${esc(running.last_error.code || '错误')}</b> · ${esc(running.last_error.message || '')}<div class="mini">${esc(running.last_error.hint || '')}</div></div>`
       : '';
@@ -205,7 +206,7 @@ export default async function runs() {
         <div class="item"><b class="${failedCount ? 'bad' : ''}">${failedCount}</b><span>失败项</span></div>
       </div>
       <div class="section-title" style="margin:14px 0 8px">${failedCount ? '需要处理' : '运行状态'}</div>
-      ${failedCount ? `<div class="fail-list">${failed.map((f) => `<div class="fail-item"><div class="fail-info"><div class="fail-title">P${f.idx} ${esc(f.title)}</div><div class="fail-meta"><b class="fail-code">${esc(f.code || f.stage || '失败')}</b></div></div><div class="fail-actions"><button class="btn small" data-retry="${f.course_id}:${f.idx}">重试</button><button class="btn small danger" data-delete-fail="${f.course_id}:${f.idx}">删除</button></div></div>`).join('')}</div>` : '<div class="mini">没有失败项，所有课程状态正常。</div>'}
+      ${failedCount ? `<div class="fail-list">${failed.map((f) => `<div class="fail-item"><div class="fail-info"><div class="fail-title">P${esc(f.idx)} ${esc(f.title)}</div><div class="fail-meta"><b class="fail-code">${esc(f.code || f.stage || '失败')}</b></div></div><div class="fail-actions"><button class="btn small" data-retry="${esc(f.course_id)}:${esc(f.idx)}">重试</button><button class="btn small danger" data-delete-fail="${esc(f.course_id)}:${esc(f.idx)}">删除</button></div></div>`).join('')}</div>` : '<div class="mini">没有失败项，所有课程状态正常。</div>'}
       <div class="hint" style="margin-top:14px">任务运行时，这里会显示失败分集和可用操作。</div>
       <div class="row" style="margin-top:14px"><a class="btn small primary" href="/new" data-link>新建任务</a><a class="btn small" href="/courses" data-link>课程库</a></div>
     </div></div>`;
@@ -256,8 +257,8 @@ export default async function runs() {
       <td><div class="title-main" title="${esc(r.title || r.course_id || '')}">${esc(r.title || r.course_id || '—')}</div></td>
       <td>${esc(kindLabel[r.kind] || r.kind || '—')}</td>
       <td><span class="mini">${esc([qualityLabel[r.quality] || r.quality, profileLabel[r.course_profile] || r.course_profile].filter(Boolean).join(' / ') || '默认')}</span></td>
-      <td>${statusBadge(r.status || 'pending')} <span class="mini">${r.done}/${r.total}${r.failed ? ` · 失败 ${r.failed}` : ''}</span></td>
-      <td class="actions">${r.log_url ? `<a class="btn small subtle" href="${esc(r.log_url)}" target="_blank" rel="noreferrer">查看</a>` : '—'}</td>
+      <td>${statusBadge(r.status || 'pending')} <span class="mini">${esc(r.done)}/${esc(r.total)}${r.failed ? ` · 失败 ${esc(r.failed)}` : ''}</span></td>
+      <td class="actions">${r.log_url ? `<a class="btn small subtle" href="${esc(safeHref(r.log_url))}" target="_blank" rel="noreferrer">查看</a>` : '—'}</td>
     </tr>`).join('')}</tbody></table></div></div></div>`;
   }
 
@@ -308,11 +309,13 @@ export default async function runs() {
   if (!page.isConnected) return { title: '任务', crumb: [] };
   timer = setInterval(() => {
     if (!page.isConnected) { clearInterval(timer); timer = null; return; }
-    if (!document.hidden) refresh().catch(() => {});
+    if (document.hidden || pollBusy) return;
+    pollBusy = true;
+    refresh().catch(() => {}).finally(() => { pollBusy = false; });
   }, 1000);
   return {
     title: '任务',
     crumb: [],
-    unmount: () => { if (timer) clearInterval(timer); },
+    unmount: () => { if (timer) clearInterval(timer); timer = null; },
   };
 }

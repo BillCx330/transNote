@@ -34,12 +34,14 @@ class AsrEngine(Protocol):
         *,
         start_ms: int = 0,
         on_chunk: Callable[[AsrChunk], None] | None = None,
+        hotwords: str | None = None,
     ) -> list[AsrChunk]:
         """转写整段音频。
 
         start_ms>0：从音频中间续写（阶段内断点）；on_chunk：每产出一段就回调，
-        供调用方增量落盘。实现可以不支持这两项，但签名要一致——否则换引擎时
-        会在运行期报"unexpected keyword argument"。
+        供调用方增量落盘；hotwords：本次转写的术语表（None 表示沿用引擎默认）。
+        实现可以不支持这些可选项，但签名要一致——否则换引擎时会在运行期报
+        "unexpected keyword argument"。
         """
         ...
 

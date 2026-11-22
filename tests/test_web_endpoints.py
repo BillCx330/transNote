@@ -36,9 +36,11 @@ def _cfg(tmp_path):
     )
 
 
-def test_spa_shell_and_retired_legacy_route():
+def test_spa_shell_and_retired_legacy_route(tmp_path, monkeypatch):
     import transnote.web.app as web_app
 
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(web_app, "_cfg", lambda: cfg)
     with TestClient(web_app.app) as client:
         shell = client.get("/courses/BVunknown")
         assert shell.status_code == 200
@@ -50,8 +52,11 @@ def test_spa_shell_and_retired_legacy_route():
         assert missing_api.status_code == 404
 
 
-def test_meta_reports_asr_environment():
+def test_meta_reports_asr_environment(tmp_path, monkeypatch):
     import transnote.web.app as web_app
+
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(web_app, "_cfg", lambda: cfg)
 
     with TestClient(web_app.app) as client:
         payload = client.get("/api/meta").json()

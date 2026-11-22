@@ -8,6 +8,7 @@ from pathlib import Path
 from transnote.config import Config
 from transnote.domain.models import Section, Segment
 from transnote.enrich.frames import pick_frame_requests
+from transnote.pipeline.stages import _visual_brief
 from transnote.llm.client import LlmClient
 from transnote.render.markdown import export_note, render_note
 from tests.test_render import _build
@@ -47,6 +48,19 @@ def test_pick_frame_requests_single_slot() -> None:
     out = pick_frame_requests(segs, secs, max_frames=1, min_gap_ms=8000)
     assert len(out) == 1
     assert out[0].at_ms == segs[0].start_ms + 1500
+
+
+def test_visual_brief_skips_no_information_markers() -> None:
+    """落盘/旧数据里的"没有可读信息"不能混进写作提示词。"""
+    frames = [
+        {"at_ms": 1000, "text": "无有效画面信息"},
+        {"at_ms": 2000, "text": "（画面里没有可读信息）"},
+        {"at_ms": 3000, "text": "公式 $E=mc^2$"},
+    ]
+    brief = _visual_brief(frames)
+    assert "无有效画面信息" not in brief
+    assert "没有可读信息" not in brief
+    assert "$E=mc^2$" in brief
 
 
 def test_render_includes_frame_section() -> None:

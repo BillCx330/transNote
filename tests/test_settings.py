@@ -74,12 +74,15 @@ def test_parse_cookie_header_with_prefix() -> None:
     assert c["bili_jct"] == "jj"
 
 
-def test_course_id_is_rejected_when_it_could_escape_the_data_dir() -> None:
+def test_course_id_is_rejected_when_it_could_escape_the_data_dir(tmp_path, monkeypatch) -> None:
     """course_id 会被拼进产物路径，必须挡住 ../ 这类输入。"""
     from fastapi.testclient import TestClient
 
     import transnote.web.app as web_app
+    from transnote.config import Config
 
+    cfg = Config(app={"data_dir": tmp_path})
+    monkeypatch.setattr(web_app, "_cfg", lambda: cfg)
     with TestClient(web_app.app) as client:
         for path, params in [
             ("/api/note", {"course_id": "../../secrets", "idx": 1}),

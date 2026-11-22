@@ -13,16 +13,17 @@ from transnote.export.docx import markdown_to_docx, merge_to_docx
 pytest.importorskip("docx")
 
 
-def _tiny_png(path: Path) -> None:
-    """不依赖 PIL 的 1×1 PNG（python-docx 只读头部尺寸）。"""
+def _tiny_png(path: Path, width: int = 1, height: int = 1) -> None:
+    """不依赖 PIL 的 PNG（python-docx 只读头部尺寸）。"""
     def chunk(tag: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + tag + data + struct.pack(
             ">I", zlib.crc32(tag + data) & 0xFFFFFFFF
         )
 
-    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    raw = b"".join(b"\x00" + b"\xff\x00\x00" * width for _ in range(height))
     body = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(
-        b"IDAT", zlib.compress(b"\x00\xff\x00\x00")
+        b"IDAT", zlib.compress(raw)
     ) + chunk(b"IEND", b"")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(body)
@@ -135,3 +136,59 @@ def test_docx_headings_use_neutral_ink_not_word_theme_colors(tmp_path: Path) -> 
     bottom = pPr.find(qn("w:pBdr")).find(qn("w:bottom"))
     assert bottom.get(qn("w:color")) == "D9D7CF"
     assert qn("w:themeColor") not in bottom.attrib
+
+
+def test_cpp_fence_does_not_swallow_following_sections(tmp_path: Path) -> None:
+    """```c++ 不能被当成普通文本；否则闭合围栏会被误判，后面的章节全被吞。"""
+    md = (
+        "## 1. 代码\n\n```c++\n#include <iostream>\nint main() {}\n```\n\n"
+        "## 2. 后续\n\n正文。\n"
+    )
+    out = tmp_path / "cpp.docx"
+    markdown_to_docx(md, out)
+
+    from docx import Document
+
+    doc = Document(out)
+    text = "\n".join(p.text for p in doc.paragraphs)
+    headings = [p.text for p in doc.paragraphs if p.style.name.startswith("Heading")]
+    assert "#include <iostream>" in text and "int main() {}" in text
+    assert "2. 后续" in headings
+    assert "正文。" in text
+
+
+def test_merge_to_docx_does_not_duplicate_level_one_heading(tmp_path: Path) -> None:
+    """单集标题已经用 H1，正文开头自带的 H1 不应再出一个。"""
+    md = "# 第一讲\n\n## 1. 内容\n\n正文。\n"
+    out = merge_to_docx([("第一讲", md)], tmp_path / "merged.docx", course_title="测试课程")
+
+    from docx import Document
+
+    doc = Document(out)
+    h1 = [p.text for p in doc.paragraphs if p.style.name == "Heading 1"]
+    assert h1 == ["第一讲"]
+
+
+def test_link_destination_with_parentheses_is_not_truncated(tmp_path: Path) -> None:
+    md = "## 1. 链接\n\n参见 [Python](https://en.wikipedia.org/wiki/Python_(programming_language))。\n"
+    out = tmp_path / "link.docx"
+    markdown_to_docx(md, out)
+
+    from docx import Document
+
+    text = "\n".join(p.text for p in Document(out).paragraphs)
+    assert "https://en.wikipedia.org/wiki/Python_(programming_language)" in text
+
+
+def test_narrow_image_is_not_force_upscaled(tmp_path: Path) -> None:
+    _tiny_png(tmp_path / "frames" / "narrow.png", width=32, height=32)
+    md = "## 1. 图\n\n![窄图](frames/narrow.png)\n"
+    out = tmp_path / "narrow.docx"
+    markdown_to_docx(md, out, base_dir=tmp_path)
+
+    from docx import Document
+    from docx.shared import Inches
+
+    doc = Document(out)
+    assert len(doc.inline_shapes) == 1
+    assert doc.inline_shapes[0].width < Inches(5.8)

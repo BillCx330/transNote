@@ -226,6 +226,130 @@ def test_auto_timeout_handles_unknown_duration():
     assert _auto_stage_timeout(0) == 3600.0            # 未知时长给 1 小时
 
 
+def test_status_closes_db_when_query_fails(monkeypatch, tmp_path):
+    """/api/status 每 4 秒开一次库；查询异常也必须 close，不能泄漏句柄。"""
+    from transnote.pipeline import runner as runner_mod
+
+    closed: list[bool] = []
+
+    class FakeDB:
+        def __init__(self, _path):
+            pass
+
+        def list_courses(self):
+            raise RuntimeError("boom")
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(runner_mod, "Database", FakeDB)
+    cfg = Config(app={"data_dir": tmp_path}, base_dir=tmp_path)
+
+    with pytest.raises(RuntimeError):
+        runner_mod.status(cfg)
+    assert closed == [True]
+
+
+def _fake_course_for_run(n: int = 2) -> Course:
+    return Course(
+        id="BVauth",
+        source_url="u",
+        bvid="BVauth",
+        title="测试课",
+        up_name="up",
+        cover_url="",
+        structure="pages",
+        pages=[
+            Page(cid=i, page=i, title=f"第{i}讲", duration_ms=60_000, bvid="BVauth", url_page=i)
+            for i in range(1, n + 1)
+        ],
+    )
+
+
+def _install_run_course_fakes(monkeypatch, course) -> None:
+    from types import SimpleNamespace
+
+    from transnote.pipeline import runner as runner_mod
+
+    class FakeDB:
+        def __init__(self, _path):
+            pass
+
+        def close(self):
+            pass
+
+        def upsert_course(self, _course):
+            pass
+
+        def upsert_episode(self, _ep):
+            pass
+
+        def reset_stale_jobs(self):
+            return 0
+
+    monkeypatch.setattr(runner_mod, "Database", FakeDB)
+    monkeypatch.setattr(runner_mod, "ArtifactStore", lambda _p: SimpleNamespace())
+    monkeypatch.setattr(
+        runner_mod, "BiliClient", lambda **_kw: SimpleNamespace(has_cookie=False)
+    )
+    monkeypatch.setattr(
+        runner_mod, "parse_target", lambda _u: SimpleNamespace(page=None, cid=None)
+    )
+    monkeypatch.setattr(runner_mod, "build_course", lambda _c, _u, _t: course)
+    monkeypatch.setattr(runner_mod, "resolve_cid_from_web", lambda _u: (None, None))
+
+
+def test_auth_breaker_uses_error_code_before_message(monkeypatch, tmp_path):
+    """error_code=INTERNAL 时，即使文案里带 AUTH_REQUIRED 也不该误停队列。"""
+    from transnote.errors import ErrorCode
+    from transnote.pipeline import runner as runner_mod
+    from transnote.pipeline.runner import EpisodeResult, run_course
+
+    course = _fake_course_for_run()
+    _install_run_course_fakes(monkeypatch, course)
+    calls: list[int] = []
+
+    def fake_run_episode(ctx, **_kw):
+        calls.append(ctx.episode.idx)
+        if ctx.episode.idx == 1:
+            return EpisodeResult(
+                ctx.episode.idx, ctx.episode.title, "failed", [],
+                "[AUTH_REQUIRED] 文案里出现了登录错误", ErrorCode.INTERNAL,
+            )
+        return EpisodeResult(ctx.episode.idx, ctx.episode.title, "done")
+
+    monkeypatch.setattr(runner_mod, "run_episode", fake_run_episode)
+    cfg = Config(app={"data_dir": tmp_path}, base_dir=tmp_path)
+    report = run_course(cfg, "https://example.com/BVauth", jobs=1)
+
+    assert calls == [1, 2]
+    assert len(report.results) == 2
+
+
+def test_auth_breaker_falls_back_to_message_without_error_code(monkeypatch, tmp_path):
+    """旧调用只填了 error 文案时，字符串匹配仍然是兜底。"""
+    from transnote.pipeline import runner as runner_mod
+    from transnote.pipeline.runner import EpisodeResult, run_course
+
+    course = _fake_course_for_run()
+    _install_run_course_fakes(monkeypatch, course)
+    calls: list[int] = []
+
+    def fake_run_episode(ctx, **_kw):
+        calls.append(ctx.episode.idx)
+        return EpisodeResult(
+            ctx.episode.idx, ctx.episode.title, "failed", [],
+            "[AUTH_REQUIRED] 登录态失效", None,
+        )
+
+    monkeypatch.setattr(runner_mod, "run_episode", fake_run_episode)
+    cfg = Config(app={"data_dir": tmp_path}, base_dir=tmp_path)
+    report = run_course(cfg, "https://example.com/BVauth", jobs=1)
+
+    assert calls == [1]
+    assert len(report.results) == 1
+
+
 def test_manual_subtitle_imports_without_network(env):
     """逃生通道：--subtitle-file 不该碰 B 站接口（client 为 None 也必须能跑）。"""
     from transnote.pipeline.stages import stage_acquire

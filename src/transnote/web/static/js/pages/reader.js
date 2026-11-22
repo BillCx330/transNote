@@ -1,8 +1,23 @@
-import { api } from '../api.js?v=20261121-rc51';
-import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc51';
-import { navigate } from '../router.js?v=20261121-rc51';
+import { api } from '../api.js?v=20261122-rc54';
+import { esc, safeHref, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261122-rc54';
+import { navigate } from '../router.js?v=20261122-rc54';
 
-const DROP_TAGS = 'script,iframe,object,embed,link,meta,form,base,style,noscript';
+const DROP_TAGS = [
+  'script', 'iframe', 'object', 'embed', 'link', 'meta', 'form', 'base', 'style',
+  'noscript', 'template', 'svg', 'math', 'frame', 'frameset', 'applet', 'marquee',
+  'audio', 'video', 'source', 'track', 'input', 'button', 'textarea', 'select',
+  'option', 'canvas',
+].join(',');
+
+// These attributes either execute script, load attacker-controlled resources, or
+// are common mutation-XSS vectors. Keep the list conservative: markdown and KaTeX
+// only need plain tags, links, images and classes.
+const DROP_ATTRS = new Set([
+  'srcset', 'style', 'formaction', 'action', 'form', 'ping', 'srcdoc',
+  'background', 'dynsrc', 'lowsrc', 'xmlns', 'xmlns:xlink',
+]);
+const URL_ATTRS = new Set(['href', 'src', 'xlink:href', 'poster', 'data']);
+const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,/i;
 
 function sanitizeHtml(html) {
   const t = document.createElement('template');
@@ -11,11 +26,20 @@ function sanitizeHtml(html) {
   t.content.querySelectorAll('*').forEach((n) => {
     [...n.attributes].forEach((a) => {
       const name = a.name.toLowerCase();
-      if (name.startsWith('on')) n.removeAttribute(a.name);
-      else if ((name === 'href' || name === 'src' || name === 'xlink:href') && /^\s*(javascript|data:text\/html)/i.test(a.value)) n.removeAttribute(a.name);
+      if (name.startsWith('on') || DROP_ATTRS.has(name)) {
+        n.removeAttribute(a.name);
+        return;
+      }
+      if (!URL_ATTRS.has(name)) return;
+      const compact = a.value.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+      if (/^(?:javascript|vbscript):/.test(compact)) {
+        n.removeAttribute(a.name);
+      } else if (compact.startsWith('data:') && !SAFE_DATA_IMAGE.test(compact)) {
+        n.removeAttribute(a.name);
+      }
     });
   });
-  return t.innerHTML;
+  return t.content;
 }
 
 function protectMath(md) {
@@ -54,16 +78,14 @@ function stripHeadingEmoji(root) {
   });
 }
 
-function addHeadingIds(html) {
-  const t = document.createElement('template');
-  t.innerHTML = html;
+function addHeadingIds(root) {
   const toc = [];
-  t.content.querySelectorAll('h2, h3').forEach((h, i) => {
+  root.querySelectorAll('h2, h3').forEach((h, i) => {
     const id = `sec-${i + 1}`;
     h.id = id;
     toc.push({ id, level: h.tagName === 'H2' ? 2 : 3, text: h.textContent.replace(HEADING_EMOJI, '').replace(/\s+/g, ' ').trim() });
   });
-  return { html: t.innerHTML, toc };
+  return toc;
 }
 
 export default async function reader({ params, query }) {
@@ -87,7 +109,7 @@ export default async function reader({ params, query }) {
     raw = await api.text(`/api/note?course_id=${encodeURIComponent(courseId)}&idx=${idx}`);
   } catch (e) {
     if (!page.isConnected) return null;
-    if (e.status && e.status !== 404) {
+    if (e.status !== 404) {
       page.innerHTML = `<div class="page-head"><div><h1>页面加载失败</h1><div class="sub">${esc(course.title)} · P${idx}</div></div></div>
         <div class="error-banner">${esc(e.message || '读取笔记失败')}</div>`;
       return { title: course.title, crumb: [{ label: '课程库', href: '/courses' }] };
@@ -100,14 +122,16 @@ export default async function reader({ params, query }) {
   }
   if (!page.isConnected) return null;
   const { fm, body } = splitFrontmatter(raw);
-  let html = '';
+  let noteContent;
   if (window.marked) {
     const p = protectMath(body);
-    html = sanitizeHtml(p.restore(marked.parse(p.text)));
+    noteContent = sanitizeHtml(p.restore(marked.parse(p.text)));
   } else {
-    html = `<pre>${esc(body)}</pre>`;
+    const fallback = document.createElement('template');
+    fallback.innerHTML = `<pre>${esc(body)}</pre>`;
+    noteContent = fallback.content;
   }
-  const withIds = addHeadingIds(html);
+  const toc = addHeadingIds(noteContent);
   const typeMap = { programming: '编程', math: '数学', language: '语言', tool: '工具', general: '通识', other: '信息型' };
   const solo = eps.length === 1 && ep?.title && ep.title.trim() !== course.title.trim();
   const displayTitle = solo ? course.title : (ep?.title || fm.title || `P${idx}`);
@@ -128,9 +152,9 @@ export default async function reader({ params, query }) {
     <div class="reader-layout">
       <aside class="reader-toc" aria-label="目录">
         <div class="toc-title">目录</div>
-        ${withIds.toc.map((t) => `<a class="toc-link ${t.level === 3 ? 'l3' : ''}" href="#${t.id}" data-toc="${t.id}">${esc(t.text)}</a>`).join('') || '<div class="mini">没有小节</div>'}
+        ${toc.map((t) => `<a class="toc-link ${t.level === 3 ? 'l3' : ''}" href="#${t.id}" data-toc="${t.id}">${esc(t.text)}</a>`).join('') || '<div class="mini">没有小节</div>'}
       </aside>
-      <article class="note-paper" id="note-paper">${withIds.html}</article>
+      <article class="note-paper" id="note-paper"></article>
       <aside class="reader-meta">
         <div class="meta-card"><h4>本集信息</h4>
           <div class="meta-row"><span>类型</span><b>${esc(typeMap[fm.content_type] || fm.content_type || '—')}</b></div>
@@ -155,7 +179,7 @@ export default async function reader({ params, query }) {
           <div class="reader-actions">
             <button class="btn small" id="reader-prev" ${pos <= 0 ? 'disabled' : ''}>← 上一集</button>
             <button class="btn small" id="reader-next" ${pos < 0 || pos >= eps.length - 1 ? 'disabled' : ''}>下一集 →</button>
-            <a class="btn small" href="${esc(ep?.page_url || course.source_url)}" target="_blank" rel="noreferrer">打开原视频</a>
+            <a class="btn small" href="${esc(safeHref(ep?.page_url || course.source_url))}" target="_blank" rel="noreferrer">打开原视频</a>
           </div>
         </div>
       </aside>
@@ -163,6 +187,7 @@ export default async function reader({ params, query }) {
     <div class="match-float" id="match-float" hidden><span class="mini" id="match-float-count">0/0</span><button class="search-nav" id="match-float-prev" title="上一个匹配" aria-label="上一个匹配">↑</button><button class="search-nav" id="match-float-next" title="下一个匹配" aria-label="下一个匹配">↓</button></div>`;
 
   const paper = page.querySelector('#note-paper');
+  paper.append(noteContent);
   if (fm.emoji_headings !== 'true') stripHeadingEmoji(paper);
   if (window.renderMathInElement) {
     try {
@@ -388,7 +413,7 @@ export default async function reader({ params, query }) {
   }
   return {
     title: displayTitle,
-    crumb: [{ label: '课程库', href: '/courses' }, { label: course.title, href: `/courses/${courseId}` }],
+    crumb: [{ label: '课程库', href: '/courses' }, { label: course.title, href: `/courses/${encodeURIComponent(courseId)}` }],
     unmount: () => {
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onScroll);

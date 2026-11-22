@@ -20,15 +20,40 @@ _MATH_PAREN_INLINE = re.compile(r"\\\((.+?)\\\)", re.S)
 _MATH_PAREN_BLOCK = re.compile(r"\\\[(.+?)\\\]", re.S)
 _HTML_ANCHOR = re.compile(r'<a\s+id="[^"]*"\s*></a>\s*', re.I)
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
-_TIMESTAMP = re.compile(r"\*{0,2}\[\d{1,2}:\d{2}(?::\d{2})?\]\*{0,2}")
-_TIMESTAMP_PAREN = re.compile(r"[（(]\d{1,2}:\d{2}(?::\d{2})?[）)]")
-_FENCE = re.compile(r"^(\s*)(`{3,})(\w*)\s*$")
+_TIMESTAMP = re.compile(r"\*{0,2}\[\d{1,3}:\d{2}(?::\d{2})?\]\*{0,2}")
+_TIMESTAMP_PAREN = re.compile(r"[（(]\d{1,3}:\d{2}(?::\d{2})?[）)]")
+# 围栏语言标记不能只认 \w：c++ / c# / objective-c 都是合法 info string。
+FENCE_RE = re.compile(r"^(\s*)(`{3,})([A-Za-z0-9_+#.-]*)\s*$")
+_FENCE = FENCE_RE
 _HEADING = re.compile(r"^(#{1,6})(?:\s+(.*))?$")
-_NUMBERED_H2 = re.compile(r"^##\s+\d+[.、]")
+# 编号只剥 `3. 标题` / `3、标题` / `3 标题`；`3.14` 是数学内容，不是编号。
+_H2_NUM_BODY = r"\d{1,3}(?:[.、](?=\s|$|[\u4e00-\u9fff])|\s+)"
+_HEADING_NUM = re.compile(r"^" + _H2_NUM_BODY)
+_NUMBERED_H2 = re.compile(r"^##\s+" + _H2_NUM_BODY)
 _TABLE_ROW = re.compile(r"^\s*\|(.+)\|\s*$")
 _HALF_PUNCT = {",": "，", "?": "？", "!": "！", ":": "：", ";": "；"}
 # 行内受保护片段：行内代码、块级公式、行内公式。这些地方一个字符都不能改。
 _INLINE_PROTECT = re.compile(r"(`+[^`]*?`+|\$\$[\s\S]*?\$\$|\$[^$\n]*?\$)")
+_FRONTMATTER = re.compile(
+    r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)", re.S
+)
+
+
+def _split_frontmatter(md: str) -> tuple[str, str]:
+    """frontmatter 是 YAML 元数据，不是正文：卫生规则不能改它。"""
+    m = _FRONTMATTER.match(md)
+    if not m or ":" not in m.group(0):
+        return "", md
+    return m.group(0), md[m.end():]
+
+
+def _is_fence(line: str) -> bool:
+    """宽松围栏判定：语言标记不限（c++ / c# / objective-c 都算）。
+
+    `FENCE_RE` 负责可改写的“整行围栏”；这里只判断“这一行开始/结束代码块”，
+    保持和 CommonMark 一样宽松。
+    """
+    return line.lstrip().startswith("```")
 
 
 def _split_fences(md: str) -> list[tuple[bool, str]]:
@@ -40,7 +65,7 @@ def _split_fences(md: str) -> list[tuple[bool, str]]:
     buf: list[str] = []
     in_fence = False
     for ln in md.split("\n"):
-        is_fence = ln.lstrip().startswith("```")
+        is_fence = _is_fence(ln)
         if is_fence and not in_fence:
             if buf:
                 parts.append((False, "\n".join(buf)))
@@ -109,7 +134,7 @@ def _tidy_blank_lines(md: str) -> str:
     out: list[str] = []
     in_fence = False
     for i, ln in enumerate(lines):
-        if ln.lstrip().startswith("```"):
+        if _is_fence(ln):
             in_fence = not in_fence
             out.append(ln)
             continue
@@ -134,7 +159,7 @@ def _number_headings(md: str) -> str:
     n = 0
     in_fence = False
     for line in md.splitlines():
-        if line.lstrip().startswith("```"):
+        if _is_fence(line):
             in_fence = not in_fence
         if not in_fence and line.startswith("## ") and not _NUMBERED_H2.match(line):
             n += 1
@@ -197,7 +222,7 @@ def _fix_tables(md: str, fixes: list[str], warnings: list[str]) -> str:
     i = 0
     while i < len(lines):
         ln = lines[i]
-        if ln.lstrip().startswith("```"):
+        if _is_fence(ln):
             in_fence = not in_fence
             out.append(ln)
             i += 1
@@ -236,7 +261,7 @@ def _clean_headings(md: str, fixes: list[str]) -> str:
     in_fence = False
     prev_h = ""
     for ln in lines:
-        if ln.lstrip().startswith("```"):
+        if _is_fence(ln):
             in_fence = not in_fence
             out.append(ln)
             prev_h = ""
@@ -256,7 +281,7 @@ def _clean_headings(md: str, fixes: list[str]) -> str:
                 continue
             prev_h = title
             # 去掉模型自作主张加的编号，统一由 _number_headings 重排
-            title = re.sub(r"^\d{1,3}[.、\s]\s*", "", title)
+            title = _HEADING_NUM.sub("", title).strip()
             ln = f"{level} {title}"
         out.append(ln)
     return _number_headings("\n".join(out))
@@ -310,7 +335,8 @@ def sanitize(md: str, *, timestamps: bool = False) -> SanitizeReport:
     fixes: list[str] = []
     warnings: list[str] = []
 
-    text = _strip_noise(md, fixes, timestamps=timestamps)
+    front, body = _split_frontmatter(md)
+    text = _strip_noise(body, fixes, timestamps=timestamps)
     text = normalize_math(text)
     text = _fix_code_fences(text, fixes, warnings)
     text = _fix_tables(text, fixes, warnings)
@@ -326,4 +352,8 @@ def sanitize(md: str, *, timestamps: bool = False) -> SanitizeReport:
     if timestamps is False and _TIMESTAMP.search(text):
         warnings.append("正文中仍出现时间戳")
 
-    return SanitizeReport(text=text.strip() + "\n", fixes=fixes, warnings=warnings)
+    if front:
+        text = front.rstrip("\n") + "\n\n" + text.strip() + "\n"
+    else:
+        text = text.strip() + "\n"
+    return SanitizeReport(text=text, fixes=fixes, warnings=warnings)

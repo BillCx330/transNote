@@ -1,6 +1,6 @@
-import { api, qs } from '../api.js?v=20261121-rc51';
-import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, thumb, openDeleteScope } from '../ui.js?v=20261121-rc51';
-import { navigate } from '../router.js?v=20261121-rc51';
+import { api, qs } from '../api.js?v=20261122-rc54';
+import { esc, safeHref, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, thumb, openDeleteScope } from '../ui.js?v=20261122-rc54';
+import { navigate } from '../router.js?v=20261122-rc54';
 
 async function openEpisodeDelete(course, ep, onDone) {
   const scope = await openDeleteScope({
@@ -61,7 +61,7 @@ export default async function courseDetail({ params, query }) {
         <div class="info">
           <div class="meta">${Number(c.percent || 0).toFixed(1)}% 完成 · ${c.done}/${c.total} 集 · ${c.notes || 0} 份笔记${c.failed_count ? ` · <span class="bad">${c.failed_count} 个失败</span>` : ''}</div>
           <div class="detail-stats"><div class="item"><b>${c.total}</b><span>总集数</span></div><div class="item"><b>${c.done}</b><span>已完成</span></div><div class="item"><b>${c.notes}</b><span>笔记</span></div><div class="item"><b>${c.failed_count}</b><span>失败</span></div></div>
-          <div class="actions"><button class="btn primary" id="detail-continue">继续处理</button><button class="btn" id="detail-export">导出 docx</button><a class="btn" href="${esc(c.source_url)}" target="_blank" rel="noreferrer">原视频</a><button class="btn danger" id="detail-delete">删除合集</button></div>
+          <div class="actions"><button class="btn primary" id="detail-continue">继续处理</button><button class="btn" id="detail-export">导出 docx</button><a class="btn" href="${esc(safeHref(c.source_url))}" target="_blank" rel="noreferrer">原视频</a><button class="btn danger" id="detail-delete">删除合集</button></div>
         </div>
       </div>
       <div class="tabs">

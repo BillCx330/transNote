@@ -40,18 +40,45 @@ _CODE_MAP: dict[int, ErrorCode] = {
 }
 
 
+_BILI_COOKIE_DOMAINS = ("bilibili.com", "bilibili.tv", "b23.tv")
+
+
+def _is_bili_domain(domain: str) -> bool:
+    """只接受 B 站域及其子域，避免把外站 Cookie 一并发给 B 站。
+
+    用标签边界而不是 `"bilibili" in domain`：后者会让
+    `evilbilibili.com` 这种域混进来。
+    """
+    d = (domain or "").strip().lower().lstrip(".")
+    return any(d == root or d.endswith("." + root) for root in _BILI_COOKIE_DOMAINS)
+
+
 def parse_netscape_cookies(path: Path) -> dict[str, str]:
-    """解析浏览器导出的 cookies.txt（Netscape 格式）。"""
+    """解析浏览器导出的 cookies.txt（Netscape 格式）。
+
+    `#HttpOnly_` 是格式的一部分，不是注释：Chrome/Edge 导出带 HttpOnly 的
+    Cookie（B 站的 SESSDATA 正是）时会写成 `#HttpOnly_.bilibili.com\t...`。
+    以前按 `#` 开头整行跳过，手工 cookies.txt 就永远拿不到登录态。
+    """
     cookies: dict[str, str] = {}
     if not path.is_file():
         return cookies
     for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
         line = raw.strip()
-        if not line or line.startswith("#"):
+        if line.startswith("#HttpOnly_"):
+            line = line[len("#HttpOnly_") :]
+        elif not line or line.startswith("#"):
             continue
         parts = line.split("\t")
-        if len(parts) >= 7:
-            cookies[parts[5]] = parts[6]
+        if len(parts) < 7:
+            # 手工编辑的 cookies.txt 偶尔用空格分隔；Cookie 值里通常没有空格。
+            parts = line.split()
+        if len(parts) < 7:
+            continue
+        domain, name, value = parts[0].strip(), parts[5].strip(), parts[6].strip()
+        if not name or not _is_bili_domain(domain):
+            continue
+        cookies[name] = value
     return cookies
 
 

@@ -58,13 +58,19 @@ def move_to_trash(src: Path, trash_dir: Path, rel: str) -> dict | None:
 
 
 def restore_files(files: list[dict]) -> list[str]:
-    """把回收站文件移回原路径；已存在的原文件不覆盖。返回跳过项。"""
+    """把回收站文件移回原路径；已存在的原文件不覆盖。返回需要保留的跳过项。
+
+    回收站副本不存在但原位置已有文件，说明上次恢复已经把它移回去了，不算
+    冲突（否则条目会永远无法 purge）；只有「原位置和回收站副本同时存在」才是
+    真正的冲突，必须保留回收站副本交给用户处理。
+    """
     skipped: list[str] = []
     for item in files or []:
         original = Path(str(item.get("original") or ""))
         trashed = Path(str(item.get("trashed") or ""))
-        if not original or not trashed.is_file() and not trashed.is_dir():
-            skipped.append(str(original))
+        if not (trashed.is_file() or trashed.is_dir()):
+            if not original.exists():
+                skipped.append(str(original))
             continue
         if original.exists():
             skipped.append(str(original))

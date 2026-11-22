@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc51';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc51';
-import { navigate } from '../router.js?v=20261121-rc51';
+import { api } from '../api.js?v=20261122-rc54';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261122-rc54';
+import { navigate } from '../router.js?v=20261122-rc54';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -59,9 +59,14 @@ const state = {
   initialized: false,
 };
 
+const MODELS_CACHE_TTL_MS = 3 * 60_000;
 const modelsCache = new Map();
 let meta = null;
 let models = [];
+
+// Saving a Key (or switching preset) changes what the provider returns. Keep a
+// short TTL for cross-tab changes, and clear immediately when settings notifies us.
+document.addEventListener('tn:meta-changed', () => { modelsCache.clear(); });
 
 function stepBar() {
   return `<div class="stepbar">
@@ -285,7 +290,6 @@ function advancedBadge() {
   if (state.reviewRounds !== '') n++;
   if (state.asrDevice !== (d.asr_device || 'auto')) n++;
   if (state.subtitleLang !== (d.subtitle_lang || 'zh')) n++;
-  if (Number(state.jobs) !== Number(d.jobs ?? 1)) n++;
   if (Number(state.timeout) !== Number(d.timeout_s ?? 0)) n++;
   if (String(state.framesMax) !== String(d.frames_max ?? '')) n++;
   if (String(state.framesSteps) !== String(d.frames_steps ?? '')) n++;
@@ -335,6 +339,7 @@ function summary() {
       </div>
     </div>
     <div class="summary-row"><span>模型</span><b>${esc(modelLabel())}</b></div>
+    <div class="summary-row"><span>并发</span><b>1（网页单 worker；CLI 可用 --jobs）</b></div>
     ${reasoning ? `<div class="summary-row"><span>推理</span><b>${esc(reasoning)}</b></div>` : ''}
     <div class="summary-row"><span>课程类型</span><b>${esc(profile.label)}</b></div>
     <div class="summary-row"><span>术语表</span><b>${esc(glossary)}</b></div>
@@ -390,9 +395,9 @@ function advancedOptions() {
           </select>
           <span class="hint">未缓存的模型首次使用会自动下载；体积见选项前缀</span>
         </label>
-        <label class="field"><span>并发 / 超时（秒）</span>
-          <div class="row"><input class="input" id="nt-jobs" type="number" min="1" max="4" value="${esc(state.jobs)}" aria-label="并发数"><input class="input" id="nt-timeout" type="number" min="0" step="1" value="${esc(state.timeout)}" aria-label="超时秒数"></div>
-          <span class="hint">并发 1–4；超时填 0 表示自动</span>
+        <label class="field"><span>并发 / 每阶段超时（秒）</span>
+          <div class="row"><input class="input" id="nt-jobs" type="number" min="1" max="1" value="1" readonly aria-readonly="true" aria-label="并发数（固定为单 worker）"><input class="input" id="nt-timeout" type="number" min="0" step="1" value="${esc(state.timeout)}" aria-label="每阶段超时秒数"></div>
+          <span class="hint">网页进度暂只支持单 worker；CLI 可用 --jobs。超时按单个阶段计算，填 0 表示自动</span>
         </label>
         <label class="field"><span>思考强度</span>
           <select class="select" id="nt-reasoning">
@@ -471,7 +476,9 @@ export default async function newTask() {
     state.reviewRounds = '';
     state.asrDevice = (!cudaOk && d.asr_device === 'cuda') ? 'auto' : (d.asr_device || 'auto');
     state.subtitleLang = d.subtitle_lang || 'zh';
-    state.jobs = d.jobs ?? 1;
+    // /api/running exposes one episode progress slot; multiple workers would
+    // overwrite each other in the web UI. Keep the web form single-worker.
+    state.jobs = 1;
     state.timeout = d.timeout_s ?? 0;
     state.framesMax = d.frames_max ?? '';
     state.framesSteps = d.frames_steps ?? '';
@@ -511,8 +518,9 @@ export default async function newTask() {
 
   async function loadModels() {
     const presetKey = state.preset || '';
-    if (modelsCache.has(presetKey)) {
-      models = modelsCache.get(presetKey);
+    const cached = modelsCache.get(presetKey);
+    if (cached && Date.now() - cached.at < MODELS_CACHE_TTL_MS) {
+      models = cached.models;
       state.modelsError = '';
       state.modelsLoading = false;
       return;
@@ -521,7 +529,7 @@ export default async function newTask() {
     state.modelsLoading = true;
     state.modelsError = '';
     try {
-      const r = await api.get('/api/models' + (state.preset ? `?preset=${encodeURIComponent(state.preset)}` : ''));
+      const r = await api.get('/api/models' + (state.preset ? `?preset=${encodeURIComponent(state.preset)}` : ''), { timeout: 45_000 });
       if (seq !== modelsSeq || presetKey !== (state.preset || '')) return;
       if (r.ok === false) {
         models = [];
@@ -529,7 +537,7 @@ export default async function newTask() {
       } else {
         models = r.models || [];
         state.modelsError = '';
-        modelsCache.set(presetKey, models);
+        modelsCache.set(presetKey, { models, at: Date.now() });
       }
     } catch (e) {
       if (seq !== modelsSeq || presetKey !== (state.preset || '')) return;
@@ -555,7 +563,7 @@ export default async function newTask() {
     state.peek = null;
     refreshPeekUI();
     let result;
-    try { result = await api.get(`/api/peek?url=${encodeURIComponent(url)}`); }
+    try { result = await api.get(`/api/peek?url=${encodeURIComponent(url)}`, { timeout: 45_000 }); }
     catch (e) { result = { ok: false, error: e.message }; }
     if (seq !== peekSeq || !page.isConnected) return;
     state.peek = result;
@@ -589,7 +597,7 @@ export default async function newTask() {
     if (!c?.configured || c.verify) return;
     const seq = ++cookieSeq;
     try {
-      const r = await api.post('/api/settings/cookie/verify');
+      const r = await api.post('/api/settings/cookie/verify', undefined, { timeout: 45_000 });
       if (seq !== cookieSeq || !page.isConnected) return;
       meta.cookie = { ...c, verify: r.verify || null };
     } catch (e) {
@@ -704,7 +712,7 @@ export default async function newTask() {
     page.querySelector('#nt-device')?.addEventListener('change', (e) => { state.asrDevice = e.target.value; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-subtitle-lang')?.addEventListener('change', (e) => { state.subtitleLang = e.target.value; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-asr-model')?.addEventListener('change', (e) => { state.asrModel = e.target.value; updateSummary(); updateAdvBadge(); });
-    page.querySelector('#nt-jobs')?.addEventListener('change', (e) => { state.jobs = Math.max(1, Math.min(4, +e.target.value || 1)); e.target.value = state.jobs; updateSummary(); updateAdvBadge(); });
+    page.querySelector('#nt-jobs')?.addEventListener('change', (e) => { state.jobs = 1; e.target.value = '1'; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-timeout')?.addEventListener('change', (e) => { state.timeout = Math.max(0, +e.target.value || 0); e.target.value = state.timeout; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-frames-max')?.addEventListener('change', (e) => { state.framesMax = e.target.value ? Math.max(1, Math.min(30, +e.target.value)) : ''; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-frames-steps')?.addEventListener('change', (e) => { state.framesSteps = e.target.value ? Math.max(1, Math.min(20, +e.target.value)) : ''; updateSummary(); updateAdvBadge(); });
@@ -789,7 +797,7 @@ export default async function newTask() {
       asr_device: state.asrDevice,
       asr_model: state.asrModel || null,
       subtitle_lang: state.subtitleLang,
-      jobs: Number(state.jobs) || 1,
+      jobs: 1,
       timeout_s: Number(state.timeout) || 0,
       reasoning_effort: state.reasoningEffort || null,
       from_stage: state.fromStage || null,

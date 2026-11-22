@@ -39,8 +39,28 @@ def _snap_boundary(segments: list[Segment], target_ms: int, tolerance_ms: int = 
     return segments[-1].end_ms if segments else target_ms
 
 
-def _assign(segments: list[Segment], start_ms: int, end_ms: int) -> list[str]:
-    return [s.id for s in segments if start_ms <= s.start_ms < end_ms]
+def _assign(
+    segments: list[Segment],
+    start_ms: int,
+    end_ms: int,
+    taken: set[str] | None = None,
+) -> list[str]:
+    """取落在区间内的 segment id。
+
+    `taken` 用于官方章节：view_points 允许重叠（相邻章节的区间可能相交），
+    一个 segment 只能归一个 section，否则正文和统计里会重复出现。
+    按章节在时间上的先后，先到的章节拥有重叠部分。
+    """
+    ids: list[str] = []
+    for s in segments:
+        if not (start_ms <= s.start_ms < end_ms):
+            continue
+        if taken is not None:
+            if s.id in taken:
+                continue
+            taken.add(s.id)
+        ids.append(s.id)
+    return ids
 
 
 def _from_chapters(segments: list[Segment], chapters: list[dict], duration_ms: int) -> list[Section]:
@@ -58,8 +78,9 @@ def _from_chapters(segments: list[Segment], chapters: list[dict], duration_ms: i
         raw[-1] = (raw[-1][0], raw[-1][1], max(raw[-1][2], duration_ms))
 
     sections: list[Section] = []
+    taken: set[str] = set()
     for title, start, end in raw:
-        ids = _assign(segments, start, end)
+        ids = _assign(segments, start, end, taken)
         if not ids:
             continue
         sections.append(

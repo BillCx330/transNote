@@ -36,7 +36,8 @@ PROGRAMMING = CourseType(
     keywords=(
         "python", "java", "javascript", "typescript", "c++", "c语言", "go语言",
         "编程", "代码", "算法", "数据结构", "前端", "后端", "数据库", "机器学习",
-        "深度学习", "开发", "框架", "爬虫", "运维", "linux", "sql", "react", "vue",
+        "深度学习", "开发", "框架", "爬虫", "运维", "linux", "sql", "mysql",
+        "sqlite", "postgresql", "react", "vue",
     ),
 )
 
@@ -103,6 +104,37 @@ _ACRONYM_ALLOW = {
 }
 _LATIN = re.compile(r"[A-Za-z][A-Za-z0-9+#.\-]{1,}")
 
+# 这些词在别的学科标题里也常出现（"机器学习中的矩阵方法"），给低权重，
+# 避免纯子串计分把数学课判成编程课。其它关键词仍按长度计分：越长越具体。
+_BROAD_TERMS = {
+    "机器学习",
+    "深度学习",
+    "算法",
+    "数据结构",
+    "框架",
+    "开发",
+    "代码",
+}
+
+
+def _keyword_hit(text: str, keyword: str) -> bool:
+    """中文按子串匹配；纯英文关键词加词边界，避免 cet 命中 delete。"""
+    kw = keyword.lower()
+    if kw.isascii():
+        return re.search(
+            rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", text
+        ) is not None
+    return kw in text
+
+
+def _keyword_score(text: str, key: str) -> int:
+    score = 0
+    for kw in PROFILES[key].keywords:
+        if not _keyword_hit(text, kw):
+            continue
+        score += 1 if kw.lower() in _BROAD_TERMS else len(kw)
+    return score
+
 
 @dataclass(frozen=True)
 class ProfileInfo:
@@ -134,52 +166,69 @@ def infer_profile(title: str, episode_titles: list[str] | tuple[str, ...] = ()) 
     """
     title_text = (title or "").lower()
     title_scores = {
-        key: sum(len(kw) for kw in PROFILES[key].keywords if kw.lower() in title_text)
+        key: _keyword_score(title_text, key)
         for key in ("programming", "math", "language")
     }
     if title_scores and max(title_scores.values()) > 0:
         return max(title_scores, key=title_scores.get)
 
     text = " ".join(episode_titles).lower()
-    scores: dict[str, int] = {}
-    for key in ("programming", "math", "language"):
-        hits = [kw for kw in PROFILES[key].keywords if kw.lower() in text]
-        # 长关键词更有区分度（"线性代数" 比 "函数" 更可信）
-        scores[key] = sum(len(kw) for kw in hits)
+    scores = {
+        key: _keyword_score(text, key)
+        for key in ("programming", "math", "language")
+    }
     best = max(scores, key=scores.get) if scores else "general"
     return best if scores.get(best, 0) >= 8 else "general"
+
+
+def _latin_parts(texts: list[str] | tuple[str, ...]):
+    """从文本里切出候选英文词，过滤编号和常见噪声。"""
+    for raw in _LATIN.findall(" ".join(texts)):
+        # "Python+AI" 拆成两个词；C++ / C# 这种语言名保留原样
+        parts = [raw] if raw.endswith(("++", "+#")) else raw.split("+")
+        for part in parts:
+            term = part.strip(".-")
+            key = term.lower()
+            if len(key) < 2 or key in _STOP_LATIN:
+                continue
+            # P1 / P46 / BV1... 这类编号不是术语
+            if re.fullmatch(r"[a-z]\d+", key) or key.startswith("bv"):
+                continue
+            yield term, key
 
 
 def _latin_terms(texts: list[str] | tuple[str, ...]) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
-    for raw in _LATIN.findall(" ".join(texts)):
-        # "Python+AI" 拆成两个词；C++ / C# 这种语言名保留原样
-        parts = [raw] if raw.endswith(("++", "+#")) else raw.split("+")
-        for part in parts:
-            key = part.lower().strip(".-")
-            if len(key) < 2 or key in _STOP_LATIN or key in seen:
-                continue
-            # P1 / P46 / BV1... / 20min 这类编号和时长不是术语
-            if re.fullmatch(r"[a-z]\d+", key) or key.startswith("bv"):
-                continue
-            seen.add(key)
-            out.append(part)
+    for term, key in _latin_parts(texts):
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(term)
     return out
 
 
 def _term_frequencies(texts: list[str] | tuple[str, ...]) -> dict[str, int]:
     counts: dict[str, int] = {}
-    for raw in _LATIN.findall(" ".join(texts)):
-        for part in ([raw] if raw.endswith(("++", "+#")) else raw.split("+")):
-            term = part.strip(".-")
-            key = term.lower()
-            if len(key) < 2 or key in _STOP_LATIN or re.fullmatch(r"[a-z]\d+", key):
-                continue
-            if key.startswith("bv"):
-                continue
-            counts[term] = counts.get(term, 0) + 1
+    for term, _key in _latin_parts(texts):
+        counts[term] = counts.get(term, 0) + 1
     return counts
+
+
+def _join_terms(parts: list[str], limit: int) -> str:
+    """按词项边界拼术语表，绝不从词中间截断（"tensorfl"）。"""
+    out: list[str] = []
+    used = 0
+    for raw in parts:
+        part = raw.strip().strip("、")
+        if not part:
+            continue
+        extra = len(part) + (1 if out else 0)
+        if used + extra > limit:
+            break
+        out.append(part)
+        used += extra
+    return "、".join(out)
 
 
 def augment_glossary_from_subtitles(
@@ -227,8 +276,8 @@ def augment_glossary_from_subtitles(
         existing.add(key)
     if not picked:
         return base
-    merged = "、".join([x for x in [base.strip("、"), "、".join(picked)] if x])
-    return merged[:limit].rstrip("、")
+    parts = [x for x in (base or "").split("、") if x.strip()] + picked
+    return _join_terms(parts, limit)
 
 
 def build_glossary(
@@ -250,8 +299,7 @@ def build_glossary(
             continue
         seen.add(key)
         out.append(item)
-    text = "、".join(out)
-    return text[:limit].rstrip("、")
+    return _join_terms(out, limit)
 
 
 def resolve_profile(name: str | None, title: str, episode_titles: list[str] | tuple[str, ...]) -> str:

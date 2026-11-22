@@ -1,3 +1,5 @@
+import { esc, safeHref } from './ui.js?v=20261122-rc54';
+
 const routes = [];
 let current = null;
 let seq = 0;
@@ -37,6 +39,7 @@ export function route(pattern, handler) {
 }
 
 export function navigate(path, { replace = false } = {}) {
+  if (typeof path !== 'string' || !path.startsWith('/')) return;
   if (path === location.pathname + location.search) return;
   if (replace) history.replaceState({}, '', path);
   else history.pushState({}, '', path);
@@ -49,12 +52,16 @@ export function setHeader(title, crumb = []) {
     crumbEl.innerHTML = crumb.length
       ? crumb
         .map((c) => c.href
-          ? `<a href="${c.href}" data-link>${c.label}</a>`
-          : `<span>${c.label}</span>`)
+          ? `<a href="${esc(safeHref(c.href))}" data-link>${esc(c.label)}</a>`
+          : `<span>${esc(c.label)}</span>`)
         .join('<span>/</span>')
       : '<span class="kicker">工作台</span>';
   }
   document.title = title ? `${title} · transNote` : 'transNote';
+}
+
+function safeDecode(value) {
+  try { return decodeURIComponent(value); } catch { return value; }
 }
 
 function match(path) {
@@ -62,13 +69,19 @@ function match(path) {
     const m = path.match(r.re);
     if (!m) continue;
     const params = {};
-    r.names.forEach((n, i) => { params[n] = decodeURIComponent(m[i + 1] || ''); });
+    r.names.forEach((n, i) => { params[n] = safeDecode(m[i + 1] || ''); });
     return { route: r, params };
   }
   return null;
 }
 
 export async function render() {
+  const my = ++seq;
+  const previous = current;
+  current = null;
+  if (previous?.unmount) {
+    try { previous.unmount(); } catch { /* ignore */ }
+  }
   const page = mountPage();
   const hit = match(location.pathname);
   if (!hit) {
@@ -79,11 +92,6 @@ export async function render() {
     revealPage(page);
     return;
   }
-  const my = ++seq;
-  if (current?.unmount) {
-    try { current.unmount(); } catch { /* ignore */ }
-  }
-  current = null;
   page.innerHTML = `<div class="card card-pad"><div class="skeleton loading-row" style="width:35%"></div><div class="skeleton loading-row" style="width:70%"></div><div class="skeleton loading-row" style="width:55%"></div></div>`;
   page.setAttribute('aria-busy', 'true');
   try {
@@ -92,7 +100,6 @@ export async function render() {
     if (my !== seq) return;
     current = result || null;
     if (result?.title) setHeader(result.title, result.crumb || []);
-    if (result?.unmount) current = result;
     page.setAttribute('aria-busy', 'false');
     revealPage(page);
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -119,6 +126,10 @@ export function startRouter() {
     if (a.target && a.target !== '_self') return;
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const url = new URL(a.href, location.origin);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      e.preventDefault();
+      return;
+    }
     if (url.origin !== location.origin) return;
     e.preventDefault();
     navigate(url.pathname + url.search);

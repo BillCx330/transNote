@@ -100,10 +100,14 @@ def stage_key(ctx: Ctx, stage: str, prev: str) -> str:
 
 
 def stage_plan(ctx: Ctx) -> list[tuple[str, str]]:
-    """按依赖顺序串出每个阶段的幂等键。
+    """按依赖顺序串出每个阶段的幂等键（测试/诊断用）。
 
     下游的键包含上游的键，所以上游一变（配置或产物），下游自动失效。
     这样不需要"清缓存"这种手动操作，也不会出现"用了旧字幕的新笔记"。
+
+    `run_episode` 不走这里：它在每阶段之间可能因 acquire 补充术语表而改
+    `ctx.cfg`，键必须边跑边算。保留本函数是给离线测试和诊断脚本复用同一套
+    键规则，删掉会让测试重复实现一遍依赖链。
     """
     plan: list[tuple[str, str]] = []
     prev = ""
@@ -224,14 +228,10 @@ def run_episode(
             ctx.log(f"  收到停止请求，本集停止（{'旧笔记保留' if has_note else '进度保留，可续跑'}）")
             ctx.db.set_episode_status(ep.id, "done" if has_note else "pending")
             return EpisodeResult(ep.idx, ep.title, "cancelled", done)
-        # ffmpeg / httpx / yt-dlp 各自有超时，这里是兜底：防某一阶段 hang 死队列。
-        if stage_deadline and time.monotonic() >= stage_deadline:
-            ctx.db.set_episode_status(ep.id, "failed")
-            return EpisodeResult(
-                ep.idx, ep.title, "failed", done,
-                f"[{ErrorCode.TIMEOUT}] {stage} 阶段超过 {timeout_s:.0f}s，已跳过",
-                ErrorCode.TIMEOUT,
-            )
+        # 超时检查放在重试循环内：阶段一开始时 stage_deadline 刚算出来，
+        # 立刻比较永远不会触发；有意义的是每次重试前判断是否还值得再跑。
+        # 它不能中断正在执行的阻塞调用——ffmpeg / httpx / yt-dlp 各自有超时，
+        # 这里只防止重试把阶段拖过时间预算。
         # --from-stage：该阶段及其下游强制重跑，上游仍然吃缓存。
         # 注意 to 的短路顺序：from_stage 为 None 时必须是 False，
         # 否则 i >= 0 恒真，会把所有阶段都强制重跑。
@@ -504,7 +504,17 @@ def run_course(
                 },
             )
 
-            if res.error and any(c in res.error for c in ("AUTH_REQUIRED", "COOKIE_MISSING")):
+            # 错误码是权威判据；早期版本的 EpisodeResult 可能没填 error_code，
+            # 这时才退回字符串匹配（错误文案里通常带 [AUTH_REQUIRED]）。
+            auth_failure = res.error_code in (
+                ErrorCode.AUTH_REQUIRED,
+                ErrorCode.COOKIE_MISSING,
+            )
+            if not auth_failure and not res.error_code and res.error:
+                auth_failure = any(
+                    c in res.error for c in ("AUTH_REQUIRED", "COOKIE_MISSING")
+                )
+            if auth_failure:
                 stop.set()
                 safe_log("  ⚠ 登录态失效，暂停队列；更新 Cookie 后用 retry 继续，避免整批失败")
             if res.status == "cancelled":
@@ -601,51 +611,55 @@ def run_course(
 def status(cfg: Config) -> list[dict]:
     """课程进度。按**时长**加权，不按 P 数——长短不一的合集按 P 计数会误导。"""
     db = Database(cfg.data_dir / "transnote.db")
-    out = []
-    for c in db.list_courses():
-        eps = db.list_episodes(c["id"])
-        total_ms = sum(int(e["duration_ms"] or 0) for e in eps)
-        done_ms = sum(int(e["duration_ms"] or 0) for e in eps if e["status"] == "done")
-        failed = []
-        for e in eps:
-            if e["status"] != "failed":
-                continue
-            rows = db.conn.execute(
-                "SELECT stage, error_code, error_msg FROM jobs WHERE episode_id = ? AND status = 'failed'",
-                (e["id"],),
-            ).fetchall()
-            code = rows[0]["error_code"] if rows else None
-            stage = rows[0]["stage"] if rows else None
-            msg = (rows[0]["error_msg"] if rows else "") or ""
-            failed.append(
+    try:
+        out = []
+        for c in db.list_courses():
+            eps = db.list_episodes(c["id"])
+            total_ms = sum(int(e["duration_ms"] or 0) for e in eps)
+            done_ms = sum(int(e["duration_ms"] or 0) for e in eps if e["status"] == "done")
+            failed = []
+            for e in eps:
+                if e["status"] != "failed":
+                    continue
+                rows = db.conn.execute(
+                    "SELECT stage, error_code, error_msg FROM jobs "
+                    "WHERE episode_id = ? AND status = 'failed'",
+                    (e["id"],),
+                ).fetchall()
+                code = rows[0]["error_code"] if rows else None
+                stage = rows[0]["stage"] if rows else None
+                msg = (rows[0]["error_msg"] if rows else "") or ""
+                failed.append(
+                    {
+                        "idx": e["idx"],
+                        "title": e["title"],
+                        "stage": stage,
+                        "code": code,
+                        "msg": msg[:120],
+                    }
+                )
+            out.append(
                 {
-                    "idx": e["idx"],
-                    "title": e["title"],
-                    "stage": stage,
-                    "code": code,
-                    "msg": msg[:120],
+                    "course_id": c["id"],
+                    "source_url": c["source_url"],
+                    "title": c["title"],
+                    "total": len(eps),
+                    "done": sum(1 for e in eps if e["status"] == "done"),
+                    # 时长未知（元数据缺失）时退回按集数算，避免整表恒为 0%
+                    "percent": (
+                        (done_ms / total_ms * 100)
+                        if total_ms
+                        else (
+                            sum(1 for e in eps if e["status"] == "done") / len(eps) * 100
+                            if eps
+                            else 0.0
+                        )
+                    ),
+                    "failed": failed,
+                    "updated_at": c["updated_at"],
                 }
             )
-        out.append(
-            {
-                "course_id": c["id"],
-                "source_url": c["source_url"],
-                "title": c["title"],
-                "total": len(eps),
-                "done": sum(1 for e in eps if e["status"] == "done"),
-                # 时长未知（元数据缺失）时退回按集数算，避免整表恒为 0%
-                "percent": (
-                    (done_ms / total_ms * 100)
-                    if total_ms
-                    else (
-                        sum(1 for e in eps if e["status"] == "done") / len(eps) * 100
-                        if eps
-                        else 0.0
-                    )
-                ),
-                "failed": failed,
-                "updated_at": c["updated_at"],
-            }
-        )
-    db.close()
-    return out
+        return out
+    finally:
+        # /api/status 每 4 秒调用一次；查询中途异常也必须释放 sqlite 句柄。
+        db.close()

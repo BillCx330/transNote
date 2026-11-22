@@ -84,6 +84,46 @@ def test_normalize_merges_short_fragments():
     assert out[0].text == "我们来看调度算法"
 
 
+def test_normalize_merges_english_fragments_with_space():
+    segs = [
+        Segment("a", 0, 300, "The", "subtitle"),
+        Segment("b", 400, 3000, "result", "subtitle"),
+    ]
+    out = normalize(segs)
+    assert len(out) == 1
+    assert out[0].text == "The result"
+
+
+def test_normalize_adds_space_between_cjk_and_latin():
+    segs = [
+        Segment("a", 0, 300, "使用", "subtitle"),
+        Segment("b", 400, 3000, "Python", "subtitle"),
+    ]
+    out = normalize(segs)
+    assert out[0].text == "使用 Python"
+
+
+def test_cps_threshold_is_language_aware():
+    """正常英文语速约 15–20 字符/秒，不该按中文的 12 字/秒误标。"""
+    english = Segment("a", 0, 2000, "This is a fairly normal English sentence.", "subtitle")
+    chinese = Segment(
+        "b", 2000, 4000,
+        "这是一段明显说得太快的中文字幕内容测试文本用来触发高语速标记",
+        "subtitle",
+    )
+
+    out = normalize([english, chinese])
+    assert "low_conf" not in out[0].flags
+    assert "low_conf" in out[1].flags
+
+
+def test_english_hesitations_are_noise_but_normal_short_words_are_not():
+    um = normalize([Segment("a", 0, 800, "Um", "subtitle")])[0]
+    ok = normalize([Segment("b", 800, 1600, "Okay", "subtitle")])[0]
+    assert "noise" in um.flags
+    assert "noise" not in ok.flags
+
+
 def test_sections_from_chapters():
     segs = [Segment(f"s{i}", i * 1000, (i + 1) * 1000, "内容", "subtitle") for i in range(10)]
     chapters = [
@@ -106,6 +146,21 @@ def test_sections_fixed_window_snaps_to_sentence():
     out = build_sections(segs, None, 30_000, window_ms=10_000, min_sections=2)
     # 10s 处的切点应吸附到 9.8s 的句末，而不是硬切在 12s 的句子中间
     assert out[0].end_ms == 9_800
+
+
+def test_sections_overlapping_chapters_assign_each_segment_once():
+    """官方章节区间重叠时，同一段不能同时进两个 section（会重复渲染/计数）。"""
+    segs = [Segment(f"s{i}", i * 1000, (i + 1) * 1000, "内容。", "subtitle") for i in range(10)]
+    chapters = [
+        {"title": "第一节", "start_time": 0, "end_time": 6},
+        {"title": "第二节", "start_time": 4, "end_time": 10},
+    ]
+    out = build_sections(segs, chapters, 10_000, window_ms=60_000, min_sections=2)
+
+    all_ids = [sid for sec in out for sid in sec.seg_ids]
+    assert len(all_ids) == len(set(all_ids)) == 10
+    # 按时间先后，先出现的章节拥有重叠区
+    assert "s4" in out[0].seg_ids and "s4" not in out[1].seg_ids
 
 
 def test_sections_single_when_short():

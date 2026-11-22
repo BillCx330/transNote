@@ -1,18 +1,18 @@
 ---
-title: "{{ episode.title }}"
-source: "{{ episode.page_url }}"
-course: "{{ course.title }}"
-course_id: "{{ course.id }}"
-up: "{{ course.up_name }}"
-duration: "{{ duration_h }}"
-subtitle_source: "{{ doc.source }}"
-subtitle_lan: "{{ doc.lan }}"
+title: {{ episode.title | yaml_scalar }}
+source: {{ episode.page_url | yaml_scalar }}
+course: {{ course.title | yaml_scalar }}
+course_id: {{ course.id | yaml_scalar }}
+up: {{ course.up_name | yaml_scalar }}
+duration: {{ duration_h | yaml_scalar }}
+subtitle_source: {{ doc.source | yaml_scalar }}
+subtitle_lan: {{ doc.lan | yaml_scalar }}
 coverage: {{ "%.3f"|format(doc.coverage) }}
 subtitle_coverage: {{ "%.3f"|format(doc.coverage) }}
 tags: [transnote, raw]
-section_source: "{{ section_source }}"
+section_source: {{ section_source | yaml_scalar }}
 segment_count: {{ segments|length }}
-generated_at: "{{ generated_at }}"
+generated_at: {{ generated_at | yaml_scalar }}
 ---
 
 # {{ episode.title }}

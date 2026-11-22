@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from transnote.summarize.quality import analyze
+from transnote.summarize.quality import _heading_text, _paragraphs
 
 
 def test_python_syntax_and_missing_f_prefix_are_reported() -> None:
@@ -104,3 +105,14 @@ $$
 """
     report = analyze(md)
     assert not any("代码" in w or "LaTeX" in w for w in report.warnings)
+
+
+def test_numbered_paragraphs_beyond_five_are_skipped() -> None:
+    """覆盖段落不应把 6. 以后的有序列表当成正文。"""
+    text = "6. 这是一个足够长的编号段落，用来确认列表项不会被算进正文覆盖率统计。"
+    assert _paragraphs(text) == []
+
+
+def test_heading_number_strip_does_not_eat_decimals() -> None:
+    assert _heading_text("## 3.14 与圆周率") == "3.14 与圆周率"
+    assert _heading_text("## 3. 标题") == "标题"

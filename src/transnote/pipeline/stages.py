@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import threading
 import time
@@ -245,9 +246,30 @@ def stage_acquire(ctx: Ctx) -> None:
 
 
 _ENGINE_CACHE: dict[tuple, object] = {}
+# 只保留最近几个配置的模型。合集里每集改了术语表也不该把模型一份份留在
+# 显存里；换设备/模型后旧实例被淘汰，进程也不会越跑越胖。
+_ENGINE_CACHE_MAX = 3
 # 并发分集（--jobs>1）时多个线程会同时走到这里。没有这把锁，两个线程可能
 # 各自加载一份模型（显存翻倍、GPU 上直接 OOM），甚至拿到半初始化的实例。
 _ENGINE_LOCK = threading.Lock()
+
+
+def _engine_key(ctx: Ctx) -> tuple:
+    """引擎缓存键。
+
+    **不包含 asr.initial_prompt**：runner 会按每集字幕补充术语表，如果把它
+    放进键里，每一集都会重新加载一次模型（并在缓存里多驻留一份）。
+    术语表改为 transcribe(hotwords=...) 逐次传入。
+    """
+    return (
+        ctx.cfg.asr.provider,
+        ctx.spec.asr_model,
+        ctx.cfg.asr.device,
+        "int8",
+        ctx.cfg.asr.language,
+        ctx.cfg.asr.vad.enabled,
+        ctx.cfg.asr.vad.max_segment_ms,
+    )
 
 
 def _engine(ctx: Ctx):
@@ -257,16 +279,7 @@ def _engine(ctx: Ctx):
     200P 的合集就是白白多花十几分钟。同一个进程里复用同一个实例。
     实例本身由引擎内部的推理锁保护，这里只负责"只创建一次"。
     """
-    key = (
-        ctx.cfg.asr.provider,
-        ctx.spec.asr_model,
-        ctx.cfg.asr.device,
-        "int8",
-        ctx.cfg.asr.language,
-        ctx.cfg.asr.initial_prompt,
-        ctx.cfg.asr.vad.enabled,
-        ctx.cfg.asr.vad.max_segment_ms,
-    )
+    key = _engine_key(ctx)
     with _ENGINE_LOCK:
         if key not in _ENGINE_CACHE:
             _ENGINE_CACHE[key] = build_engine(
@@ -275,11 +288,46 @@ def _engine(ctx: Ctx):
                 device=ctx.cfg.asr.device,
                 compute_type="int8",
                 language=ctx.cfg.asr.language,
-                initial_prompt=ctx.cfg.asr.initial_prompt,
+                # 术语表逐次传给 transcribe；这里不放一份"某一集"的默认值。
+                initial_prompt=None,
                 vad_enabled=ctx.cfg.asr.vad.enabled,
                 vad_max_segment_ms=ctx.cfg.asr.vad.max_segment_ms,
             )
+            while len(_ENGINE_CACHE) > _ENGINE_CACHE_MAX:
+                oldest = next(iter(_ENGINE_CACHE))
+                _ENGINE_CACHE.pop(oldest, None)
+        else:
+            # 简单 LRU：命中的键移到末尾，淘汰时先丢最久没用的。
+            _ENGINE_CACHE[key] = _ENGINE_CACHE.pop(key)
         return _ENGINE_CACHE[key]
+
+
+def _call_transcribe(
+    engine,
+    audio: Path,
+    duration_ms: int,
+    progress,
+    *,
+    hotwords: str | None,
+    **kwargs,
+):
+    """调用转写引擎；不支持 hotwords 的老引擎/占位实现保持原签名。
+
+    FunASR 目前还是占位实现，签名里没有 hotwords。用签名探测而不是
+    try/except TypeError，避免把引擎内部真正的参数错误误当成"不支持"。
+    """
+    fn = engine.transcribe
+    if hotwords:
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            params = {}
+        supports = "hotwords" in params or any(
+            p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+        if supports:
+            kwargs["hotwords"] = hotwords
+    return fn(audio, duration_ms, progress, **kwargs)
 
 
 def _audio_present(store, manifest: dict) -> bool:
@@ -321,6 +369,9 @@ def stage_transcribe(ctx: Ctx) -> None:
         store.write_segments(ctx.course.id, ep.idx, segs, "segments.raw.jsonl")
         return
     engine = _engine(ctx)
+    # 这一集的术语表可能已在 acquire 后由字幕补充过；逐次传给引擎，
+    # 不参与引擎缓存键。
+    hotwords = (ctx.cfg.asr.initial_prompt or "").strip() or None
     segments: list[Segment] = []
     asr_audio_s = 0.0
     asr_elapsed_s = 0.0
@@ -366,6 +417,10 @@ def stage_transcribe(ctx: Ctx) -> None:
         _t0 = time.monotonic()
         with partial.open("a", encoding="utf-8") as fh:
             def _sink(chunk) -> None:
+                # 引擎发现音频无法按采样点裁剪时会悄悄改回从头转写；此时
+                # 前 start_ms 秒已经在 partial 里，再写一遍就是重复内容。
+                if chunk.start_ms < start_ms:
+                    return
                 fh.write(
                     json.dumps(
                         {
@@ -381,8 +436,14 @@ def stage_transcribe(ctx: Ctx) -> None:
                 fh.flush()
 
             try:
-                chunks = engine.transcribe(
-                    audio, ep.duration_ms, ctx.progress, start_ms=start_ms, on_chunk=_sink
+                chunks = _call_transcribe(
+                    engine,
+                    audio,
+                    ep.duration_ms,
+                    ctx.progress,
+                    hotwords=hotwords,
+                    start_ms=start_ms,
+                    on_chunk=_sink,
                 )
             except Exception:
                 # 已写入的部分保留，下次接着写；不在这里删，否则断点白做
@@ -393,6 +454,7 @@ def stage_transcribe(ctx: Ctx) -> None:
         merged = resumed + [
             {"start_ms": c.start_ms, "end_ms": c.end_ms, "text": c.text, "confidence": c.confidence}
             for c in chunks
+            if c.start_ms >= start_ms
         ]
         merged.sort(key=lambda x: x["start_ms"])
         segments = [
@@ -419,8 +481,12 @@ def stage_transcribe(ctx: Ctx) -> None:
                 ctx.progress((_i + frac) / _n, msg)
 
             _t0 = time.monotonic()
-            chunks = engine.transcribe(
-                audio, gap["end_ms"] - gap["start_ms"], _cb
+            chunks = _call_transcribe(
+                engine,
+                audio,
+                gap["end_ms"] - gap["start_ms"],
+                _cb,
+                hotwords=hotwords,
             )
             asr_elapsed_s += time.monotonic() - _t0
             asr_audio_s += (gap["end_ms"] - gap["start_ms"]) / 1000
@@ -599,8 +665,63 @@ def stage_summarize(ctx: Ctx) -> None:
         added = len(grabber.frames) - len(prev_frames)
         frames_data["frames"] = grabber.frames
         ctx.store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"], frames_data)
+        # frames.json 变了，artifacts 里 frames 阶段的 bytes/sha 也要跟着变。
+        # 否则下次启动 is_fresh 会因大小对不上而重跑取帧，重新截图还可能把
+        # 这里补取的图清掉，frames.json 与磁盘图片就错位了。
+        _refresh_artifact(ctx, "frames")
         ctx.log(f"  写作时补取 {added} 帧")
     ctx.store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["summarize"], summary.to_dict())
+
+
+def _refresh_artifact(ctx: Ctx, stage: str) -> None:
+    """产物被当前阶段改写后，同步 artifacts 表的大小/哈希（键不变）。
+
+    优先只更新"当前配置指纹"对应的一行；旧配置的登记保持陈旧，这样用户
+    把配置改回去时 frames 阶段仍会重跑，不会误用另一套配置产出的图。
+    """
+    try:
+        fp = json.dumps(
+            ctx.cfg.stage_fingerprint().get(stage, {}),
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        rows = ctx.db.conn.execute(
+            "SELECT key, path, config_fp FROM artifacts "
+            "WHERE episode_id = ? AND stage = ? AND config_fp = ?",
+            (ctx.episode.id, stage, fp),
+        ).fetchall()
+        if not rows:
+            # 测试或早期版本没有记录指纹时，退回按 episode/stage 更新。
+            rows = ctx.db.conn.execute(
+                "SELECT key, path, config_fp FROM artifacts "
+                "WHERE episode_id = ? AND stage = ?",
+                (ctx.episode.id, stage),
+            ).fetchall()
+        for row in rows:
+            path = ctx.store.root / row["path"]
+            if path.is_file():
+                ctx.store.record(
+                    ctx.db, row["key"], ctx.episode.id, stage, path, row["config_fp"]
+                )
+    except Exception as e:
+        # 记账失败不该让整集笔记失败；最坏只是下次多跑一次 frames。
+        log = getattr(ctx, "log", None)
+        if log:
+            log(f"  产物登记更新失败（{type(e).__name__}: {str(e)[:100]}）")
+
+
+# 视觉模型"这帧没有可读信息"的几种说法。落盘时统一存空串，但旧
+# frames.json 里可能还留着原文，所以读取侧也兼容。
+_NO_VISUAL_INFO = (
+    "（画面里没有可读信息",
+    "（画面没有可读信息",
+    "画面里没有可读信息",
+    "无有效画面信息",
+)
+
+
+def _no_visual_info(text: str) -> bool:
+    return any(text.startswith(p) for p in _NO_VISUAL_INFO)
 
 
 def _visual_brief(frames: list[dict], total_limit: int = 2400, each_limit: int = 600) -> str:
@@ -609,7 +730,7 @@ def _visual_brief(frames: list[dict], total_limit: int = 2400, each_limit: int =
     used = 0
     for f in frames:
         text = " ".join((f.get("text") or "").split())
-        if not text or text.startswith("（画面里没有可读信息"):
+        if not text or _no_visual_info(text):
             continue
         line = f"[{ms_to_ts(int(f.get('at_ms') or 0))}] {text[:each_limit]}"
         if used + len(line) > total_limit:
@@ -676,8 +797,10 @@ class FrameGrabber:
         if not streams.video_url:
             raise TransNoteError(ErrorCode.SOURCE_ERROR, "没有可用的视频流")
 
-        idx = len(self.frames) + 1
-        out = self._dir / f"frame_{idx:02d}.jpg"
+        # 文件名按时间点生成，而不是按"当前是第几张"递增。
+        # agent 可能取了又丢弃，列表长度会回退；用序号命名会让写作阶段补取
+        # 的帧覆盖同名旧图，而 frames.json 里两条记录指向同一张图。
+        out = self._dir / f"frame_{at_ms:09d}.jpg"
         grab_frame(
             streams.video_url, at_ms, out,
             width=cfg.frames.width, quality=cfg.frames.jpeg_quality,
@@ -692,7 +815,7 @@ class FrameGrabber:
         text = ""
         if self._client is not None and cfg.llm.vision_model:
             try:
-                text = self._client.chat_vision(
+                raw = self._client.chat_vision(
                     VISION_SYSTEM,
                     VISION_PROMPT.format(
                         ts=ms_to_ts(at_ms),
@@ -703,6 +826,10 @@ class FrameGrabber:
                     max_tokens=cfg.frames.vision_max_tokens,
                     model=cfg.llm.vision_model,
                 ).strip()
+                # "这帧没有可读信息"不存进 frames.json：正文摘要和渲染都会
+                # 把它当噪声跳过，存空串让两边判据一致。
+                if raw and not _no_visual_info(raw):
+                    text = raw
             except Exception as e:
                 self.ctx.log(
                     f"  画面转文字失败（{type(e).__name__}: {str(e)[:100]}），只保留图片"
@@ -719,7 +846,7 @@ class FrameGrabber:
                 "text": text,
             }
         )
-        self.ctx.log(f"  取帧 {idx}：{ms_to_ts(at_ms)}（{reason or '—'}）")
+        self.ctx.log(f"  取帧 {len(self.frames)}：{ms_to_ts(at_ms)}（{reason or '—'}）")
         return text or "（画面里没有可读信息）"
 
 
@@ -814,11 +941,10 @@ def stage_frames(ctx: Ctx) -> None:
         return
 
     # 只保留"最终要的帧"：agent 可能取了几帧又放弃，图留在盘上会让人误会。
-    if requests is None:
-        frames = captured
-    else:
-        wanted = {int(r.at_ms) for r in requests}
-        frames = [c for c in captured if c["at_ms"] in wanted]
+    # 到这里 requests 一定不是 None：agent 返回 None/抛异常都会走上面的
+    # keyword 降级并重新赋值，没有可取的帧时也已提前 return。
+    wanted = {int(r.at_ms) for r in requests}
+    frames = [c for c in captured if c["at_ms"] in wanted]
     keep = {c["image"].rsplit("/", 1)[-1] for c in frames}
     for img in grabber._dir.glob("frame_*.jpg"):
         if img.name not in keep:

@@ -1,15 +1,15 @@
-import { api } from './api.js?v=20261121-rc51';
-import { route, startRouter, navigate } from './router.js?v=20261121-rc51';
-import { cycleTheme, applyTheme, getTheme, cycleAccent, accentLabel, applyAccent, setTheme } from './theme.js?v=20261121-rc51';
-import { toast, esc } from './ui.js?v=20261121-rc51';
-import overview from './pages/overview.js?v=20261121-rc51';
-import newTask from './pages/new-task.js?v=20261121-rc51';
-import runs from './pages/runs.js?v=20261121-rc51';
-import courses from './pages/courses.js?v=20261121-rc51';
-import courseDetail from './pages/course.js?v=20261121-rc51';
-import reader from './pages/reader.js?v=20261121-rc51';
-import settings from './pages/settings.js?v=20261121-rc51';
-import about from './pages/about.js?v=20261121-rc51';
+import { api } from './api.js?v=20261122-rc54';
+import { route, startRouter, navigate } from './router.js?v=20261122-rc54';
+import { cycleTheme, applyTheme, getTheme, cycleAccent, accentLabel, applyAccent, setTheme } from './theme.js?v=20261122-rc54';
+import { toast, esc } from './ui.js?v=20261122-rc54';
+import overview from './pages/overview.js?v=20261122-rc54';
+import newTask from './pages/new-task.js?v=20261122-rc54';
+import runs from './pages/runs.js?v=20261122-rc54';
+import courses from './pages/courses.js?v=20261122-rc54';
+import courseDetail from './pages/course.js?v=20261122-rc54';
+import reader from './pages/reader.js?v=20261122-rc54';
+import settings from './pages/settings.js?v=20261122-rc54';
+import about from './pages/about.js?v=20261122-rc54';
 
 route('/', overview);
 route('/new', newTask);
@@ -130,10 +130,24 @@ function setupHeaderMenu() {
   document.addEventListener('tn:route', () => toggle(false));
 }
 
+const META_TTL_MS = 60_000;
 let meta = null;
+let metaAt = 0;
+let metaVersion = 0;
 let polling = false;
 let tick = 0;
 let lastFailed = null;
+
+async function currentMeta() {
+  if (meta && Date.now() - metaAt <= META_TTL_MS) return meta;
+  const version = metaVersion;
+  const info = await api.get('/api/meta');
+  if (version === metaVersion) {
+    meta = info;
+    metaAt = Date.now();
+  }
+  return info;
+}
 
 function syncNavBadgeWidth() {
   const badge = document.getElementById('nav-failed');
@@ -147,14 +161,14 @@ async function refreshSidebar() {
   if (polling) return;
   polling = true;
   try {
-    if (!meta) meta = await api.get('/api/meta');
+    const info = await currentMeta();
     const running = await api.get('/api/running');
     const dot = document.getElementById('svc-dot');
     const text = document.getElementById('svc-text');
     const model = document.getElementById('svc-model');
     dot.className = `status-dot ${running.running ? 'busy' : ''}`;
     text.textContent = running.running ? '任务运行中' : '服务正常';
-    model.textContent = `${meta.model || '—'} · ${meta.llm_preset || '默认'}`;
+    model.textContent = `${info.model || '—'} · ${info.llm_preset || '默认'}`;
     if (++tick % 4 === 0) {
       const rows = await api.get('/api/status');
       const failed = rows.reduce((n, c) => n + (c.failed?.length || 0), 0);
@@ -249,7 +263,7 @@ function setupSearch() {
       return;
     }
     try {
-      const data = await api.get(`/api/search?q=${encodeURIComponent(q)}&limit=20`);
+      const data = await api.get(`/api/search?q=${encodeURIComponent(q)}&limit=20`, { timeout: 30_000 });
       if (current !== seq) return;
       items = data.items || [];
       active = items.length ? 0 : -1;
@@ -301,6 +315,12 @@ function boot() {
   syncNavBadgeWidth();
   markNav(location.pathname);
   document.addEventListener('tn:route', () => markNav(location.pathname));
+  document.addEventListener('tn:meta-changed', () => {
+    meta = null;
+    metaAt = 0;
+    metaVersion += 1;
+    refreshSidebar();
+  });
   startRouter();
   refreshSidebar();
   setInterval(() => { if (!document.hidden) refreshSidebar(); }, 3000);

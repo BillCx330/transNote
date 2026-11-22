@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import inspect
 import math
 import os
 import sys
@@ -242,8 +243,17 @@ class FasterWhisperEngine:
             "  也可手动下载模型目录，然后用 quality.overrides.asr_model 指向本地路径。",
         ) from last
 
-    def _run(self, audio_input, model, total_ms: int = 0, on_progress: ProgressFn | None = None,
-             on_seg=None):
+    def _run(
+        self,
+        audio_input,
+        model,
+        total_ms: int = 0,
+        on_progress: ProgressFn | None = None,
+        on_seg=None,
+        hotwords: str | None = None,
+    ):
+        # hotwords=None 表示"沿用实例初始化时的术语表"；显式传空串表示本次不要偏置。
+        effective = self.initial_prompt if hotwords is None else hotwords
         segments, info = model.transcribe(
             audio_input,
             language=self.language or None,
@@ -257,7 +267,7 @@ class FasterWhisperEngine:
             # 术语表走 hotwords，而不是 initial_prompt：
             # faster-whisper 会把 hotwords 放在上一段上下文里，形成持续偏置，
             # 不会被后续音频很快冲掉；initial_prompt 更适合"上一段文本"的续写提示。
-            hotwords=self.initial_prompt or None,
+            hotwords=effective or None,
         )
         # 必须立刻消费生成器：CUDA 相关错误是在迭代时抛出的，不是调用时。
         # 同时在这里报进度，否则用户在长音频上会看到进度条一直停在 0%。
@@ -289,14 +299,39 @@ class FasterWhisperEngine:
         *,
         start_ms: int = 0,
         on_chunk=None,
+        hotwords: str | None = None,
     ) -> list[AsrChunk]:
         """start_ms > 0 时从音频中间续写（配合阶段内断点）。
 
         on_chunk 会在每段产出时立刻回调，调用方可以据此增量落盘——
         这样半路 Ctrl+C 不会把整集已经转好的部分丢掉。
+
+        hotwords 是"本次转写"的术语表，默认沿用实例初始化时的 initial_prompt。
+        流水线按集从字幕补充术语，所以必须逐次传入；把它放进引擎缓存键会让
+        每一集都重新加载模型。
         """
         with self._lock:
-            return self._transcribe(audio, duration_ms, on_progress, start_ms=start_ms, on_chunk=on_chunk)
+            return self._transcribe(
+                audio,
+                duration_ms,
+                on_progress,
+                start_ms=start_ms,
+                on_chunk=on_chunk,
+                hotwords=hotwords,
+            )
+
+    def _run_with_hotwords(self, *args, hotwords: str | None = None, **kwargs):
+        """调用 _run；兼容测试/旧子类里不接受 hotwords 的实现。"""
+        fn = self._run
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "hotwords" in params or any(
+            p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+        ):
+            kwargs["hotwords"] = hotwords
+        return fn(*args, **kwargs)
 
     def _transcribe(
         self,
@@ -306,6 +341,7 @@ class FasterWhisperEngine:
         *,
         start_ms: int = 0,
         on_chunk=None,
+        hotwords: str | None = None,
     ) -> list[AsrChunk]:
         model = self._load()
         arr = _read_wav(audio)
@@ -320,16 +356,24 @@ class FasterWhisperEngine:
             arr = arr[int(start_ms * _SAMPLE_RATE / 1000) :]
         audio_input = arr if arr is not None else str(audio)
         done: list[AsrChunk] = []
+        # GPU 在中途炸掉时，前面已经通过 on_chunk 落盘/返回过一段。CPU 重跑
+        # 会从 0 开始再产一遍，必须跳过这段，否则笔记里会出现两份相同内容。
+        # 只在回退时设置截止点，正常转写不做任何去重（whisper 偶尔会有
+        # 时间上轻微交叠的 segment，那不该在正常路径被吞掉）。
+        skip_before_ms = 0
 
         def _emit(seg) -> None:
             text = (seg.text or "").strip()
             if not text:
                 return
+            start = int(seg.start * 1000) + start_ms
+            if start < skip_before_ms:
+                return
             conf = None
             if getattr(seg, "avg_logprob", None) is not None:
                 conf = round(min(1.0, math.exp(max(-3.0, min(0.0, seg.avg_logprob)))), 3)
             chunk = AsrChunk(
-                start_ms=int(seg.start * 1000) + start_ms,
+                start_ms=start,
                 end_ms=int(seg.end * 1000) + start_ms,
                 text=text,
                 confidence=conf,
@@ -339,7 +383,9 @@ class FasterWhisperEngine:
                 on_chunk(chunk)
 
         try:
-            segs, info = self._run(audio_input, model, duration_ms - start_ms, on_progress, _emit)
+            segs, info = self._run_with_hotwords(
+                audio_input, model, duration_ms - start_ms, on_progress, _emit, hotwords=hotwords
+            )
         except RuntimeError as e:
             # 有 NVIDIA 显卡但没装 CUDA 运行库时，ctranslate2 会在推理阶段才炸，
             # 报 "cublas64_12.dll is not found"。这时候自动退回 CPU，比让用户
@@ -347,13 +393,22 @@ class FasterWhisperEngine:
             msg = str(e).lower()
             if not (any(k in msg for k in ("cublas", "cudnn", "cuda")) and self.device != "cpu"):
                 raise RetryableError(ErrorCode.ASR_FAILED, f"{type(e).__name__}: {e}") from e
+            # 没有 on_chunk 时调用方没拿到前半段，直接清空重来更完整；
+            # 有 on_chunk 时前半段已经落盘，保留并跳过重复部分。跨在边界上的
+            # 那一段也跳过——宁可少一句，也不要在笔记里出现两份相同内容。
+            if on_chunk is None:
+                done.clear()
+            else:
+                skip_before_ms = max((c.end_ms for c in done), default=0)
             if on_progress:
                 on_progress(0.0, "GPU 不可用（缺少 CUDA 运行库），已切换 CPU")
             self.device = "cpu"
             self._model = None
             model = self._load()
             try:
-                segs, info = self._run(audio_input, model, duration_ms - start_ms, on_progress, _emit)
+                segs, info = self._run_with_hotwords(
+                    audio_input, model, duration_ms - start_ms, on_progress, _emit, hotwords=hotwords
+                )
             except Exception as e2:
                 raise FatalError(ErrorCode.ASR_FAILED, f"{type(e2).__name__}: {e2}") from e2
         except Exception as e:

@@ -10,8 +10,18 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-_INLINE = re.compile(r"(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*|\[[^\]]+\]\([^)]+\)|!\[[^\]]*\]\([^)]+\))")
-_FENCE = re.compile(r"^\s*```(\w*)\s*$")
+from ..render.sanitize import FENCE_RE
+
+# 链接目标允许一层成对括号（维基链接等）；原来 [^)]+ 会在第一个 ) 截断。
+_LINK_TARGET = r"\(((?:[^()]|\([^()]*\))+)\)"
+_IMAGE = re.compile(r"!\[([^\]]*)\]" + _LINK_TARGET)
+_LINK = re.compile(r"\[([^\]]+)\]" + _LINK_TARGET)
+_INLINE = re.compile(
+    r"(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*"
+    r"|!\[[^\]]*\]\((?:[^()]|\([^()]*\))+\)"
+    r"|\[[^\]]+\]\((?:[^()]|\([^()]*\))+\))"
+)
+_FENCE = FENCE_RE
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _TABLE_SEP = re.compile(r"^\s*\|?[\s:|-]+\|[\s:|-]*$")
 _HEADING_RGB = (0x1C, 0x1C, 0x1E)
@@ -87,6 +97,21 @@ def _set_cell_text(cell, text: str, bold: bool = False) -> None:
     run.bold = bold
 
 
+def _picture_width(path: Path):
+    """图片显示宽度：最宽 5.8 英寸，但不把窄图强行放大。"""
+    from docx.shared import Inches
+
+    try:
+        from docx.image.image import Image as ImageInfo
+
+        info = ImageInfo.from_file(str(path))
+        # python-docx 的 width 已经是 EMU（按图片 DPI 换算过），不是像素。
+        natural = info.width / 914400
+        return Inches(min(5.8, max(1.0, natural)))
+    except Exception:
+        return Inches(5.8)
+
+
 def _add_inline(paragraph, text: str, base_dir: Path | None = None) -> None:
     for part in _INLINE.split(text):
         if not part:
@@ -99,20 +124,20 @@ def _add_inline(paragraph, text: str, base_dir: Path | None = None) -> None:
         elif part.startswith("*") and part.endswith("*") and len(part) > 2:
             paragraph.add_run(part[1:-1]).italic = True
         elif part.startswith("!["):
-            m = re.match(r"!\[([^\]]*)\]\(([^)]+)\)", part)
+            m = _IMAGE.match(part)
             if m:
                 img = (base_dir / m.group(2)) if base_dir else None
                 if img and img.is_file():
                     try:
-                        from docx.shared import Inches
-
-                        paragraph.add_run().add_picture(str(img), width=Inches(5.8))
+                        paragraph.add_run().add_picture(
+                            str(img), width=_picture_width(img)
+                        )
                     except Exception:
                         paragraph.add_run(f"[图片：{m.group(1)}]").italic = True
                 else:
                     paragraph.add_run(f"[图片：{m.group(1) or m.group(2)}]").italic = True
         elif part.startswith("["):
-            m = re.match(r"\[([^\]]+)\]\(([^)]+)\)", part)
+            m = _LINK.match(part)
             if m:
                 paragraph.add_run(m.group(1))
                 url = m.group(2)
@@ -283,6 +308,22 @@ def markdown_to_docx(md: str, out: Path, *, document=None, base_dir: Path | None
     return doc
 
 
+def _strip_leading_h1(md: str) -> str:
+    """合并导出时去掉正文开头的一级标题，避免和单集标题重复成两个 H1。"""
+    lines = md.split("\n")
+    start = 0
+    if lines and lines[0].strip() == "---":
+        for i in range(1, len(lines)):
+            if lines[i].strip() in ("---", "..."):
+                start = i + 1
+                break
+    while start < len(lines) and not lines[start].strip():
+        start += 1
+    if start < len(lines) and re.match(r"^#\s+", lines[start]):
+        del lines[start]
+    return "\n".join(lines)
+
+
 def merge_to_docx(items: list[tuple[str, str]], out: Path, *, course_title: str = "") -> Path:
     """把一个课程的多个单集合成一份 docx，单集之间分页。"""
     Document = _require_docx()
@@ -298,6 +339,7 @@ def merge_to_docx(items: list[tuple[str, str]], out: Path, *, course_title: str 
             doc.add_page_break()
         if title:
             _add_heading(doc, str(title), level=1)
+            md = _strip_leading_h1(md)
         markdown_to_docx(md, out, document=doc, base_dir=base)
     out.parent.mkdir(parents=True, exist_ok=True)
     doc.save(out)

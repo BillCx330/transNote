@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import hashlib
 from typing import Callable
@@ -37,8 +38,17 @@ TYPE_LABEL = {
 }
 
 
+def _yaml_scalar(value) -> str:
+    """把任意文本输出成安全的 YAML 双引号标量。
+
+    JSON 字符串是 YAML 1.2 的子集，且会把 `"`、`\\`、换行、控制字符
+    全部转义；比手写 `"{{ value }}"` 安全，也比引入额外依赖便宜。
+    """
+    return json.dumps("" if value is None else str(value), ensure_ascii=False)
+
+
 def _env() -> Environment:
-    return Environment(
+    env = Environment(
         loader=FileSystemLoader(str(_TEMPLATE_DIR)),
         undefined=StrictUndefined,
         trim_blocks=False,
@@ -46,6 +56,8 @@ def _env() -> Environment:
         keep_trailing_newline=True,
         autoescape=False,
     )
+    env.filters["yaml_scalar"] = _yaml_scalar
+    return env
 
 
 _BAD_FS = re.compile(r'[\\/:*?"<>|\r\n\t]+')
@@ -288,8 +300,10 @@ def render_note(
     if structured and cfg.render.link_style == "wiki":
         md = md.rstrip() + "\n\n---\n\n返回目录：[[00-目录]]\n"
 
-    # 统一走卫生层：格式类问题集中修，修不了的警告也会记下来
-    report = sanitize(md, timestamps=cfg.render.timestamps)
+    # 统一走卫生层：格式类问题集中修，修不了的警告也会记下来。
+    # 原始转写模板的逐段时间戳是兜底笔记唯一的时间锚点，不受“正文标时间戳”
+    # 开关影响；该开关只控制结构化笔记正文/时间轴。
+    report = sanitize(md, timestamps=cfg.render.timestamps or not structured)
     if report.fixes and log:
         log("  排版自动修复：" + "；".join(report.fixes[:4]))
     if report.warnings and log:

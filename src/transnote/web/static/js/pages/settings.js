@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc51';
-import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc51';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc51';
+import { api } from '../api.js?v=20261122-rc54';
+import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261122-rc54';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261122-rc54';
 
 function fmtBytes(n) {
   const value = Number(n || 0);
@@ -45,6 +45,7 @@ export default async function settings({ query }) {
   const cfg = settings || {};
   let activePreset = cfg.llm?.preset || meta.llm_preset || '';
   const events = new AbortController();
+  const notifyMetaChanged = () => document.dispatchEvent(new CustomEvent('tn:meta-changed'));
 
   function layout(body) {
     return `<div class="page-head"><div><h1>设置</h1><div class="sub">凭据、模型、外观与数据维护。</div></div></div>
@@ -204,7 +205,10 @@ export default async function settings({ query }) {
     let usage;
     let trash;
     try {
-      [usage, trash] = await Promise.all([api.get('/api/data/usage'), api.get('/api/trash?limit=50')]);
+      [usage, trash] = await Promise.all([
+        api.get('/api/data/usage', { timeout: 60_000 }),
+        api.get('/api/trash?limit=50'),
+      ]);
     } catch (e) {
       usageBox.innerHTML = `<div class="card"><div class="card-head"><h3>磁盘占用</h3></div><div class="card-body"><div class="error-banner">${esc(e.message)}</div></div></div>`;
       return;
@@ -231,7 +235,11 @@ export default async function settings({ query }) {
     trashBox.querySelectorAll('[data-restore]').forEach((b) => b.onclick = async () => {
       try {
         const r = await api.post(`/api/trash/${b.dataset.restore}/restore`);
-        toast(r.skipped?.length ? `已恢复，${r.skipped.length} 个文件因原位置已存在被跳过` : '已恢复');
+        if (r.partial) {
+          toast(r.detail || `部分恢复：${r.skipped?.length || 0} 个文件因原位置已存在被跳过，回收站副本已保留`, 'error');
+        } else {
+          toast('已恢复');
+        }
         await loadData();
       } catch (e) { toast(e.message, 'error'); }
     });
@@ -245,7 +253,7 @@ export default async function settings({ query }) {
   async function cleanupData(payload, title, body) {
     if (!await confirmDialog({ title, body, confirmText: '开始清理', danger: payload.trash_days === 0 })) return;
     try {
-      const r = await api.post('/api/data/cleanup', payload);
+      const r = await api.post('/api/data/cleanup', payload, { timeout: 120_000 });
       const bits = [];
       if (r.uploads_removed) bits.push(`上传 ${r.uploads_removed} 个 / ${fmtBytes(r.uploads_bytes)}`);
       if (r.orphans_moved) bits.push(`孤儿 ${r.orphans_moved} 个 / ${fmtBytes(r.orphans_bytes)}`);
@@ -323,6 +331,7 @@ export default async function settings({ query }) {
         toast('自定义档位已保存');
         meta = await api.get('/api/meta');
         render();
+        notifyMetaChanged();
       } catch (e) { result(e.message, false); }
     });
     page.querySelector('#tier-delete')?.addEventListener('click', async () => {
@@ -337,6 +346,7 @@ export default async function settings({ query }) {
         toast('已删除自定义档位');
         meta = await api.get('/api/meta');
         render();
+        notifyMetaChanged();
       } catch (e) { result(e.message, false); }
     });
   }
@@ -355,29 +365,31 @@ export default async function settings({ query }) {
       const cookie = page.querySelector('#cookie-input').value.trim();
       if (!cookie) return result('#cookie-result', false, '请先粘贴 Cookie');
       try {
-        const r = await api.post('/api/settings/cookie', { cookie });
+        const r = await api.post('/api/settings/cookie', { cookie }, { timeout: 45_000 });
         const ok = !!r.verify?.ok;
         const msg = ok ? `保存成功：${r.verify.uname || '已登录'}` : `已保存，但验证失败：${r.verify?.detail || ''}`;
         toast('Cookie 已保存');
         const s = await api.get('/api/settings'); Object.assign(cfg, s); render();
+        notifyMetaChanged();
         result('#cookie-result', ok, msg);
       } catch (e) { result('#cookie-result', false, e.message); }
     });
     page.querySelector('#cookie-verify')?.addEventListener('click', async () => {
       try {
-        const r = await api.post('/api/settings/cookie/verify');
+        const r = await api.post('/api/settings/cookie/verify', undefined, { timeout: 45_000 });
         const ok = !!r.verify?.ok;
         const msg = ok
           ? `验证通过${r.verify.uname ? `：${r.verify.uname}` : ''}`
           : `验证失败：${r.verify?.detail || '未知原因'}`;
         if (r.status) cfg.cookie = r.status;
         render();
+        notifyMetaChanged();
         result('#cookie-result', ok, msg);
       } catch (e) { result('#cookie-result', false, e.message); }
     });
     page.querySelector('#cookie-clear')?.addEventListener('click', async () => {
       if (!await confirmDialog({ title: '清除 Cookie？', body: '<div class="mini">清除后可能拿不到 AI 字幕，但仍可音频转写。</div>', confirmText: '清除', danger: true })) return;
-      try { await api.delete('/api/settings/cookie'); toast('已清除 Cookie'); const s = await api.get('/api/settings'); Object.assign(cfg, s); render(); }
+      try { await api.delete('/api/settings/cookie'); toast('已清除 Cookie'); const s = await api.get('/api/settings'); Object.assign(cfg, s); render(); notifyMetaChanged(); }
       catch (e) { result('#cookie-result', false, e.message); }
     });
 
@@ -386,17 +398,18 @@ export default async function settings({ query }) {
       const key = page.querySelector('#key-input').value.trim();
       if (!key) return result('#key-result', false, '请先填写 API Key');
       try {
-        const r = await api.post('/api/settings/llm', { api_key: key, preset: activePreset });
+        const r = await api.post('/api/settings/llm', { api_key: key, preset: activePreset }, { timeout: 60_000 });
         const ok = !!r.test?.ok;
         const msg = `${ok ? '保存成功，连通正常' : `已保存，但测试失败：${r.test?.detail || ''}`}${r.warning ? `（${r.warning}）` : ''}`;
         toast('API Key 已保存');
         const s = await api.get('/api/settings'); Object.assign(cfg, s); render();
+        notifyMetaChanged();
         result('#key-result', ok, msg);
       } catch (e) { result('#key-result', false, e.message); }
     });
     page.querySelector('#key-test')?.addEventListener('click', async () => {
       try {
-        const r = await api.post(`/api/settings/llm/test?preset=${encodeURIComponent(activePreset)}`);
+        const r = await api.post(`/api/settings/llm/test?preset=${encodeURIComponent(activePreset)}`, undefined, { timeout: 60_000 });
         const test = r.test || { ok: !!r.ok, detail: r.detail };
         const ok = !!test.ok;
         result('#key-result', ok, ok ? '连通正常' : (test.detail || '测试失败'));
@@ -408,6 +421,7 @@ export default async function settings({ query }) {
         const r = await api.delete(`/api/settings/llm?preset=${encodeURIComponent(activePreset)}`);
         toast('已清除 Key');
         const s = await api.get('/api/settings'); Object.assign(cfg, s); render();
+        notifyMetaChanged();
         if (r.warning) result('#key-result', false, r.warning);
       } catch (e) { result('#key-result', false, e.message); }
     });

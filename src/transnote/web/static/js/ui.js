@@ -1,7 +1,26 @@
+// Thumbnail images live in many generated fragments. Remove broken ones with a
+// delegated capture listener so the markup does not need an inline onerror
+// handler (which a strict CSP would block).
+document.addEventListener('error', (event) => {
+  const img = event.target;
+  if (img instanceof HTMLImageElement && img.closest('.thumb')) img.remove();
+}, true);
+
 export function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]));
+}
+
+// esc() prevents breaking out of an attribute, but not a `javascript:` scheme.
+// Use this for URLs that ultimately came from user/backend data.
+export function safeHref(value, fallback = '#') {
+  const url = String(value ?? '').trim();
+  if (!url) return fallback;
+  if (/^(?:https?:\/\/|mailto:)/i.test(url)) return url;
+  if (url.startsWith('//')) return `https:${url}`;
+  if (url.startsWith('/') || url.startsWith('#')) return url;
+  return fallback;
 }
 
 export function fmtDuration(seconds) {
@@ -481,7 +500,7 @@ export function thumb(title, coverUrl = '', extraClass = '') {
   // B 站图床会按 Referer 拒绝外链（403），所以默认用渐变字母封面；
   // 只有同源或内联图片才叠加。
   const img = coverUrl && /^(\/|data:)/.test(coverUrl)
-    ? `<img src="${esc(coverUrl)}" alt="" loading="lazy" onerror="this.remove()">`
+    ? `<img src="${esc(coverUrl)}" alt="" loading="lazy">`
     : '';
   return `<span class="thumb tone-${code % 5} ${extraClass}"><span class="thumb-letter" aria-hidden="true">${esc(initial)}</span>${img}</span>`;
 }

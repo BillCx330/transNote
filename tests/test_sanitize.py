@@ -150,3 +150,36 @@ def test_normalize_math_is_exported_safely_from_render():
     out = via_markdown(src)
     assert r"\(\d+\)" in out      # 代码块里的正则原样保留
     assert "$x$" in out           # 代码块外的定界符被统一
+
+
+def test_fence_languages_with_symbols_are_recognized():
+    """c++ / c# / objective-c 的围栏不能被当成普通文本，也不能多补一个围栏。"""
+    for lang in ("c++", "c#", "objective-c"):
+        md = f"前文\n```{lang}\nint main() {{}}\n```\n\n## 结论\n\n正文\n"
+        r = sanitize(md)
+        assert r.text.count("```") == 2, lang
+        assert f"```{lang}" in r.text
+        assert "int main() {}" in r.text
+        assert "## 1. 结论" in r.text
+
+
+def test_closing_fence_without_language_is_not_reopened():
+    r = sanitize("```c++\nint x = 1;\n```\n\n正文")
+    assert r.text.count("```") == 2
+    assert "```\n\n正文" in r.text
+
+
+def test_decimal_heading_is_not_treated_as_numbering():
+    """`## 3.14 与圆周率` 的 3.14 是标题内容，不是“3.”编号。"""
+    r = sanitize("## 3.14 与圆周率\n\n圆周长。\n\n## 3. 真正编号\n\n正文")
+    assert "## 1. 3.14 与圆周率" in r.text
+    assert "## 2. 真正编号" in r.text
+    assert "## 14" not in r.text
+
+
+def test_three_digit_hour_timestamps_are_stripped():
+    """百小时以上的长课（100:05:09）也要算时间戳。"""
+    r = sanitize("**[100:05:09]** 长课内容（120:00:01）")
+    assert "100:05:09" not in r.text
+    assert "120:00:01" not in r.text
+    assert "长课内容" in r.text

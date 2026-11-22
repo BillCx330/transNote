@@ -5,7 +5,7 @@ from __future__ import annotations
 from transnote.domain.models import Section, Segment
 from transnote.llm.client import Usage
 from transnote.summarize import summarize_extractive
-from transnote.summarize.author import author_note, refine
+from transnote.summarize.author import author_note, refine, review_once
 
 PLAN_PROMPT_MARK = "你在为一段课堂录像设计笔记结构"
 
@@ -564,3 +564,159 @@ def test_60k_transcript_takes_parts_without_crashing():
     assert client.md_calls >= 8
     assert summary.mode == "llm"
     assert "## 1." in summary.markdown
+
+
+def _review_client(payload: dict) -> FakeClient:
+    return FakeClient(draft=DRAFT, reviews=[payload])
+
+
+def test_review_normalizes_score_text_and_missing_issue_types():
+    """模型给 “85分”、问题条目缺 type 时，review 出口必须给出可用结构。"""
+    res = review_once(
+        _review_client({
+            "score": "85分",
+            "issues": [
+                {"detail": "缺少单元素陷阱"},
+                "整段重复",
+                {"type": "编造", "detail": "API 写错"},
+                None,
+            ],
+            "verdict": "revise",
+            "revised": REVISED,
+        }),
+        DRAFT,
+        _segs(),
+    )
+    assert res["score"] == 85
+    assert all(set(x) == {"type", "detail"} for x in res["issues"])
+    assert [x["type"] for x in res["issues"]] == ["问题", "问题", "编造"]
+    assert res["issues"][0]["detail"] == "缺少单元素陷阱"
+
+
+def test_review_score_is_clamped_and_never_raises():
+    for raw, expected in (
+        ("150分", 100),
+        (-5, 0),
+        ("not a number", 0),
+        (None, 0),
+        (85.9, 85),
+        (float("nan"), 0),
+    ):
+        res = review_once(_review_client({"score": raw}), DRAFT, _segs())
+        assert res["score"] == expected
+
+
+def test_part_failure_keeps_successful_parts():
+    """单段网络失败只损失该段，不能把整集降级成抽取式。"""
+    class PartTwoFails(FakeClient):
+        def __init__(self):
+            super().__init__(draft=DRAFT)
+            self.part_calls = 0
+
+        def chat_markdown(self, system, user, *, max_tokens=4000):
+            if "这是同一讲课程的第" in user:
+                self.part_calls += 1
+                if self.part_calls == 2:
+                    raise RuntimeError("part 2 network down")
+                return f"## 第{self.part_calls}节\n\n这是第 {self.part_calls} 段的内容，足够长。\n"
+            return super().chat_markdown(system, user, max_tokens=max_tokens)
+
+    client = PartTwoFails()
+    summary = author_note(
+        client, "c", "e", _segs(n=60, pad=400), max_review_rounds=0, max_chars=3000
+    )
+    assert summary.mode == "llm"
+    assert summary.usage["part_failures"] == 1
+    assert "第1节" in summary.markdown or "第3节" in summary.markdown
+    assert "第2段的内容" not in summary.markdown
+
+
+def test_merge_failure_falls_back_to_deterministic_merge():
+    """合并调用网络失败时，用已成功 parts 做标题合并，而不是整集丢弃。"""
+    class MergeFails(FakeClient):
+        def __init__(self):
+            super().__init__(draft=DRAFT)
+            self.part_calls = 0
+
+        def chat_markdown(self, system, user, *, max_tokens=4000):
+            if "这是同一讲课程的第" in user:
+                self.part_calls += 1
+                return f"## 第{self.part_calls}节\n\n这是第 {self.part_calls} 段的内容。\n"
+            if "合并成一份完整笔记" in user:
+                raise RuntimeError("merge network down")
+            return super().chat_markdown(system, user, max_tokens=max_tokens)
+
+    client = MergeFails()
+    summary = author_note(
+        client, "c", "e", _segs(n=60, pad=400), max_review_rounds=0, max_chars=3000
+    )
+    assert summary.mode == "llm"
+    assert summary.usage["merge_fallback"] is True
+    assert "第1节" in summary.markdown
+    assert summary.markdown.count("## ") >= 2
+
+
+def test_all_parts_failing_raises_for_extractive_fallback():
+    """一段都没写成时明确失败，让 summarize 走既有抽取式降级。"""
+    import pytest
+
+    class AllPartsFail(FakeClient):
+        def chat_markdown(self, system, user, *, max_tokens=4000):
+            if "这是同一讲课程的第" in user:
+                raise RuntimeError("all parts down")
+            return super().chat_markdown(system, user, max_tokens=max_tokens)
+
+    with pytest.raises(RuntimeError, match="所有分段撰写均失败"):
+        author_note(
+            AllPartsFail(draft=DRAFT), "c", "e", _segs(n=60, pad=400),
+            max_review_rounds=0, max_chars=3000,
+        )
+
+
+def test_merge_by_headings_does_not_strip_decimal_from_title():
+    from transnote.summarize.author import merge_by_headings
+
+    out = merge_by_headings(["## 3.14 与圆周率\n\n圆周长公式。\n"])
+    assert "## 3.14 与圆周率" in out
+    assert "## 14" not in out
+
+
+def test_oversized_section_is_split_to_budget():
+    """单个章节超过分段上限时必须继续按字数切，不能产出超长 unit。"""
+    from transnote.summarize.author import _units_by_sections
+
+    segs = [
+        Segment(id=f"seg_{i:06d}", start_ms=i * 1000, end_ms=(i + 1) * 1000,
+                text="长内容" * 200, source="asr")
+        for i in range(8)
+    ]
+    sec = Section(
+        id="sec_01", idx=1, title="超长章节", start_ms=0, end_ms=8000,
+        seg_ids=[s.id for s in segs],
+    )
+    units = _units_by_sections(segs, [sec], limit=2000)
+
+    assert len(units) > 1
+    assert all(sum(len(s.text) for s in unit) <= 2000 for unit in units)
+    assert sum(len(unit) for unit in units) == len(segs)
+
+
+def test_author_note_splits_oversized_section_before_writing():
+    """端到端：超长章节会产生多个 part，而不是一个超长 write_part。"""
+    segs = [
+        Segment(id=f"seg_{i:06d}", start_ms=i * 1000, end_ms=(i + 1) * 1000,
+                text="长内容" * 200, source="asr")
+        for i in range(8)
+    ]
+    sec = Section(
+        id="sec_01", idx=1, title="超长章节", start_ms=0, end_ms=8000,
+        seg_ids=[s.id for s in segs],
+    )
+    client = FakeClient(draft=DRAFT)
+    summary = author_note(
+        client, "c", "e", segs, sections=[sec],
+        max_review_rounds=0, max_chars=4000,
+    )
+
+    assert summary.mode == "llm"
+    assert client.md_calls >= 4     # 3 个 part + 1 次合并；旧逻辑只有 2 次

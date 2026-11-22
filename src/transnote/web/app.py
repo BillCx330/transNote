@@ -1,7 +1,8 @@
 """本地 Web 界面（M3 第一批）。
 
 刻意做成单进程：FastAPI 同时提供 API 与静态页，前端用原生 HTML/CSS/JS，
-不需要 npm 构建。绑定 127.0.0.1，无鉴权——这是给自己用的本机工具。
+不需要 npm 构建。绑定 127.0.0.1，无鉴权——这是给自己用的本机工具；
+因此用 Host/Origin 白名单挡住 DNS rebinding 和跨站写请求。
 
 任务在后台线程跑，同一时刻只允许一个（ASR 是 GPU 密集任务，并发没有好处）。
 前端靠轮询 /api/running 与 /api/status 看进度，比 SSE 简单且足够。
@@ -9,24 +10,28 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
 import statistics
+import sys
+import tempfile
 import threading
 import time
 from collections import deque
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import base64
 import mimetypes
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -74,9 +79,19 @@ async def _lifespan(_app):
     yield
 
 
-app = FastAPI(title="transNote", docs_url=None, redoc_url=None, lifespan=_lifespan)
+app = FastAPI(
+    title="transNote",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+    lifespan=_lifespan,
+)
 app.mount("/static", StaticFiles(directory=_STATIC), name="static")
-_LOCAL_ORIGIN = re.compile(r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$")
+_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+if "pytest" in sys.modules:
+    # TestClient 默认用 http://testserver；只在测试进程里放行，生产服务
+    # 不会因为某个攻击者把 DNS 指向 127.0.0.1 的 "testserver" 域名而破防。
+    _LOCAL_HOSTS.add("testserver")
 # 课程 ID 只会是 bvid（BVxxx）或内部拼接 id。它会被拼进产物路径，
 # 所以必须挡住 "/"、"\"、".."——否则 /api/note?course_id=../../ 就能读任意文件。
 _COURSE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -86,6 +101,70 @@ def _safe_course_id(course_id: str) -> str:
     if not _COURSE_ID.match(course_id or ""):
         raise HTTPException(400, "课程 ID 不合法")
     return course_id
+
+
+def _host_name(host_header: str) -> str:
+    """取 Host/Origin 里的主机名（去掉端口、IPv6 方括号，统一小写）。"""
+    raw = (host_header or "").strip()
+    if not raw:
+        return ""
+    try:
+        return (urlsplit(f"//{raw}").hostname or "").rstrip(".").lower()
+    except ValueError:
+        return ""
+
+
+def _host_allowed(host_header: str, cfg_getter) -> bool:
+    """Host 白名单：挡住 DNS rebinding 读取本地数据。
+
+    默认只认回环地址和测试客户端。`allow_lan: true` 时额外放行 IP 字面量
+    （局域网直接用 192.168.x.x 访问），但仍拒绝任意域名——那正是 rebinding
+    的入口。配置里显式写的 host 也放行，便于绑定机器名/IP。
+    """
+    name = _host_name(host_header)
+    if not name:
+        return False
+    if name in _LOCAL_HOSTS:
+        return True
+    try:
+        cfg = cfg_getter()
+        configured = _host_name(getattr(cfg.app, "host", "") or "")
+    except Exception:
+        return False
+    if configured and configured not in {"0.0.0.0", "::"} and name == configured:
+        return True
+    if getattr(cfg.app, "allow_lan", False):
+        try:
+            ipaddress.ip_address(name)
+            return True
+        except ValueError:
+            pass
+    return False
+
+
+def _origin_allowed(origin: str, host_header: str) -> bool:
+    """写请求的 Origin 必须与当前 Host 同源（含端口）。"""
+    if not origin:
+        return True
+    try:
+        parsed = urlsplit(origin)
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return False
+    host_raw = (host_header or "").strip().lower()
+    if not host_raw:
+        return False
+    if parsed.netloc.lower() == host_raw:
+        return True
+    host_name = _host_name(host_raw)
+    try:
+        host_parsed = urlsplit(f"//{host_raw}")
+        host_port = host_parsed.port or (443 if parsed.scheme == "https" else 80)
+        origin_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return False
+    return bool(host_name) and parsed.hostname == host_name and origin_port == host_port
 
 
 @app.middleware("http")
@@ -98,8 +177,23 @@ async def _reject_cross_origin_writes(request, call_next):
     """
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         origin = request.headers.get("origin")
-        if origin and not _LOCAL_ORIGIN.match(origin):
+        if origin and not _origin_allowed(origin, request.headers.get("host", "")):
             return JSONResponse({"detail": "跨站请求被拒绝"}, status_code=403)
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def _check_host(request, call_next):
+    """校验 Host，挡住 DNS rebinding 的 GET 读取（写请求另有 Origin 检查）。
+
+    后定义 → Starlette 里更靠外层，Host 检查对静态页和 API 都生效。
+    """
+    host = request.headers.get("host", "")
+    is_test_client = bool(request.client and request.client.host == "testclient")
+    if not _host_allowed(host, _cfg) and not (
+        is_test_client and _host_name(host) == "testserver"
+    ):
+        return JSONResponse({"detail": "Host 不被允许"}, status_code=403)
     return await call_next(request)
 
 STAGE_LABELS = {
@@ -117,6 +211,8 @@ if list(STAGE_LABELS) != STAGES:
     raise RuntimeError(f"STAGE_LABELS 与 runner.STAGES 不一致：{list(STAGE_LABELS)} vs {STAGES}")
 
 _lock = threading.Lock()
+# 同一时间只允许一个 docx 合并：写的是同一个目标文件，并发会互相写坏。
+_export_lock = threading.Lock()
 # 停止请求：只置标志，由 runner 在阶段/分集间隙收尾，避免硬杀线程留下半截文件
 _cancel = threading.Event()
 _state: dict[str, Any] = {
@@ -139,6 +235,7 @@ _state: dict[str, Any] = {
     "profile_asr_model": None,  # 课程类型预设实际升级到的 ASR 模型（进度先验用）
     "run_id": None,
     "run_log_path": None,
+    "maintenance": None,      # 维护操作令牌；与 _start 互斥，防止删除/恢复期间启动任务
     "logs": deque(maxlen=300),
 }
 
@@ -182,6 +279,15 @@ def _mask(value: str) -> str:
     return f"{value[:4]}…{value[-4:]}"
 
 
+_BILI_COOKIE_DOMAINS = ("bilibili.com", "bilibili.tv", "b23.tv")
+
+
+def _is_bili_cookie_domain(domain: str) -> bool:
+    """只接受 B 站域及其子域，避免外站 Cookie 被保存后发给 B 站。"""
+    d = (domain or "").strip().lower().lstrip(".")
+    return any(d == root or d.endswith("." + root) for root in _BILI_COOKIE_DOMAINS)
+
+
 def parse_cookie_input(text: str) -> dict[str, str]:
     """把三种常见形式统一成 {name: value}。
 
@@ -204,7 +310,7 @@ def parse_cookie_input(text: str) -> dict[str, str]:
                 continue
             name, value = c.get("name"), c.get("value")
             domain = str(c.get("domain") or "")
-            if name and value and ("bilibili" in domain or not domain):
+            if name and value and (_is_bili_cookie_domain(domain) or not domain):
                 out[str(name)] = str(value)
         return out
 
@@ -212,11 +318,17 @@ def parse_cookie_input(text: str) -> dict[str, str]:
         out = {}
         for raw in t.splitlines():
             line = raw.strip()
-            if not line or line.startswith("#"):
+            if line.startswith("#HttpOnly_"):
+                # 这是格式的一部分，不是注释；B 站的 SESSDATA 常带 HttpOnly。
+                line = line[len("#HttpOnly_"):]
+            elif not line or line.startswith("#"):
                 continue
             parts = line.split("\t")
-            if len(parts) >= 7 and parts[5]:
-                out[parts[5]] = parts[6]
+            if len(parts) < 7:
+                continue
+            domain, name, value = parts[0].strip(), parts[5].strip(), parts[6].strip()
+            if name and _is_bili_cookie_domain(domain):
+                out[name] = value
         return out
 
     out = {}
@@ -360,46 +472,58 @@ _COURSE_LINE = re.compile(r"^课程：(.+?)\s*｜")
 _STAGE_DONE = re.compile(r"^\s*\[([a-z]+)\] 完成")
 
 
+_log_io_lock = threading.Lock()
+
+
+def _apply_log_fallback(msg: str, line: str) -> None:
+    """从日志兜底更新界面状态；调用方必须持有 _lock。"""
+    clean = msg.strip()
+    if _state.get("tracker") is not None:
+        return  # 事件通道正常，日志只入队不解析
+
+    m = _COURSE_LINE.match(clean)
+    if m:
+        _state["course_title"] = m.group(1).strip()
+        return
+
+    m = _EPISODE_LINE.match(clean)
+    if m:
+        _state["episode"] = {
+            "index": int(m.group(1)),
+            "total": int(m.group(2)),
+            "idx": int(m.group(3)),
+            "title": m.group(4).strip(),
+        }
+        _state["stages"] = {s: "pending" for s in STAGES}
+        return
+
+    m = _STAGE_DONE.match(clean)
+    if m and m.group(1) in STAGE_LABELS:
+        _state["stages"][m.group(1)] = "done"
+
+
 def _log(msg: str) -> None:
     """日志兜底通道。
 
     正常进度走 `_event`；这里的正则只在"事件因故没到"时兜住最关键的
     两个状态（换了哪一集、哪一阶段完成），不再承担百分比计算。
+
+    文件 I/O 放在 `_lock` 外：流水线每行日志都要 open/append，若占着状态锁，
+    前端 1.5 s 一次的 `/api/running` 会被磁盘卡住。单独一把 I/O 锁保证行不会交错。
     """
     with _lock:
         line = f"{datetime.now().strftime('%H:%M:%S')}  {msg}"
         _state["logs"].append(line)
         run_log = _state.get("run_log_path")
-        if run_log:
+        _apply_log_fallback(msg, line)
+    if run_log:
+        with _log_io_lock:
             try:
                 run_log.parent.mkdir(parents=True, exist_ok=True)
                 with run_log.open("a", encoding="utf-8") as fh:
                     fh.write(line + "\n")
             except OSError:
                 pass
-        clean = msg.strip()
-        if _state.get("tracker") is not None:
-            return  # 事件通道正常，日志只入队不解析
-
-        m = _COURSE_LINE.match(clean)
-        if m:
-            _state["course_title"] = m.group(1).strip()
-            return
-
-        m = _EPISODE_LINE.match(clean)
-        if m:
-            _state["episode"] = {
-                "index": int(m.group(1)),
-                "total": int(m.group(2)),
-                "idx": int(m.group(3)),
-                "title": m.group(4).strip(),
-            }
-            _state["stages"] = {s: "pending" for s in STAGES}
-            return
-
-        m = _STAGE_DONE.match(line)
-        if m and m.group(1) in STAGE_LABELS:
-            _state["stages"][m.group(1)] = "done"
 
 
 def _cuda_ok() -> bool:
@@ -595,6 +719,10 @@ def _finalize_run(run_id: int | None, report=None, error: str | None = None) -> 
         status = "failed"
     elif cancelled:
         status = "cancelled"
+    elif _cancel.is_set() and not results:
+        # 第一集开始前就点了停止：runner 不会产出任何 EpisodeResult。
+        # 只看 results 会把这种情况误记成 done，历史页像是"什么都没做但成功"。
+        status = "cancelled"
     else:
         status = "done"
     if not error and failed:
@@ -623,6 +751,8 @@ def _start(job: str, fn, cfg: Config | None = None, run_meta: dict | None = None
     with _lock:
         if _state["running"]:
             raise RuntimeError("已有任务在跑")
+        if _state.get("maintenance"):
+            raise RuntimeError("正在执行数据维护，请稍后再启动任务")
         run_id = None
         log_path = None
         if run_meta is not None:
@@ -646,6 +776,7 @@ def _start(job: str, fn, cfg: Config | None = None, run_meta: dict | None = None
         _state["run_id"] = run_id
         _state["run_log_path"] = log_path
         _state["course_title"] = ""
+        _state["course_id"] = ""
         _state["episode"] = None
         _state["stages"] = {s: "pending" for s in STAGES}
         _state["stage_times"] = {}
@@ -1267,6 +1398,37 @@ def api_run_log(run_id: int) -> str:
         return ""
 
 
+@lru_cache(maxsize=512)
+def _note_search_text(path_str: str, _mtime_ns: int, _ctime_ns: int, _size: int) -> tuple[str, str]:
+    """读一次笔记并缓存「原文 + casefold 文本」，按 (mtime, ctime, size) 失效。
+
+    搜索以前每次都线性重读所有 note.md；大库（几百集）一次搜索要读几十 MB。
+    缓存只保留 512 篇，文件一改 key 就变，不会返回旧正文。
+    """
+    body = Path(path_str).read_text(encoding="utf-8", errors="replace")
+    if body.startswith("---"):
+        front = re.match(r"^---\r?\n.*?\r?\n---\r?\n?", body, re.S)
+        if front:
+            body = body[front.end():]
+    return body, body.casefold()
+
+
+def _folded_to_original_index(text: str, folded_index: int) -> int:
+    """把 casefold 后的下标映射回原文下标。
+
+    `casefold()` 并不是逐字符等长：ß→ss、İ→i̇。以前直接拿 casefold 的
+    `find()` 结果去切原串，前面有这类字符时 snippet 会整体错位甚至切空。
+    """
+    if folded_index <= 0:
+        return 0
+    acc = 0
+    for i, ch in enumerate(text):
+        acc += len(ch.casefold())
+        if acc >= folded_index:
+            return i + 1 if acc == folded_index else i
+    return len(text)
+
+
 @app.get("/api/search")
 def search(q: str = "", limit: int = 20) -> dict:
     """课程、分集、笔记正文的轻量全文搜索。"""
@@ -1300,13 +1462,16 @@ def search(q: str = "", limit: int = 20) -> dict:
                 snippet = ""
                 if has_note and not title_hit:
                     try:
-                        body = note_path.read_text(encoding="utf-8", errors="replace")
-                        if body.startswith("---"):
-                            body = body.split("---", 2)[-1]
-                        pos = body.casefold().find(term)
+                        st = note_path.stat()
+                        body, folded = _note_search_text(
+                            str(note_path), st.st_mtime_ns, st.st_ctime_ns, st.st_size
+                        )
+                        pos = folded.find(term)
                         if pos >= 0:
                             found = True
-                            snippet = " ".join(body[max(0, pos - 40):pos + 120].split())
+                            start = _folded_to_original_index(body, max(0, pos - 40))
+                            end = _folded_to_original_index(body, pos + len(term))
+                            snippet = " ".join(body[start:end + 120].split())
                     except OSError:
                         pass
                 if found:
@@ -1374,14 +1539,32 @@ class DeleteEpisodeReq(BaseModel):
     notes: bool = False
 
 
-def _running_course_id() -> str:
+_maintenance_seq = 0
+
+
+@contextmanager
+def _maintenance_guard(label: str):
+    """维护操作与任务启动互斥。
+
+    以前只做一次 `if running` 瞬时检查，长操作在锁外跑；检查通过后另一个
+    请求仍能启动任务，删除/恢复会和流水线同时改同一批文件。现在「检查 + 置位」
+    在同一把锁里完成，`_start` 看到维护令牌直接拒绝。
+    """
+    global _maintenance_seq
     with _lock:
-        return str(_state.get("course_id") or "") if _state.get("running") else ""
-
-
-def _ensure_not_running(course_id: str) -> None:
-    if _running_course_id() == course_id:
-        raise HTTPException(409, "这个合集正在处理，请先停止任务再删除")
+        if _state.get("maintenance"):
+            raise HTTPException(409, "另一个数据维护操作正在进行，请稍后再试")
+        if _state["running"]:
+            raise HTTPException(409, "任务运行中，请先停止任务再做维护操作")
+        _maintenance_seq += 1
+        token = f"{label}#{_maintenance_seq}"
+        _state["maintenance"] = token
+    try:
+        yield
+    finally:
+        with _lock:
+            if _state.get("maintenance") == token:
+                _state["maintenance"] = None
 
 
 def _make_trash_entry(
@@ -1428,41 +1611,41 @@ def delete_course(course_id: str, req: DeleteCourseReq) -> dict:
     from ..store.db import Database
 
     course_id = _safe_course_id(course_id)
-    _ensure_not_running(course_id)
     if not (req.records or req.data or req.notes):
         raise HTTPException(400, "至少选择一项删除范围")
     cfg = _cfg()
-    db = Database(cfg.data_dir / "transnote.db")
     trash_id = None
-    try:
-        course = db.get_course(course_id)
-        if course is None:
-            raise HTTPException(404, "课程不存在")
-        folder = course_folder_name(course["title"], course_id)
-        if req.notes:
-            same = [
-                c for c in db.list_courses()
-                if c["id"] != course_id and course_folder_name(c["title"], c["id"]) == folder
-            ]
-            if same:
-                raise HTTPException(409, "另一个合集使用同名导出目录，已拒绝删除 notes，请先手动处理")
-        records = db.export_course_records(course_id) if req.records else {}
-        paths: list[tuple[Path, str]] = []
-        if req.data:
-            paths.append((cfg.data_dir / "courses" / course_id, f"data/courses/{course_id}"))
-        if req.notes and cfg.render.export_dir:
-            base = Path(cfg.render.export_dir)
-            paths.append((base / folder, f"notes/{folder}"))
-            paths.append((cfg.data_dir / "exports" / f"{folder}.docx", f"exports/{folder}.docx"))
-        trash_id = _make_trash_entry(
-            cfg, db,
-            kind="course", course_id=course_id, episode_idx=None,
-            title=course["title"], records=records, paths=paths,
-        )
-        if req.records:
-            db.delete_course(course_id)
-    finally:
-        db.close()
+    with _maintenance_guard("删除合集"):
+        db = Database(cfg.data_dir / "transnote.db")
+        try:
+            course = db.get_course(course_id)
+            if course is None:
+                raise HTTPException(404, "课程不存在")
+            folder = course_folder_name(course["title"], course_id)
+            if req.notes:
+                same = [
+                    c for c in db.list_courses()
+                    if c["id"] != course_id and course_folder_name(c["title"], c["id"]) == folder
+                ]
+                if same:
+                    raise HTTPException(409, "另一个合集使用同名导出目录，已拒绝删除 notes，请先手动处理")
+            records = db.export_course_records(course_id) if req.records else {}
+            paths: list[tuple[Path, str]] = []
+            if req.data:
+                paths.append((cfg.data_dir / "courses" / course_id, f"data/courses/{course_id}"))
+            if req.notes and cfg.render.export_dir:
+                base = Path(cfg.render.export_dir)
+                paths.append((base / folder, f"notes/{folder}"))
+                paths.append((cfg.data_dir / "exports" / f"{folder}.docx", f"exports/{folder}.docx"))
+            trash_id = _make_trash_entry(
+                cfg, db,
+                kind="course", course_id=course_id, episode_idx=None,
+                title=course["title"], records=records, paths=paths,
+            )
+            if req.records:
+                db.delete_course(course_id)
+        finally:
+            db.close()
     return {
         "ok": True, "course_id": course_id, "records": req.records,
         "data": req.data, "notes": req.notes, "trash_id": trash_id,
@@ -1477,40 +1660,40 @@ def delete_episode(course_id: str, idx: int, req: DeleteEpisodeReq) -> dict:
     from ..store.db import Database
 
     course_id = _safe_course_id(course_id)
-    _ensure_not_running(course_id)
     if not (req.records or req.data or req.notes):
         raise HTTPException(400, "至少选择一项删除范围")
     cfg = _cfg()
-    db = Database(cfg.data_dir / "transnote.db")
     trash_id = None
-    try:
-        course = db.get_course(course_id)
-        ep = db.get_episode(course_id, idx)
-        if course is None or ep is None:
-            raise HTTPException(404, "单集不存在")
-        records = db.export_episode_records(course_id, idx) if req.records else {}
-        paths: list[tuple[Path, str]] = []
-        if req.data:
-            paths.append((
-                cfg.data_dir / "courses" / course_id / "episodes" / f"p{idx:03d}",
-                f"data/courses/{course_id}/episodes/p{idx:03d}",
-            ))
-        if req.notes and cfg.render.export_dir:
-            folder = course_folder_name(course["title"], course_id)
-            base = Path(cfg.render.export_dir) / folder
-            fake = SimpleNamespace(idx=idx, title=ep["title"])
-            note_name = note_basename(fake)
-            paths.append((base / note_name, f"notes/{folder}/{note_name}"))
-            paths.append((base / "assets" / ep["id"], f"notes/{folder}/assets/{ep['id']}"))
-        trash_id = _make_trash_entry(
-            cfg, db,
-            kind="episode", course_id=course_id, episode_idx=idx,
-            title=ep["title"], records=records, paths=paths,
-        )
-        if req.records:
-            db.delete_episode(ep["id"])
-    finally:
-        db.close()
+    with _maintenance_guard("删除分集"):
+        db = Database(cfg.data_dir / "transnote.db")
+        try:
+            course = db.get_course(course_id)
+            ep = db.get_episode(course_id, idx)
+            if course is None or ep is None:
+                raise HTTPException(404, "单集不存在")
+            records = db.export_episode_records(course_id, idx) if req.records else {}
+            paths: list[tuple[Path, str]] = []
+            if req.data:
+                paths.append((
+                    cfg.data_dir / "courses" / course_id / "episodes" / f"p{idx:03d}",
+                    f"data/courses/{course_id}/episodes/p{idx:03d}",
+                ))
+            if req.notes and cfg.render.export_dir:
+                folder = course_folder_name(course["title"], course_id)
+                base = Path(cfg.render.export_dir) / folder
+                fake = SimpleNamespace(idx=idx, title=ep["title"])
+                note_name = note_basename(fake)
+                paths.append((base / note_name, f"notes/{folder}/{note_name}"))
+                paths.append((base / "assets" / ep["id"], f"notes/{folder}/assets/{ep['id']}"))
+            trash_id = _make_trash_entry(
+                cfg, db,
+                kind="episode", course_id=course_id, episode_idx=idx,
+                title=ep["title"], records=records, paths=paths,
+            )
+            if req.records:
+                db.delete_episode(ep["id"])
+        finally:
+            db.close()
     return {
         "ok": True, "course_id": course_id, "idx": idx, "records": req.records,
         "data": req.data, "notes": req.notes, "trash_id": trash_id,
@@ -1537,33 +1720,52 @@ def restore_trash(trash_id: int) -> dict:
 
     from ..store.db import Database
 
-    with _lock:
-        if _state["running"]:
-            raise HTTPException(409, "任务运行中，先停止任务再恢复回收站")
     cfg = _cfg()
-    db = Database(cfg.data_dir / "transnote.db")
-    try:
-        row = db.get_trash(trash_id)
-        if row is None or row["restored_at"]:
-            raise HTTPException(404, "回收站条目不存在")
+    with _maintenance_guard("恢复回收站"):
+        db = Database(cfg.data_dir / "transnote.db")
         try:
-            records = json.loads(row["records_json"] or "{}")
-            files = json.loads(row["files_json"] or "[]")
-        except ValueError as e:
-            raise HTTPException(400, "回收站记录损坏") from e
-        if records.get("course"):
-            db.restore_course_records(records)
-        elif records.get("episode"):
-            course_id = records["episode"].get("course_id")
-            if not course_id or db.get_course(course_id) is None:
-                raise HTTPException(409, "合集记录已不存在，无法单独恢复该分集")
-            db.restore_episode_records(records)
-        skipped = restore_files(files)
-        db.mark_trash_restored(trash_id)
-        purge_trash_entry(cfg, db, row)
-    finally:
-        db.close()
-    return {"ok": True, "restored": True, "skipped": skipped}
+            row = db.get_trash(trash_id)
+            if row is None or row["restored_at"]:
+                raise HTTPException(404, "回收站条目不存在")
+            try:
+                records = json.loads(row["records_json"] or "{}")
+                files = json.loads(row["files_json"] or "[]")
+            except ValueError as e:
+                raise HTTPException(400, "回收站记录损坏") from e
+            try:
+                if records.get("course"):
+                    db.restore_course_records(records, commit=False)
+                elif records.get("episode"):
+                    course_id = records["episode"].get("course_id")
+                    if not course_id or db.get_course(course_id) is None:
+                        raise HTTPException(409, "合集记录已不存在，无法单独恢复该分集")
+                    db.restore_episode_records(records, commit=False)
+                skipped = restore_files(files)
+            except HTTPException:
+                db.conn.rollback()
+                raise
+            except Exception as e:
+                # 文件被占用/权限不足时不能把数据库留在"记录已回插、文件没回来"
+                # 的半状态；回滚后回收站条目原样保留，可稍后重试。
+                db.conn.rollback()
+                raise HTTPException(409, f"恢复失败，数据库已回滚：{e}") from e
+            if skipped:
+                # 有原位置冲突：已移回的文件不能再回滚（会覆盖用户新文件），
+                # 但**绝不能**把剩下的回收站副本连条目一起 purge。
+                db.conn.commit()
+                return {
+                    "ok": True,
+                    "restored": False,
+                    "partial": True,
+                    "pending": True,
+                    "skipped": skipped,
+                    "detail": "部分文件因原位置已存在被跳过；回收站条目和剩余文件已保留",
+                }
+            db.mark_trash_restored(trash_id)
+            purge_trash_entry(cfg, db, row)
+        finally:
+            db.close()
+    return {"ok": True, "restored": True, "skipped": []}
 
 
 @app.delete("/api/trash/{trash_id}")
@@ -1571,14 +1773,15 @@ def delete_trash(trash_id: int) -> dict:
     from ..store.db import Database
 
     cfg = _cfg()
-    db = Database(cfg.data_dir / "transnote.db")
-    try:
-        row = db.get_trash(trash_id)
-        if row is None:
-            raise HTTPException(404, "回收站条目不存在")
-        purge_trash_entry(cfg, db, row)
-    finally:
-        db.close()
+    with _maintenance_guard("清理回收站"):
+        db = Database(cfg.data_dir / "transnote.db")
+        try:
+            row = db.get_trash(trash_id)
+            if row is None:
+                raise HTTPException(404, "回收站条目不存在")
+            purge_trash_entry(cfg, db, row)
+        finally:
+            db.close()
     return {"ok": True}
 
 
@@ -1611,63 +1814,66 @@ def api_data_usage() -> dict:
 def cleanup_data(req: CleanupReq) -> dict:
     from ..store.db import Database
 
-    with _lock:
-        if _state["running"]:
-            raise HTTPException(409, "任务运行中，先停止任务再清理数据")
     cfg = _cfg()
-    db = Database(cfg.data_dir / "transnote.db")
     result = {"uploads_removed": 0, "uploads_bytes": 0, "trash_purged": 0, "orphans_moved": 0, "orphans_bytes": 0}
     now = datetime.now(UTC)
-    try:
-        if req.uploads_days is not None:
-            cutoff = now - timedelta(days=max(0, req.uploads_days))
-            uploads = cfg.data_dir / "uploads"
-            if uploads.is_dir():
-                for path in uploads.iterdir():
-                    if not path.is_file():
-                        continue
-                    try:
-                        if datetime.fromtimestamp(path.stat().st_mtime, UTC) < cutoff:
-                            size = path.stat().st_size
-                            path.unlink(missing_ok=True)
-                            result["uploads_removed"] += 1
-                            result["uploads_bytes"] += size
-                    except OSError:
-                        pass
-        if req.trash_days is not None:
-            cutoff = (now - timedelta(days=max(0, req.trash_days))).strftime("%Y-%m-%dT%H:%M:%S")
-            for row in db.list_trash(limit=500, include_restored=True):
-                if str(row["created_at"]) < cutoff:
-                    purge_trash_entry(cfg, db, row)
-                    result["trash_purged"] += 1
-        if req.orphans:
-            orphans = scan_orphans(cfg, db)
-            if orphans:
-                trash_dir = new_trash_dir(cfg, "orphans")
-                files: list[dict] = []
-                for item in orphans:
-                    src = Path(item["path"])
-                    try:
-                        if cfg.render.export_dir and src.is_relative_to(Path(cfg.render.export_dir)):
-                            rel = Path("notes") / src.relative_to(Path(cfg.render.export_dir))
-                        elif src.is_relative_to(cfg.data_dir):
-                            rel = Path("data") / src.relative_to(cfg.data_dir)
-                        else:
+    with _maintenance_guard("清理数据"):
+        db = Database(cfg.data_dir / "transnote.db")
+        try:
+            if req.uploads_days is not None:
+                cutoff = now - timedelta(days=max(0, req.uploads_days))
+                uploads = cfg.data_dir / "uploads"
+                if uploads.is_dir():
+                    for path in uploads.iterdir():
+                        if not path.is_file():
+                            continue
+                        try:
+                            if datetime.fromtimestamp(path.stat().st_mtime, UTC) < cutoff:
+                                size = path.stat().st_size
+                                path.unlink(missing_ok=True)
+                                result["uploads_removed"] += 1
+                                result["uploads_bytes"] += size
+                        except OSError:
+                            pass
+            if req.trash_days is not None:
+                cutoff = (now - timedelta(days=max(0, req.trash_days))).strftime("%Y-%m-%dT%H:%M:%S")
+                # 以前只看最新 500 条，超过 500 的旧条目永远清不到。按过期条件
+                # 分页取，直到没有可清理项。
+                while True:
+                    rows = db.list_expired_trash(cutoff, limit=500)
+                    if not rows:
+                        break
+                    for row in rows:
+                        purge_trash_entry(cfg, db, row)
+                        result["trash_purged"] += 1
+            if req.orphans:
+                orphans = scan_orphans(cfg, db)
+                if orphans:
+                    trash_dir = new_trash_dir(cfg, "orphans")
+                    files: list[dict] = []
+                    for item in orphans:
+                        src = Path(item["path"])
+                        try:
+                            if cfg.render.export_dir and src.is_relative_to(Path(cfg.render.export_dir)):
+                                rel = Path("notes") / src.relative_to(Path(cfg.render.export_dir))
+                            elif src.is_relative_to(cfg.data_dir):
+                                rel = Path("data") / src.relative_to(cfg.data_dir)
+                            else:
+                                rel = Path("other") / src.name
+                        except ValueError:
                             rel = Path("other") / src.name
-                    except ValueError:
-                        rel = Path("other") / src.name
-                    moved = move_to_trash(src, trash_dir, str(rel))
-                    if moved:
-                        files.append(moved)
-                        result["orphans_moved"] += 1
-                        result["orphans_bytes"] += int(item["bytes"])
-                if files:
-                    db.add_trash(
-                        kind="orphans", title="孤儿产物清理",
-                        trash_dir=str(trash_dir), records={}, files=files,
-                    )
-    finally:
-        db.close()
+                        moved = move_to_trash(src, trash_dir, str(rel))
+                        if moved:
+                            files.append(moved)
+                            result["orphans_moved"] += 1
+                            result["orphans_bytes"] += int(item["bytes"])
+                    if files:
+                        db.add_trash(
+                            kind="orphans", title="孤儿产物清理",
+                            trash_dir=str(trash_dir), records={}, files=files,
+                        )
+        finally:
+            db.close()
     return {"ok": True, **result}
 
 
@@ -1909,9 +2115,12 @@ def peek(url: str) -> dict:
     from ..source.bili_api import BiliClient
     from ..source.resolve import build_course, parse_target, resolve_cid_from_web
 
+    cfg = _cfg()
     try:
         target = parse_target(url)
-        client = BiliClient(timeout=10)
+        # 不传 cookie 时 BiliClient 永远是未登录状态，下面的观看历史定位分支
+        # 就永远不会生效（has_cookie=False），只能退回「处理全部」。
+        client = BiliClient(cookie_file=cfg.source.cookie.file, timeout=10)
         course = build_course(client, url, target)
     except Exception as e:
         return {"ok": False, "error": str(e)[:120]}
@@ -2059,7 +2268,7 @@ def note(course_id: str, idx: int, download: bool = False) -> str:
     p = cfg.data_dir / "courses" / course_id / "episodes" / f"p{idx:03d}" / "note.md"
     if not p.is_file():
         raise HTTPException(404, "笔记不存在")
-    text = p.read_text(encoding="utf-8")
+    text = p.read_text(encoding="utf-8", errors="replace")
     if not download:
         return text
     text = _inline_note_frames(text, p.parent)
@@ -2073,9 +2282,17 @@ def note(course_id: str, idx: int, download: bool = False) -> str:
 
 
 @app.get("/api/export/docx")
-def export_docx(course_id: str) -> FileResponse:
+def export_docx(course_id: str, request: Request) -> FileResponse:
     """把整个课程的笔记合并成一份 docx 下载。"""
     from ..render.markdown import course_folder_name
+
+    # GET 会写盘并合并整课；拒绝被外站 <img>/<iframe> 当作资源加载。
+    site = (request.headers.get("sec-fetch-site") or "").lower()
+    dest = (request.headers.get("sec-fetch-dest") or "").lower()
+    if site and site not in {"same-origin", "none"}:
+        raise HTTPException(403, "不允许从其他站点触发导出")
+    if dest in {"image", "script", "style", "font"}:
+        raise HTTPException(403, "不允许以页面资源方式触发导出")
 
     course_id = _safe_course_id(course_id)
     cfg = _cfg()
@@ -2090,14 +2307,30 @@ def export_docx(course_id: str) -> FileResponse:
     files = sorted(base.glob("[0-9][0-9][0-9]-*.md"))
     if not files:
         raise HTTPException(404, "这门课还没有生成笔记")
-    items = [(f.stem.split("-", 1)[-1], f.read_text(encoding="utf-8"), f.parent) for f in files]
+    items = [
+        (f.stem.split("-", 1)[-1], f.read_text(encoding="utf-8", errors="replace"), f.parent)
+        for f in files
+    ]
     out = cfg.data_dir / "exports" / f"{folder}.docx"
-    try:
-        from ..export.docx import merge_to_docx
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # merge_to_docx 直接 doc.save(out)，两个请求同时导出会互相写坏。
+    # 进程内串行 + 先写同目录临时文件再原子 replace：失败时旧文件仍可用。
+    with _export_lock:
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{folder}.", suffix=".docx", dir=out.parent)
+        os.close(fd)
+        tmp = Path(tmp_name)
+        try:
+            from ..export.docx import merge_to_docx
 
-        merge_to_docx(items, out, course_title=row["title"])
-    except RuntimeError as e:
-        raise HTTPException(400, str(e)) from e
+            merge_to_docx(items, tmp, course_title=row["title"])
+            os.replace(tmp, out)
+        except RuntimeError as e:
+            raise HTTPException(400, str(e)) from e
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
     return FileResponse(
         out,
         filename=f"{folder}.docx",

@@ -12,6 +12,9 @@ import re
 from ..domain.models import Segment
 
 FILLERS = {"嗯", "啊", "呃", "额", "哦", "唉", "哎", "那个", "然后", "就是", "这个", "对对对", "是是是"}
+# 英文只收纯语气词。像 "so" / "well" / "you know" 在短 cue 里也可能是正常
+# 句子成分，收进来会误删内容；这些交给模型和人工判断。
+_EN_FILLERS = {"um", "uh", "uhm", "umm", "erm", "er", "ah", "oh", "hmm", "mm", "mhm", "huh", "eh"}
 PUNCT_CHARS = set("，。！？、；：\"\"''（）《》〈〉【】…—·,.!?;:()[]{}<>-~ *#|/\\\t")
 
 
@@ -22,7 +25,8 @@ def _is_noise(text: str, duration_ms: int) -> bool:
     # 只剩符号（ASR 偶尔吐出一个 "*"）也算噪声
     if not any(ch.isalnum() for ch in stripped):
         return True
-    return stripped in FILLERS and duration_ms < 1200
+    key = stripped.lower()
+    return (key in FILLERS or key in _EN_FILLERS) and duration_ms < 1200
 
 
 def _maybe_t2s(texts: list[str], enabled: bool) -> list[str]:
@@ -67,6 +71,32 @@ def _fix_punct(text: str) -> str:
     return "".join(out)
 
 
+def _join_fragments(left: str, right: str) -> str:
+    """合并碎片时按语言补空格。
+
+    ASR 的英文 cue 常被切成 "The" / "result"，直接相加会得到 "Theresult"。
+    中文之间不加空格；中文和英文相邻、英文单词/句子之间则补一个。
+    """
+    if not left:
+        return right
+    if not right:
+        return left
+    a, b = left[-1], right[0]
+    if a.isspace() or b.isspace():
+        return left + right
+    a_is_cjk, b_is_cjk = _is_cjk(a), _is_cjk(b)
+    if a_is_cjk and b_is_cjk:
+        return left + right
+    if a_is_cjk:
+        return left + (" " if b.isascii() and b.isalnum() else "") + right
+    if b_is_cjk:
+        return left + (" " if a.isascii() and a.isalnum() else "") + right
+    # 英文：单词之间、句末标点之后补空格。保留 "3.14"、"a,b" 这类原样。
+    if a.isascii() and b.isascii() and (a.isalnum() or a in ".,!?;:") and b.isalnum():
+        return left + " " + right
+    return left + right
+
+
 def _dedupe(segs: list[Segment]) -> list[Segment]:
     out: list[Segment] = []
     for s in segs:
@@ -94,7 +124,7 @@ def _merge_fragments(segs: list[Segment]) -> list[Segment]:
                 id=buf.id,
                 start_ms=buf.start_ms,
                 end_ms=s.end_ms,
-                text=buf.text + s.text,
+                text=_join_fragments(buf.text, s.text),
                 source=buf.source,
                 confidence=conf,
                 flags=[],
@@ -108,12 +138,25 @@ def _merge_fragments(segs: list[Segment]) -> list[Segment]:
 
 
 def _cps_flag(seg: Segment) -> float | None:
-    """字幕没有置信度时，用"字/秒"做启发式异常检测。"""
+    """字幕没有置信度时，用"字/秒"做启发式异常检测。
+
+    中文按"字"计，正常语速约 3–8 字/秒；英文按可见字符计（含字母数字，
+    不含空格），正常约 8–25 字符/秒。用同一套 1.5–12 会把正常英文
+    大量误标成 low_conf。
+    """
     dur = seg.end_ms - seg.start_ms
     if dur <= 0:
         return None
-    cps = len(seg.text) / (dur / 1000)
-    if cps < 1.5 or cps > 12:
+    cjk = sum(1 for ch in seg.text if _is_cjk(ch))
+    visible = sum(1 for ch in seg.text if not ch.isspace())
+    if not visible:
+        return None
+    cps = visible / (dur / 1000)
+    if cjk * 2 >= visible:      # 以中文为主
+        low, high = 1.5, 12.0
+    else:
+        low, high = 1.5, 30.0
+    if cps < low or cps > high:
         return 0.4
     return None
 

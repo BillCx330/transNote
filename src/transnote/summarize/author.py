@@ -18,12 +18,14 @@ from __future__ import annotations
 import re
 
 from dataclasses import dataclass, field
+from typing import Any, Callable
 
 from ..domain.models import Segment
 from ..enrich.frames import _transcript_lines
+from ..errors import AUTH_ERRORS, ErrorCode, TransNoteError
 from ..llm.agent import Tool, ToolsUnsupported, run_agent
 from ..llm.client import _unwrap_outer_fence
-from .quality import _heading_text, analyze
+from .quality import analyze
 from .schema import NotePlan, NoteSummary, PlanSection
 
 WRITE_TOOLS_NOTE = """
@@ -44,7 +46,7 @@ class WriteTools:
     所以 `segments` 只在高分段撰写时传；`grab` 只在开了按需截图时传。
     """
 
-    grab: callable | None = None
+    grab: Callable[..., Any] | None = None
     segments: list[Segment] | None = None
     max_steps: int = 3
     max_tool_calls: int = 2
@@ -350,6 +352,14 @@ def _units_by_sections(segs: list[Segment], sections: list, limit: int) -> list[
         if not part:
             continue
         plen = sum(len(x.text) for x in part)
+        if plen > limit:
+            # 单个章节本身超过上限：先把它按字数切开，否则会产出
+            # 远超 write_part 预算的超长 unit（提示词被截断、正文写不完）。
+            if cur:
+                units.append(cur)
+                cur, size = [], 0
+            units.extend(_split_by_chars(part, limit))
+            continue
         if cur and size + plen > limit:
             units.append(cur)
             cur, size = [], 0
@@ -440,10 +450,21 @@ def _visual_block(visual: str) -> str:
 
 def _headings(md: str) -> list[str]:
     return [
-        re.sub(r"^##\s+\d+[.、]\s*", "", ln).strip()
+        _heading_name(ln)
         for ln in md.splitlines()
         if ln.startswith("## ")
     ]
+
+
+# 只剥真正的编号：`3. 标题` / `3、标题` / `3 标题`。
+# `## 3.14 与圆周率` 里的 3.14 是数学内容，不能当成“3.”编号。
+_H2_PREFIX = re.compile(
+    r"^##\s+\d{1,3}(?:[.、](?=\s|$|[\u4e00-\u9fff])|\s+)"
+)
+
+
+def _heading_name(line: str) -> str:
+    return _H2_PREFIX.sub("", line).strip()
 
 
 def plan_note(client, course: str, episode: str, segs: list[Segment], *, profile_hint: str = "") -> NotePlan:
@@ -560,7 +581,7 @@ def merge_by_headings(parts: list[str]) -> str:
                     bodies[cur].extend(collected)
                 if ln == "## __END__":
                     break
-                cur = _heading_text(ln)
+                cur = _heading_name(ln)
                 collected = []
                 if cur not in bodies:
                     bodies[cur] = []
@@ -591,6 +612,49 @@ def merge_parts(client, course: str, episode: str, plan: NotePlan, parts: list[s
         max_tokens=16000,
     )
     return _strip_h1(md)
+
+
+_SCORE_NUM = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def _norm_score(value) -> int:
+    """把模型给的分数归一成 0-100 的整数。
+
+    模型可能回 `"85分"`、`"85/100"`、`null` 甚至根本不回 score；
+    这里只抓第一个数字并 clamp，绝不因为格式问题让整轮审校抛异常。
+    """
+    try:
+        if isinstance(value, bool):
+            num = int(value)
+        elif isinstance(value, (int, float)):
+            num = int(value)
+        else:
+            m = _SCORE_NUM.search(str(value or ""))
+            num = int(float(m.group())) if m else 0
+    except (TypeError, ValueError, OverflowError):
+        num = 0
+    return max(0, min(100, num))
+
+
+def _norm_issues(value) -> list[dict[str, str]]:
+    """issues 统一成 [{"type": str, "detail": str}]。
+
+    note.md.j2 用 selectattr('type', ...) 统计编造问题；条目缺 type 时
+    StrictUndefined 会让整集渲染失败，所以必须在 review 出口补齐。
+    """
+    if not isinstance(value, (list, tuple)):
+        return []
+    out: list[dict[str, str]] = []
+    for item in value:
+        if isinstance(item, dict):
+            kind = str(item.get("type") or "").strip()
+            detail = str(item.get("detail") or "").strip()
+        else:
+            kind, detail = "", str(item or "").strip()
+        if not kind and not detail:
+            continue
+        out.append({"type": kind or "问题", "detail": detail})
+    return out
 
 
 def review_once(
@@ -638,8 +702,8 @@ def review_once(
         max_tokens=min(32000, max(16000, len(draft) * 2)),
     )
     out = {
-        "score": int(data.get("score") or 0),
-        "issues": data.get("issues") or [],
+        "score": _norm_score(data.get("score")),
+        "issues": _norm_issues(data.get("issues")),
         "verdict": str(data.get("verdict") or "").strip().lower(),
         "revised": _strip_h1(str(data.get("revised") or "")),
     }
@@ -819,6 +883,8 @@ def author_note(
 
     emoji_rule, emoji_check = _emoji_rules(emoji)
     tools: WriteTools | None = None
+    part_failures = 0
+    merge_fallback = False
     if total_chars <= max_chars:
         if on_progress:
             on_progress(0.15, "规划结构")
@@ -849,21 +915,54 @@ def author_note(
             if on_progress:
                 frac = 0.15 + 0.55 * (i - 1) / len(units)
                 on_progress(frac, f"撰写第 {i}/{len(units)} 段")
-            part = write_part(
-                client, course, episode, plan, unit, i, len(units),
-                already=written[-8:], visual=visual, tools=tools,
-                emoji_rule=emoji_rule,
-            )
+            try:
+                part = write_part(
+                    client, course, episode, plan, unit, i, len(units),
+                    already=written[-8:], visual=visual, tools=tools,
+                    emoji_rule=emoji_rule,
+                )
+            except Exception as e:
+                # 登录/配置错误必须上抛，让队列熔断；其余单段失败只损失这一段。
+                if isinstance(e, TransNoteError) and (
+                    e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID
+                ):
+                    raise
+                part_failures += 1
+                _say(f"  第 {i}/{len(units)} 段撰写失败（{type(e).__name__}: {e}），跳过该段")
+                continue
+            if not part.strip():
+                part_failures += 1
+                _say(f"  第 {i}/{len(units)} 段没有产出正文，跳过该段")
+                continue
             parts.append(part)
             written.extend(_headings(part))
+        if not parts:
+            # 一段都没写成：交给 summarize 的既有降级路径（抽取式），
+            # 而不是在长课分支里留下一份空稿。
+            raise RuntimeError("所有分段撰写均失败")
         if on_progress:
             on_progress(0.72, "合并各段")
-        merged = merge_parts(client, course, episode, plan, parts)
         joined = merge_by_headings(parts)
+        try:
+            merged = merge_parts(client, course, episode, plan, parts)
+        except Exception as e:
+            if isinstance(e, TransNoteError) and (
+                e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID
+            ):
+                raise
+            merge_fallback = True
+            _say(f"  合并调用失败（{type(e).__name__}: {e}），改用各段标题合并")
+            merged = ""
         # 合并是一次额外调用，可能把内容压掉或截断；以前直接采信。
         # 现在跟"各段原样拼接"比一下：掉一半以上或没有小节标题，就用拼接稿。
-        if not _usable_revision(joined, merged) or len(merged) < len(joined) * 0.55:
-            _say(f"  合并稿疑似丢内容（{len(merged)}/{len(joined)} 字），改用各段拼接")
+        if (
+            not merged
+            or not _usable_revision(joined, merged)
+            or len(merged) < len(joined) * 0.55
+        ):
+            if merged:
+                _say(f"  合并稿疑似丢内容（{len(merged)}/{len(joined)} 字），改用各段拼接")
+            merge_fallback = True
             draft = joined
         else:
             draft = merged
@@ -915,6 +1014,8 @@ def author_note(
             **client.usage.to_dict(),
             "quality_score": score,
             "review_rounds": rounds,
+            "part_failures": part_failures,
+            "merge_fallback": merge_fallback,
             "quality": quality.to_dict(),
             "review": {"issues": review_issues[:40], "final_issues": final_review_issues[:20]},
             "write_tools": sorted(set(tools.used)) if tools else [],

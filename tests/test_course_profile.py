@@ -59,6 +59,13 @@ def test_subtitle_glossary_adds_course_specific_terms() -> None:
     assert len(merged) <= 500
 
 
+def test_glossary_truncates_on_term_boundary() -> None:
+    """limit 只能砍完整词项，不能留下 "tensorfl" 这种半截词。"""
+    glossary = build_glossary("programming", "TensorFlow 课程", limit=19)
+    assert glossary == "Python、PyCharm、变量"
+    assert all(term.strip() for term in glossary.split("、"))
+
+
 def test_profile_respects_glossary_mode() -> None:
     course = _course("Python 编程课", ["Python 基础"])
     cfg = Config(quality={"profile": "balanced"}, asr={"glossary_mode": "off"})
@@ -79,6 +86,17 @@ def test_profile_respects_glossary_mode() -> None:
 def test_infer_math_language_and_general() -> None:
     math = _course("【矩阵】入门到精通！线性代数", ["矩阵运算", "行列式"])
     assert infer_profile(math.title, [p.title for p in math.pages]) == "math"
+
+    # "机器学习" 里也带技术词，但标题落点是矩阵方法，应判数学而不是编程
+    matrix = _course("机器学习中的矩阵方法", ["特征值分解", "矩阵求导"])
+    assert infer_profile(matrix.title, [p.title for p in matrix.pages]) == "math"
+
+    ai_code = _course("Python 机器学习实战：从数据处理到模型部署", [])
+    assert infer_profile(ai_code.title, [p.title for p in ai_code.pages]) == "programming"
+
+    # 英文词边界不应把 MySQL 里的 sql 漏掉
+    mysql = _course("MySQL 实战", [])
+    assert infer_profile(mysql.title, [p.title for p in mysql.pages]) == "programming"
 
     lang = _course("零基础英语语法课", ["一般现在时", "单词记忆"])
     assert infer_profile(lang.title, [p.title for p in lang.pages]) == "language"

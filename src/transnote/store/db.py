@@ -57,6 +57,10 @@ class _LockedConnection:
         with self._lock:
             return self._conn.commit()
 
+    def rollback(self):
+        with self._lock:
+            return self._conn.rollback()
+
     def close(self):
         with self._lock:
             return self._conn.close()
@@ -142,9 +146,6 @@ class Database:
         return list(
             self.conn.execute("SELECT * FROM episodes WHERE course_id = ? ORDER BY idx", (course_id,))
         )
-
-    def get_course(self, course_id: str) -> sqlite3.Row | None:
-        return self.conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
 
     def get_episode(self, course_id: str, idx: int) -> sqlite3.Row | None:
         return self.conn.execute(
@@ -423,7 +424,8 @@ class Database:
         )]
         return {"episode": dict(ep), "jobs": jobs, "artifacts": artifacts}
 
-    def restore_course_records(self, records: dict) -> None:
+    def restore_course_records(self, records: dict, *, commit: bool = True) -> None:
+        """回插合集记录；`commit=False` 时把提交留给调用方，便于失败回滚。"""
         course = records.get("course")
         if not course:
             return
@@ -455,9 +457,10 @@ class Database:
                 ),
             )
         self._restore_jobs_artifacts(records)
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
 
-    def restore_episode_records(self, records: dict) -> None:
+    def restore_episode_records(self, records: dict, *, commit: bool = True) -> None:
         ep = records.get("episode")
         if not ep:
             return
@@ -477,7 +480,8 @@ class Database:
             ),
         )
         self._restore_jobs_artifacts(records)
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
 
     def _restore_jobs_artifacts(self, records: dict) -> None:
         for job in records.get("jobs") or []:
@@ -546,6 +550,18 @@ class Database:
         where = "" if include_restored else "WHERE restored_at IS NULL"
         return list(self.conn.execute(
             f"SELECT * FROM trash {where} ORDER BY id DESC LIMIT ?", (limit,)
+        ))
+
+    def list_expired_trash(self, before: str, limit: int = 500) -> list[sqlite3.Row]:
+        """按创建时间取过期条目（含已恢复），供清理接口分页循环。
+
+        `list_trash` 只返回最新 N 条，超过 N 的旧条目永远轮不到；这里直接从
+        SQL 按条件筛选，删完一页再取下一页。
+        """
+        limit = max(1, min(500, int(limit or 500)))
+        return list(self.conn.execute(
+            "SELECT * FROM trash WHERE created_at < ? ORDER BY id LIMIT ?",
+            (before, limit),
         ))
 
     def get_trash(self, trash_id: int) -> sqlite3.Row | None:
