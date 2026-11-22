@@ -87,6 +87,21 @@ def test_writer_can_embed_a_grabbed_frame_inline():
     assert "Markdown 图片" in client.seen[0][1]["content"]
 
 
+def test_writer_can_disable_inline_frame_images():
+    seen: list[bool] = []
+
+    def grab(at, reason="", include_image=False):
+        seen.append(include_image)
+        return "画面文字"
+
+    client = AgentFake([
+        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 25_000})]},
+        {"content": "## 1. 内容\n\n正文。\n"},
+    ])
+    write_note(client, "c", "e", PLAN, _segs(), tools=WriteTools(grab=grab, inline_frames=False))
+    assert seen == [False]
+
+
 def test_writer_can_read_full_transcript():
     client = AgentFake([
         {"content": "", "tool_calls": [_call("read_transcript", {"from_ms": 0, "to_ms": 20_000})]},

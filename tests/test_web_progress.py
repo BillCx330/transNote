@@ -206,10 +206,15 @@ def test_task_overrides_apply_emoji_and_frame_budget():
     from transnote.config import Config
 
     base = Config()
-    req = web_app.GrabReq(url="x", emoji=False, frames_max=3, frames_steps=99)
+    req = web_app.GrabReq(
+        url="x", emoji=False, frames_max=3, frames_steps=99,
+        frame_appendix=False, inline_frames=False,
+    )
     cfg = web_app._cfg_with_overrides(base, req)
 
     assert cfg.render.emoji_headings is False
+    assert cfg.render.frame_appendix is False
+    assert cfg.render.inline_frames is False
     assert cfg.frames.max_per_episode == 3
     assert cfg.frames.agent_max_steps == 20      # 夹在 1–20
 

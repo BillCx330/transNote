@@ -59,6 +59,8 @@ render:
   timestamps: false        # 正文不标视频时间
   emoji_headings: true     # 标题前的 emoji（纯装饰，可关；关了提示词/审校/质检一起改口径）
   include_raw_subtitle: false  # 末尾是否附折叠的原始转写
+  frame_appendix: true         # 文末是否附「画面摘录」（截图 + 画面文字）
+  inline_frames: true          # 是否允许模型把图示/截图内联到正文
   link_style: markdown         # markdown | wiki（Obsidian 双链）
   template: note.md.j2
 

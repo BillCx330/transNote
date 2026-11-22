@@ -119,6 +119,13 @@ llm:
     assert "nope" in str(exc.value)
     assert "opencode" in str(exc.value)
 
+def test_frame_display_flags_affect_render_and_summarize_fingerprints() -> None:
+    on = Config(render={"inline_frames": True, "frame_appendix": True})
+    off = Config(render={"inline_frames": False, "frame_appendix": False})
+    assert on.stage_fingerprint()["render"] != off.stage_fingerprint()["render"]
+    assert on.stage_fingerprint()["summarize"] != off.stage_fingerprint()["summarize"]
+
+
 def test_summarize_fingerprint_includes_glossary() -> None:
     """术语表现在会进写作提示词，改了必须让旧笔记失效。"""
     one = Config(asr={"initial_prompt": "Copilot、PyTorch"})

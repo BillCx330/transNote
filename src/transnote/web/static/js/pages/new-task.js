@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261122-rc63';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261122-rc63';
-import { navigate } from '../router.js?v=20261122-rc63';
+import { api } from '../api.js?v=20261122-rc65';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261122-rc65';
+import { navigate } from '../router.js?v=20261122-rc65';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -48,6 +48,8 @@ const state = {
   timeout: 0,
   framesMax: '',
   framesSteps: '',
+  frameAppendix: true,
+  inlineFrames: true,
   asrModel: '',
   glossary: '',
   reasoningEffort: '',
@@ -345,6 +347,7 @@ function summary() {
     <div class="summary-row"><span>术语表</span><b>${esc(glossary)}</b></div>
     <div class="summary-row"><span>字幕语言</span><b>${esc(lang)}</b></div>
     <div class="summary-row"><span>按需截图</span><b>${state.frames ? `开启${state.framesMax || state.framesSteps ? ` · ${state.framesMax || '默认'} 帧 / ${state.framesSteps || '默认'} 轮` : ''}` : '关闭'}</b></div>
+    ${state.frames ? `<div class="summary-row"><span>图片用法</span><b>${[state.frameAppendix ? '文末摘录' : '', state.inlineFrames ? '正文内联' : ''].filter(Boolean).join(' + ') || '只保留画面文字'}</b></div>` : ''}
     <div class="summary-row"><span>笔记时间戳</span><b>${state.timestamps ? '开启' : '关闭'}</b></div>
     <div class="summary-row"><span>标题表情</span><b>${state.emoji ? '开启' : '关闭'}</b></div>
     <div class="summary-row"><span>附原始转写</span><b>${state.rawSubtitle ? '开启' : '关闭'}</b></div>
@@ -412,7 +415,7 @@ function advancedOptions() {
           <span class="hint">上游阶段仍走缓存，只重算起点之后</span>
         </label>
         <label class="field"><span>截图上限 / 取帧轮数</span>
-          <div class="row"><input class="input" id="nt-frames-max" type="number" min="1" max="30" placeholder="${esc(d.frames_max ?? 20)}" value="${esc(state.framesMax)}" aria-label="截图上限"><input class="input" id="nt-frames-steps" type="number" min="1" max="20" placeholder="${esc(d.frames_steps ?? 8)}" value="${esc(state.framesSteps)}" aria-label="取帧轮数"></div>
+          <div class="row"><input class="input" id="nt-frames-max" type="number" min="1" max="30" placeholder="${esc(d.frames_max ?? 20)}" value="${esc(state.framesMax)}" aria-label="截图上限"><input class="input" id="nt-frames-steps" type="number" min="1" max="20" placeholder="${esc(d.frames_steps ?? 12)}" value="${esc(state.framesSteps)}" aria-label="取帧轮数"></div>
         </label>
         <label class="field full"><span>手动术语表</span>
           <input class="input" id="nt-manual-glossary" placeholder="Copilot, GPT-4 Turbo, DALL·E 3, pandas" value="${esc(state.glossary)}">
@@ -482,6 +485,8 @@ export default async function newTask() {
     state.timeout = d.timeout_s ?? 0;
     state.framesMax = d.frames_max ?? '';
     state.framesSteps = d.frames_steps ?? '';
+    state.frameAppendix = d.frame_appendix !== false;
+    state.inlineFrames = d.inline_frames !== false;
     state.asrModel = '';
     state.glossary = d.glossary || '';
     state.reasoningEffort = d.reasoning_effort || '';
@@ -640,6 +645,13 @@ export default async function newTask() {
               <label class="field"><span>自动术语表</span><select class="select" id="nt-glossary-mode"><option value="title+subtitle" ${state.glossaryMode === 'title+subtitle' ? 'selected' : ''}>标题 + 字幕</option><option value="title" ${state.glossaryMode === 'title' ? 'selected' : ''}>只用标题</option><option value="subtitle" ${state.glossaryMode === 'subtitle' ? 'selected' : ''}>只用字幕</option><option value="off" ${state.glossaryMode === 'off' ? 'selected' : ''}>不用</option></select></label>
               <label class="field"><span>标题表情</span><label class="check-control"><input type="checkbox" id="nt-emoji" ${state.emoji ? 'checked' : ''}><span>章节标题显示 emoji</span></label></label>
               <label class="field"><span>按需截图</span><label class="check-control"><input type="checkbox" id="nt-frames" ${state.frames ? 'checked' : ''}><span>让模型自己决定看画面</span></label></label>
+              <label class="field"><span>图片用法</span>
+                <div class="row wrap">
+                  <label class="check-control" title="允许模型把关系图、代码界面、公式截图放进相关正文"><input type="checkbox" id="nt-inline-frames" ${state.inlineFrames ? 'checked' : ''}><span>正文内联图示 / 截图</span></label>
+                  <label class="check-control" title="文末追加带时间的截图与画面文字"><input type="checkbox" id="nt-frame-appendix" ${state.frameAppendix ? 'checked' : ''}><span>文末附「画面摘录」</span></label>
+                </div>
+                <span class="hint">都关掉时只保留画面文字，不往笔记里放图片；对已缓存的截图也生效</span>
+              </label>
               <label class="field"><span>笔记时间戳</span><label class="check-control"><input type="checkbox" id="nt-timestamps" ${state.timestamps ? 'checked' : ''}><span>文末生成时间轴</span></label></label>
               <label class="field full"><span>缓存</span><label class="check-control"><input type="checkbox" id="nt-force" ${state.force ? 'checked' : ''}><span>忽略已有产物，全部重跑</span></label></label>
             </div>
@@ -716,6 +728,8 @@ export default async function newTask() {
     page.querySelector('#nt-timeout')?.addEventListener('change', (e) => { state.timeout = Math.max(0, +e.target.value || 0); e.target.value = state.timeout; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-frames-max')?.addEventListener('change', (e) => { state.framesMax = e.target.value ? Math.max(1, Math.min(30, +e.target.value)) : ''; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-frames-steps')?.addEventListener('change', (e) => { state.framesSteps = e.target.value ? Math.max(1, Math.min(20, +e.target.value)) : ''; updateSummary(); updateAdvBadge(); });
+    page.querySelector('#nt-frame-appendix')?.addEventListener('change', (e) => { state.frameAppendix = e.target.checked; updateSummary(); updateAdvBadge(); });
+    page.querySelector('#nt-inline-frames')?.addEventListener('change', (e) => { state.inlineFrames = e.target.checked; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-reasoning')?.addEventListener('change', (e) => { state.reasoningEffort = e.target.value; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-from-stage')?.addEventListener('change', (e) => { state.fromStage = e.target.value; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-manual-glossary')?.addEventListener('input', (e) => { state.glossary = e.target.value; updateSummary(); updateAdvBadge(); });
@@ -787,6 +801,8 @@ export default async function newTask() {
       frames: state.frames,
       frames_max: numericOrNull(state.framesMax),
       frames_steps: numericOrNull(state.framesSteps),
+      frame_appendix: state.frameAppendix,
+      inline_frames: state.inlineFrames,
       timestamps: state.timestamps,
       emoji: state.emoji,
       force: state.force,

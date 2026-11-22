@@ -113,6 +113,7 @@ def summarize(
             course_profile=profile_label,
             glossary=(cfg.asr.initial_prompt or "").strip(),
             course_map=course_map,
+            inline_frames=cfg.render.inline_frames,
             log=log,
             on_progress=on_progress,
         )

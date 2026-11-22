@@ -289,6 +289,10 @@ def render_note(
 
     structured = summary is not None and bool(summary.markdown.strip())
     template_name = cfg.render.template if structured else "note.raw.md.j2"
+    body = summary.markdown if summary else ""
+    if structured and not cfg.render.inline_frames:
+        # 用户关闭“正文内联截图”：旧摘要里已经写进去的 frames/ 图片也一并去掉。
+        body = re.sub(r"!\[[^\]]*\]\(frames/[^)]+\)\s*", "", body).strip()
 
     tmpl = _env().get_template(template_name)
     md = tmpl.render(
@@ -301,7 +305,7 @@ def render_note(
         by_section=by_section,
         section_source=section_source,
         summary=summary,
-        body=summary.markdown if summary else "",
+        body=body,
         type_label=TYPE_LABEL.get(summary.content_type, "") if summary else "",
         total_bullets=summary.heading_count if summary else 0,
         duration_h=human_duration(episode.duration_ms),
@@ -314,13 +318,13 @@ def render_note(
         ts_link=lambda ms: make_ts_link(episode.page_url, ms),
     )
     # 画面摘录：只放截图 + 视觉转文字；已在正文内联引用的帧不重复出现。
-    if structured and frames and summary is not None:
-        inline = set(re.findall(r"!\[[^\]]*\]\(frames/([^)\s]+)\)", summary.markdown or ""))
+    if structured and frames and cfg.render.frame_appendix:
+        inline = set(re.findall(r"!\[[^\]]*\]\(frames/([^)\s]+)\)", body))
         frames = [
             f for f in frames
             if Path(str(f.get("image") or "")).name not in inline
         ]
-    if structured and frames:
+    if structured and frames and cfg.render.frame_appendix:
         head = "## 🖼 画面摘录" if cfg.render.emoji_headings else "## 画面摘录"
         fl = ["", head, ""]
         for f in frames:

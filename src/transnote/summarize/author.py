@@ -50,6 +50,7 @@ class WriteTools:
 
     grab: Callable[..., Any] | None = None
     segments: list[Segment] | None = None
+    inline_frames: bool = True
     max_steps: int = 6
     max_tool_calls: int = 5
     used: list[str] = field(default_factory=list)
@@ -57,7 +58,9 @@ class WriteTools:
     def _grab_handler(self, at_ms: int, reason: str = "") -> str:
         """兼容旧的 grab 回调：优先请求内联图片，旧签名则退回纯文字。"""
         try:
-            return self.grab(int(at_ms), str(reason), include_image=True)
+            return self.grab(
+                int(at_ms), str(reason), include_image=self.inline_frames
+            )
         except TypeError:
             return self.grab(int(at_ms), str(reason))
 
@@ -1043,6 +1046,7 @@ def author_note(
     course_profile: str = "",
     glossary: str = "",
     course_map: str = "",
+    inline_frames: bool = True,
     log=None,
     on_progress=None,
 ) -> NoteSummary:
@@ -1072,7 +1076,7 @@ def author_note(
         if on_progress:
             on_progress(0.45, "撰写正文")
         # 短讲稿已经把全文给了模型，只可能缺"画面"这一路信息
-        tools = WriteTools(grab=grab) if (grab and write_tools) else None
+        tools = WriteTools(grab=grab, inline_frames=inline_frames) if (grab and write_tools) else None
         draft = write_note(
             client, course, episode, plan, usable,
             visual=visual, glossary=glossary, tools=tools, emoji_rule=emoji_rule,
@@ -1092,7 +1096,7 @@ def author_note(
         parts = []
         written: list[str] = []
         # 分段撰写时，每一段都看不到别的段：read_transcript 让模型能回看全文
-        tools = WriteTools(grab=grab, segments=usable) if write_tools else None
+        tools = WriteTools(grab=grab, segments=usable, inline_frames=inline_frames) if write_tools else None
         for i, unit in enumerate(units, start=1):
             if on_progress:
                 frac = 0.15 + 0.55 * (i - 1) / len(units)

@@ -529,6 +529,8 @@ class GrabReq(BaseModel):
     frames: bool | None = None          # 按需截图 + 视觉转文字
     frames_max: int | None = None       # 单集最多取几帧
     frames_steps: int | None = None     # 取帧循环最多几轮
+    frame_appendix: bool | None = None  # 文末是否附「画面摘录」
+    inline_frames: bool | None = None   # 是否允许正文内联截图
     emoji: bool | None = None           # 标题前是否带 emoji
     reasoning_effort: str | None = None  # 思考强度 low/medium/high
     asr_model: str | None = None        # 转写模型（覆盖档位默认）
@@ -587,6 +589,10 @@ def _cfg_with_overrides(cfg: Config, req: GrabReq) -> Config:
         put("frames", max_per_episode=max(1, min(30, req.frames_max)))
     if req.frames_steps is not None:
         put("frames", agent_max_steps=max(1, min(20, req.frames_steps)))
+    if req.frame_appendix is not None:
+        put("render", frame_appendix=req.frame_appendix)
+    if req.inline_frames is not None:
+        put("render", inline_frames=req.inline_frames)
     if req.emoji is not None:
         put("render", emoji_headings=req.emoji)
     if req.reasoning_effort:
@@ -712,6 +718,8 @@ def meta() -> dict:
             "frames": cfg.frames.enabled,
             "frames_max": cfg.frames.max_per_episode,
             "frames_steps": cfg.frames.agent_max_steps,
+            "frame_appendix": cfg.render.frame_appendix,
+            "inline_frames": cfg.render.inline_frames,
             "emoji": cfg.render.emoji_headings,
             "reasoning_effort": cfg.llm.reasoning_effort or "",
             "asr_model": "",

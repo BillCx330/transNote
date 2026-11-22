@@ -110,6 +110,36 @@ def test_inline_frame_is_not_duplicated_in_appendix() -> None:
     assert "画面摘录" not in md
 
 
+def test_inline_frames_can_be_disabled_but_appendix_kept() -> None:
+    course, ep, doc, segs, secs, _cfg0, summary = _build(timestamps=False)
+    summary.markdown += "\n\n![画面 00:05](frames/frame_05.jpg)\n"
+    cfg = Config(render={"timestamps": False, "inline_frames": False, "frame_appendix": True})
+    frames = [{"at_ms": 5_000, "section_title": "概念", "image": "x/frames/frame_05.jpg", "text": "图"}]
+    md = render_note(course, ep, doc, segs, secs, cfg, summary=summary, frames=frames)
+    assert "画面摘录" in md
+    assert md.count("frame_05.jpg") == 1
+
+
+def test_frame_appendix_can_be_disabled_while_inline_kept() -> None:
+    course, ep, doc, segs, secs, _cfg0, summary = _build(timestamps=False)
+    summary.markdown += "\n\n![画面 00:05](frames/frame_05.jpg)\n"
+    cfg = Config(render={"timestamps": False, "inline_frames": True, "frame_appendix": False})
+    frames = [{"at_ms": 5_000, "section_title": "概念", "image": "x/frames/frame_05.jpg", "text": "图"}]
+    md = render_note(course, ep, doc, segs, secs, cfg, summary=summary, frames=frames)
+    assert "画面摘录" not in md
+    assert md.count("frame_05.jpg") == 1
+
+
+def test_both_frame_displays_can_be_disabled() -> None:
+    course, ep, doc, segs, secs, _cfg0, summary = _build(timestamps=False)
+    summary.markdown += "\n\n![画面 00:05](frames/frame_05.jpg)\n"
+    cfg = Config(render={"timestamps": False, "inline_frames": False, "frame_appendix": False})
+    frames = [{"at_ms": 5_000, "section_title": "概念", "image": "x/frames/frame_05.jpg", "text": "图"}]
+    md = render_note(course, ep, doc, segs, secs, cfg, summary=summary, frames=frames)
+    assert "画面摘录" not in md
+    assert "frame_05.jpg" not in md
+
+
 def test_render_timeline_on() -> None:
     course, ep, doc, segs, secs, cfg, summary = _build(timestamps=True)
     md = render_note(course, ep, doc, segs, secs, cfg, summary=summary)

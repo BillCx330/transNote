@@ -152,6 +152,10 @@ class RenderConfig(_Section):
     # 标题前的 emoji：纯装饰，不少人不要。关掉后写作提示词、审校、质检一起改口径。
     emoji_headings: bool = True
     include_raw_subtitle: bool = False  # 是否在末尾附折叠的原始转写
+    # 截图相关：两者独立。关掉 inline_frames 后写作工具只返回画面文字；
+    # 关掉 frame_appendix 后文末不再附「画面摘录」。
+    frame_appendix: bool = True
+    inline_frames: bool = True
     link_style: Literal["markdown", "wiki"] = "markdown"
     # markdown = 普通链接，任何编辑器都能点；wiki = Obsidian 双链 [[文件名|显示名]]
     template: str = "note.md.j2"
@@ -347,6 +351,8 @@ class Config(_Section):
                 "include_raw": self.render.include_raw_subtitle,
                 "timestamps": self.render.timestamps,
                 "link_style": self.render.link_style,
+                "frame_appendix": self.render.frame_appendix,
+                "inline_frames": self.render.inline_frames,
             },
             "frames": {
                 "enabled": self.frames.enabled,
@@ -374,6 +380,8 @@ class Config(_Section):
                 "max_transcript_chars": self.llm.max_transcript_chars,
                 "review_rounds": spec.review_rounds,
                 "review_threshold": spec.review_threshold,
+                # 内联截图会改变写作工具返回值和提示词。
+                "inline_frames": self.render.inline_frames,
                 # 术语表现在会进规划/写作提示词，不再只影响 ASR；
                 # 改了统一用语必须重写笔记。
                 "glossary": self.asr.initial_prompt or "",
