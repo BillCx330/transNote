@@ -69,15 +69,12 @@ table.data tbody tr:nth-child(6) { animation-delay: 90ms; }
 .reader-search { transition: border-color var(--dur-1) var(--ease); }
 .reader-search:focus-within { border-color: var(--brand); }
 
-/* Header and dropdown micro-interactions. */
+/* Header micro-interactions: keep them still; only background/color feedback. */
 .brand-dot { display: inline-block; transition: transform var(--dur-2) var(--ease); }
 .brand:hover .brand-dot { transform: translateY(-2px) scale(1.18); }
 #theme-btn {
-  transition: transform var(--dur-2) var(--ease), background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease), opacity var(--dur-1) var(--ease);
+  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease), opacity var(--dur-1) var(--ease);
 }
-#theme-btn:hover { transform: rotate(-12deg); }
-.accent-btn .accent-swatch { transition: transform var(--dur-2) var(--ease); }
-.accent-btn:hover .accent-swatch { transform: rotate(12deg) scale(1.12); }
 
 .row-menu.open .menu { animation: menu-in var(--dur-2) var(--ease) both; }
 

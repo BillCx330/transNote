@@ -161,9 +161,7 @@
 }
 .app-header .header-cta .cta-icon {
   display: inline;
-  transition: transform var(--dur-2) var(--ease);
 }
-.app-header .header-cta:hover .cta-icon { transform: rotate(90deg); }
 .app-header .menu-btn { display: none; }
 
 .page {
