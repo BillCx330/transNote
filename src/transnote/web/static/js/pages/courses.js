@@ -1,5 +1,5 @@
-import { api, qs } from '../api.js?v=20261121-rc15';
-import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, thumb, openDeleteScope, enhanceSelects } from '../ui.js?v=20261121-rc15';
+import { api, qs } from '../api.js?v=20261121-rc19';
+import { esc, fmtWhen, statusBadge, confirmDialog, toast, emptyState, thumb, openDeleteScope, enhanceSelects } from '../ui.js?v=20261121-rc19';
 
 const state = { q: '', status: 'all', sort: 'recent', page: 1, limit: 20, selected: new Set() };
 
@@ -24,10 +24,10 @@ function courseRow(c) {
 async function openDelete(course, onDone) {
   const scope = await openDeleteScope({
     title: `删除「${course.title}」`,
-    intro: '删除范围默认只移除记录；中间产物和导出成品可选，删除后不可恢复。',
+    intro: '删除范围默认只移除记录；中间产物和导出成品可选，删除会先进入回收站，可在设置 → 数据中恢复。',
     recordsHint: '课程、单集、任务与产物索引；不会动磁盘文件',
     dataHint: `data/courses/${course.course_id} 下的字幕、转写、截图与笔记`,
-    notesHint: 'notes/ 下的 Markdown、assets 与目录；删除后不可恢复',
+    notesHint: 'notes/ 下的 Markdown、assets 与目录；删除会先进入回收站，可在设置 → 数据中恢复',
     onConfirm: (chosen) => api.delete(`/api/courses/${encodeURIComponent(course.course_id)}`, chosen),
   });
   if (scope) {

@@ -1,6 +1,14 @@
-import { api } from '../api.js?v=20261121-rc15';
-import { esc, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc15';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc15';
+import { api } from '../api.js?v=20261121-rc19';
+import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc19';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc19';
+
+function fmtBytes(n) {
+  const value = Number(n || 0);
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KB`;
+  if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MB`;
+  return `${(value / 1024 ** 3).toFixed(2)} GB`;
+}
 
 const SECTIONS = [
   ['credentials', '凭据'],
@@ -55,7 +63,7 @@ export default async function settings({ query }) {
 
   function credentialsHtml() {
     const cookie = cfg.cookie || {};
-    return `<div class="card settings-card"><div class="card-head"><h3>B 站 Cookie</h3><div class="right"><span class="badge ${cookie.configured ? 'success' : 'warn'}">${cookie.configured ? '已配置' : '未配置'}</span></div></div><div class="card-body stack">
+    return `<div class="card settings-card"><div class="card-head"><h3>B 站 Cookie</h3><div class="right"><span class="badge ${cookie.verify?.ok ? 'success' : cookie.configured ? 'warn' : 'warn'}">${cookie.verify?.ok ? '已验证' : cookie.configured ? '已配置 · 未验证' : '未配置'}</span></div></div><div class="card-body stack">
       <div class="mini">${esc(cookie.preview || '未配置：拿不到 AI 字幕，也不能按观看历史定位集数。')}${cookie.verified ? ' · 已验证' : ''}</div>
       <label class="field"><span>粘贴 Cookie（请求头 / cookies.txt / JSON）</span><textarea class="input" id="cookie-input" placeholder="SESSDATA=xxxx; bili_jct=yyyy; buvid3=zzzz"></textarea></label>
       <div class="row"><button class="btn primary" id="cookie-save">保存并验证</button><button class="btn" id="cookie-verify">验证当前</button><button class="btn danger" id="cookie-clear">清除</button></div>
@@ -108,9 +116,86 @@ export default async function settings({ query }) {
       <div class="summary-row"><span>数据目录</span><b class="mono">${esc(cfg.paths?.data_dir || '—')}</b></div>
       <div class="summary-row"><span>导出目录</span><b class="mono">${esc(cfg.paths?.export_dir || '—')}</b></div>
       <div class="summary-row"><span>成品笔记</span><b>打开「课程」页查看</b></div>
-      <div class="hint">当前网页端只展示数据位置；清理中间产物和上传文件请使用旧版设置或手动处理。</div>
-      <div><a class="btn" href="/legacy">打开旧版数据设置</a></div>
+    </div></div></div>
+    <div id="data-usage" class="settings-card"><div class="card"><div class="card-head"><h3>磁盘占用</h3></div><div class="card-body"><div class="mini">正在统计…</div></div></div></div>
+    <div id="data-trash" class="settings-card"><div class="card"><div class="card-head"><h3>回收站</h3></div><div class="card-body"><div class="mini">正在读取…</div></div></div></div>
+    <div class="card settings-card"><div class="card-head"><h3>清理</h3></div><div class="card-body"><div class="stack">
+      <div class="row wrap"><button class="btn" id="clean-uploads">清理 30 天前上传</button><button class="btn" id="clean-orphans">清理孤儿产物</button><button class="btn danger" id="clean-trash">清空回收站</button></div>
+      <div class="hint">删除操作会先进入回收站，默认保留 30 天。孤儿产物指 data/courses、notes/ 或 exports 下没有数据库记录对应的目录/文件。</div>
     </div></div></div>`;
+  }
+
+  let dataSeq = 0;
+  async function loadData() {
+    const seq = ++dataSeq;
+    const usageBox = page.querySelector('#data-usage');
+    const trashBox = page.querySelector('#data-trash');
+    if (!usageBox || !trashBox) return;
+    let usage;
+    let trash;
+    try {
+      [usage, trash] = await Promise.all([api.get('/api/data/usage'), api.get('/api/trash?limit=50')]);
+    } catch (e) {
+      usageBox.innerHTML = `<div class="card"><div class="card-head"><h3>磁盘占用</h3></div><div class="card-body"><div class="error-banner">${esc(e.message)}</div></div></div>`;
+      return;
+    }
+    if (seq !== dataSeq) return;
+    const parts = usage.parts || {};
+    const rows = [
+      ['合计', usage.total],
+      ['数据库', parts.database],
+      ['中间产物', parts.courses],
+      ['上传文件', parts.uploads],
+      ['导出 docx', parts.exports],
+      ['成品笔记', parts.notes],
+      ['任务日志', parts.runs],
+      ['回收站', parts.trash],
+    ];
+    usageBox.innerHTML = `<div class="card"><div class="card-head"><h3>磁盘占用</h3><div class="right"><span class="mini">${esc(fmtBytes(usage.total))}</span></div></div><div class="card-body"><div class="stack">
+      ${rows.map(([label, value]) => `<div class="summary-row"><span>${label}</span><b class="num">${esc(fmtBytes(value))}</b></div>`).join('')}
+      <div class="summary-row"><span>孤儿产物</span><b>${usage.orphans?.count || 0} 个 · ${esc(fmtBytes(usage.orphans?.bytes || 0))}</b></div>
+    </div></div></div>`;
+    const items = trash.items || [];
+    const labels = { course: '合集', episode: '分集', orphans: '孤儿产物', notes: '笔记目录', export: '导出文件' };
+    trashBox.innerHTML = `<div class="card"><div class="card-head"><h3>回收站</h3><div class="right"><span class="mini">${items.length} 项 · ${esc(fmtBytes(trash.bytes || 0))}</span></div></div><div class="card-body">${items.length ? `<div class="fail-list">${items.map((x) => `<div class="fail-item"><div class="fail-info"><div class="fail-title">${esc(x.title || x.course_id || '未命名')}${x.episode_idx ? ` · P${x.episode_idx}` : ''}</div><div class="fail-meta"><b class="fail-code">${esc(labels[x.kind] || x.kind)}</b> · ${esc(fmtWhen(x.created_at))} · ${esc(fmtBytes(x.bytes))}</div></div><div class="fail-actions"><button class="btn small" data-restore="${x.id}">恢复</button><button class="btn small danger" data-purge="${x.id}">彻底删除</button></div></div>`).join('')}</div>` : '<div class="mini">回收站为空。</div>'}</div></div>`;
+    trashBox.querySelectorAll('[data-restore]').forEach((b) => b.onclick = async () => {
+      try {
+        const r = await api.post(`/api/trash/${b.dataset.restore}/restore`);
+        toast(r.skipped?.length ? `已恢复，${r.skipped.length} 个文件因原位置已存在被跳过` : '已恢复');
+        await loadData();
+      } catch (e) { toast(e.message, 'error'); }
+    });
+    trashBox.querySelectorAll('[data-purge]').forEach((b) => b.onclick = async () => {
+      if (!await confirmDialog({ title: '彻底删除？', body: '<div class="mini">回收站里的文件会被删除，无法再恢复。</div>', confirmText: '彻底删除', danger: true })) return;
+      try { await api.delete(`/api/trash/${b.dataset.purge}`); toast('已彻底删除'); await loadData(); }
+      catch (e) { toast(e.message, 'error'); }
+    });
+  }
+
+  async function cleanupData(payload, title, body) {
+    if (!await confirmDialog({ title, body, confirmText: '开始清理', danger: payload.trash_days === 0 })) return;
+    try {
+      const r = await api.post('/api/data/cleanup', payload);
+      const bits = [];
+      if (r.uploads_removed) bits.push(`上传 ${r.uploads_removed} 个 / ${fmtBytes(r.uploads_bytes)}`);
+      if (r.orphans_moved) bits.push(`孤儿 ${r.orphans_moved} 个 / ${fmtBytes(r.orphans_bytes)}`);
+      if (r.trash_purged) bits.push(`回收站 ${r.trash_purged} 项`);
+      toast(bits.length ? `已清理：${bits.join('，')}` : '没有需要清理的内容');
+      await loadData();
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
+  function wireData() {
+    page.querySelector('#clean-uploads')?.addEventListener('click', () => cleanupData(
+      { uploads_days: 30 }, '清理 30 天前上传？', '<div class="mini">只删除 data/uploads 下超过 30 天的临时字幕文件。</div>',
+    ));
+    page.querySelector('#clean-orphans')?.addEventListener('click', () => cleanupData(
+      { orphans: true }, '清理孤儿产物？', '<div class="mini">data/courses 下没有数据库记录的课程/分集目录会移入回收站。</div>',
+    ));
+    page.querySelector('#clean-trash')?.addEventListener('click', () => cleanupData(
+      { trash_days: 0 }, '清空回收站？', '<div class="mini">回收站里的所有文件和数据库备份都会被删除，无法恢复。</div>',
+    ));
+    loadData();
   }
 
   function diagnosticsHtml() {
@@ -143,6 +228,7 @@ export default async function settings({ query }) {
     page.querySelectorAll('[data-theme]').forEach((b) => b.onclick = () => setTheme(b.dataset.theme));
     page.querySelectorAll('[data-accent]').forEach((b) => b.onclick = () => setAccent(b.dataset.accent));
     if (section === 'credentials') wireCredentials();
+    if (section === 'data') wireData();
   }
 
   function wireCredentials() {

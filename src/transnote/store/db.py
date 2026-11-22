@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
@@ -30,7 +31,7 @@ _PRAGMAS = (
     "PRAGMA foreign_keys = ON",
     "PRAGMA synchronous = NORMAL",
 )
-_REQUIRED_TABLES = ("courses", "episodes", "jobs", "artifacts", "metrics", "meta")
+_REQUIRED_TABLES = ("courses", "episodes", "jobs", "artifacts", "metrics", "meta", "runs", "trash")
 
 
 class _LockedConnection:
@@ -276,6 +277,301 @@ class Database:
     def get_metric(self, key: str) -> float | None:
         row = self.conn.execute("SELECT value FROM metrics WHERE key = ?", (key,)).fetchone()
         return float(row["value"]) if row else None
+
+    # ---------- runs ----------
+
+    def create_run(
+        self,
+        *,
+        course_id: str = "",
+        source_url: str = "",
+        title: str = "",
+        kind: str = "grab",
+        quality: str = "",
+        course_profile: str = "",
+        config: dict | None = None,
+        total: int = 0,
+        log_path: str = "",
+    ) -> int:
+        cur = self.conn.execute(
+            """
+            INSERT INTO runs
+              (course_id, source_url, title, kind, status, quality, course_profile,
+               config_json, total, log_path, created_at)
+            VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                course_id, source_url, title, kind, quality, course_profile,
+                json.dumps(config or {}, ensure_ascii=False, default=str),
+                int(total or 0), log_path, now_iso(),
+            ),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def update_run(self, run_id: int, **fields) -> None:
+        allowed = {
+            "course_id", "source_url", "title", "kind", "status", "quality",
+            "course_profile", "config_json", "total", "done", "failed",
+            "error", "log_path", "finished_at",
+        }
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"不允许更新 run 字段：{', '.join(sorted(unknown))}")
+        if "config_json" in fields and not isinstance(fields["config_json"], str):
+            fields["config_json"] = json.dumps(fields["config_json"], ensure_ascii=False, default=str)
+        if not fields:
+            return
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        params = list(fields.values()) + [int(run_id)]
+        self.conn.execute(f"UPDATE runs SET {sets} WHERE id = ?", params)
+        self.conn.commit()
+
+    def finish_run(
+        self,
+        run_id: int,
+        status: str,
+        *,
+        done: int | None = None,
+        failed: int | None = None,
+        total: int | None = None,
+        error: str | None = None,
+        course_id: str | None = None,
+        title: str | None = None,
+    ) -> None:
+        fields: dict = {"status": status, "finished_at": now_iso()}
+        if done is not None:
+            fields["done"] = int(done)
+        if failed is not None:
+            fields["failed"] = int(failed)
+        if total is not None:
+            fields["total"] = int(total)
+        if error is not None:
+            fields["error"] = error[:2000]
+        if course_id:
+            fields["course_id"] = course_id
+        if title:
+            fields["title"] = title
+        self.update_run(run_id, **fields)
+
+    def list_runs(self, course_id: str | None = None, limit: int = 100) -> list[sqlite3.Row]:
+        limit = max(1, min(500, int(limit or 100)))
+        if course_id:
+            return list(
+                self.conn.execute(
+                    "SELECT * FROM runs WHERE course_id = ? ORDER BY id DESC LIMIT ?",
+                    (course_id, limit),
+                )
+            )
+        return list(self.conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,)))
+
+    def get_run(self, run_id: int) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM runs WHERE id = ?", (int(run_id),)).fetchone()
+
+    def latest_run(self, course_id: str) -> sqlite3.Row | None:
+        return self.conn.execute(
+            "SELECT * FROM runs WHERE course_id = ? ORDER BY id DESC LIMIT 1", (course_id,)
+        ).fetchone()
+
+    def delete_run(self, run_id: int) -> None:
+        self.conn.execute("DELETE FROM runs WHERE id = ?", (int(run_id),))
+        self.conn.commit()
+
+    # ---------- trash ----------
+
+    def export_course_records(self, course_id: str) -> dict:
+        course = self.get_course(course_id)
+        if course is None:
+            return {}
+        episodes = self.list_episodes(course_id)
+        ids = [e["id"] for e in episodes]
+        jobs: list[dict] = []
+        artifacts: list[dict] = []
+        if ids:
+            marks = ",".join("?" * len(ids))
+            jobs = [dict(r) for r in self.conn.execute(
+                f"SELECT * FROM jobs WHERE episode_id IN ({marks})", ids
+            )]
+            artifacts = [dict(r) for r in self.conn.execute(
+                f"SELECT * FROM artifacts WHERE episode_id IN ({marks})", ids
+            )]
+        return {
+            "course": dict(course),
+            "episodes": [dict(e) for e in episodes],
+            "jobs": jobs,
+            "artifacts": artifacts,
+        }
+
+    def export_episode_records(self, course_id: str, idx: int) -> dict:
+        ep = self.get_episode(course_id, idx)
+        if ep is None:
+            return {}
+        jobs = [dict(r) for r in self.conn.execute(
+            "SELECT * FROM jobs WHERE episode_id = ?", (ep["id"],)
+        )]
+        artifacts = [dict(r) for r in self.conn.execute(
+            "SELECT * FROM artifacts WHERE episode_id = ?", (ep["id"],)
+        )]
+        return {"episode": dict(ep), "jobs": jobs, "artifacts": artifacts}
+
+    def restore_course_records(self, records: dict) -> None:
+        course = records.get("course")
+        if not course:
+            return
+        self.conn.execute(
+            """
+            INSERT OR IGNORE INTO courses
+              (id, source_url, bvid, title, up_name, cover_url, structure, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                course["id"], course["source_url"], course.get("bvid"),
+                course["title"], course.get("up_name"), course.get("cover_url"),
+                course["structure"], course["created_at"], course["updated_at"],
+            ),
+        )
+        for ep in records.get("episodes") or []:
+            self.conn.execute(
+                """
+                INSERT OR IGNORE INTO episodes
+                  (id, course_id, idx, bvid, cid, title, duration_ms, page_url,
+                   status, subtitle_source, coverage, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ep["id"], ep["course_id"], ep["idx"], ep["bvid"], ep["cid"],
+                    ep["title"], ep.get("duration_ms"), ep["page_url"],
+                    ep.get("status") or "pending", ep.get("subtitle_source"),
+                    ep.get("coverage"), ep["created_at"],
+                ),
+            )
+        self._restore_jobs_artifacts(records)
+        self.conn.commit()
+
+    def restore_episode_records(self, records: dict) -> None:
+        ep = records.get("episode")
+        if not ep:
+            return
+        # 课程必须存在；不存在时由调用方先恢复合集记录。
+        self.conn.execute(
+            """
+            INSERT OR IGNORE INTO episodes
+              (id, course_id, idx, bvid, cid, title, duration_ms, page_url,
+               status, subtitle_source, coverage, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                ep["id"], ep["course_id"], ep["idx"], ep["bvid"], ep["cid"],
+                ep["title"], ep.get("duration_ms"), ep["page_url"],
+                ep.get("status") or "pending", ep.get("subtitle_source"),
+                ep.get("coverage"), ep["created_at"],
+            ),
+        )
+        self._restore_jobs_artifacts(records)
+        self.conn.commit()
+
+    def _restore_jobs_artifacts(self, records: dict) -> None:
+        for job in records.get("jobs") or []:
+            self.conn.execute(
+                """
+                INSERT OR IGNORE INTO jobs
+                  (episode_id, stage, status, attempts, lease_until, worker_id,
+                   error_code, error_msg, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    job["episode_id"], job["stage"], job.get("status") or "pending",
+                    int(job.get("attempts") or 0), job.get("lease_until"),
+                    job.get("worker_id"), job.get("error_code"), job.get("error_msg"),
+                    job.get("updated_at") or now_iso(),
+                ),
+            )
+        for art in records.get("artifacts") or []:
+            self.conn.execute(
+                """
+                INSERT OR IGNORE INTO artifacts
+                  (key, episode_id, stage, path, bytes, sha256, config_fp, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    art["key"], art["episode_id"], art["stage"], art["path"],
+                    art.get("bytes"), art.get("sha256"), art["config_fp"],
+                    art.get("created_at") or now_iso(),
+                ),
+            )
+
+    def add_trash(
+        self,
+        *,
+        kind: str,
+        course_id: str = "",
+        episode_idx: int | None = None,
+        title: str = "",
+        trash_dir: str,
+        records: dict | None = None,
+        files: list[dict] | None = None,
+        backup_path: str | None = None,
+        keep_days: int = 30,
+    ) -> int:
+        created = now_iso()
+        expires = (datetime.now(UTC) + timedelta(days=max(1, keep_days))).strftime("%Y-%m-%dT%H:%M:%S")
+        cur = self.conn.execute(
+            """
+            INSERT INTO trash
+              (kind, course_id, episode_idx, title, trash_dir, records_json,
+               files_json, backup_path, created_at, expires_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                kind, course_id, episode_idx, title, trash_dir,
+                json.dumps(records or {}, ensure_ascii=False, default=str),
+                json.dumps(files or [], ensure_ascii=False, default=str),
+                backup_path, created, expires,
+            ),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def list_trash(self, limit: int = 100, include_restored: bool = False) -> list[sqlite3.Row]:
+        limit = max(1, min(500, int(limit or 100)))
+        where = "" if include_restored else "WHERE restored_at IS NULL"
+        return list(self.conn.execute(
+            f"SELECT * FROM trash {where} ORDER BY id DESC LIMIT ?", (limit,)
+        ))
+
+    def get_trash(self, trash_id: int) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM trash WHERE id = ?", (int(trash_id),)).fetchone()
+
+    def mark_trash_restored(self, trash_id: int) -> None:
+        self.conn.execute(
+            "UPDATE trash SET restored_at = ? WHERE id = ?", (now_iso(), int(trash_id))
+        )
+        self.conn.commit()
+
+    def delete_trash(self, trash_id: int) -> None:
+        self.conn.execute("DELETE FROM trash WHERE id = ?", (int(trash_id),))
+        self.conn.commit()
+
+    def purge_expired_trash(self, before: str | None = None) -> list[sqlite3.Row]:
+        cutoff = before or now_iso()
+        rows = list(self.conn.execute(
+            "SELECT * FROM trash WHERE restored_at IS NULL AND expires_at IS NOT NULL AND expires_at < ?",
+            (cutoff,),
+        ))
+        for row in rows:
+            self.conn.execute("DELETE FROM trash WHERE id = ?", (row["id"],))
+        self.conn.commit()
+        return rows
+
+    def backup_to(self, path: Path) -> None:
+        """用 SQLite 原生 backup 生成一致性快照（WAL 场景不能直接复制 .db）。"""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            target = sqlite3.connect(path)
+            try:
+                self.conn.backup(target)
+            finally:
+                target.close()
 
     def close(self) -> None:
         self.conn.close()

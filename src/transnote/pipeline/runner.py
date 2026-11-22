@@ -328,6 +328,12 @@ def run_course(
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     db = Database(cfg.data_dir / "transnote.db")
     store = ArtifactStore(cfg.data_dir)
+    try:
+        from ..render.markdown import migrate_note_folders
+
+        migrate_note_folders(cfg)
+    except Exception:
+        pass
     client = BiliClient(
         cookie_file=cfg.source.cookie.file if cfg.source.cookie.mode == "file" else None,
         rate=RateLimiter(cfg.source.rate_limit.min_interval_ms, cfg.source.rate_limit.bucket_size),

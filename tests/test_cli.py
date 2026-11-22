@@ -69,3 +69,12 @@ def test_retry_rejects_bad_profile_before_db(tmp_path):
     )
     assert r.exit_code == 2
     assert "--profile" in r.output
+
+def test_quality_reports_no_match_without_traceback(tmp_path):
+    from typer.testing import CliRunner
+
+    from transnote.cli import app
+
+    r = CliRunner().invoke(app, ["quality", "不存在的课程", "--config", _config(tmp_path)])
+    assert r.exit_code == 2
+    assert "匹配到 0 个课程" in r.output

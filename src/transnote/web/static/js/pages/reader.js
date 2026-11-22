@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc15';
-import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc15';
-import { navigate } from '../router.js?v=20261121-rc15';
+import { api } from '../api.js?v=20261121-rc19';
+import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc19';
+import { navigate } from '../router.js?v=20261121-rc19';
 
 const DROP_TAGS = 'script,iframe,object,embed,link,meta,form,base,style,noscript';
 
@@ -104,6 +104,7 @@ export default async function reader({ params }) {
       <button class="btn small subtle" id="reader-rerun">重跑此集</button>
       <button class="btn small danger" id="reader-delete">删除笔记</button>
     </div>
+    ${Number(fm.fabrication_issues || 0) > 0 ? `<div class="error-banner" style="margin-bottom:16px"><b>审校仍有 ${esc(fm.fabrication_issues)} 条编造风险</b> · 建议对照原视频核对关键数字、API 和行为描述。</div>` : ''}
     <div class="reader-layout">
       <aside class="reader-toc" aria-label="目录">
         <div class="toc-title">目录</div>
@@ -117,6 +118,8 @@ export default async function reader({ params }) {
           <div class="meta-row"><span>语音覆盖</span><b>${fm.coverage ? `${(parseFloat(fm.coverage) * 100).toFixed(0)}%` : '—'}</b></div>
           <div class="meta-row"><span>时长</span><b>${esc(fm.duration || '—')}</b></div>
           <div class="meta-row"><span>模型</span><b>${esc(fm.summary_model || '—')}</b></div>
+          ${Number(fm.quality_score || 0) ? `<div class="meta-row"><span>自评</span><b>${esc(fm.quality_score)} 分 / ${esc(fm.review_rounds || 0)} 轮</b></div>` : ''}
+          ${Number(fm.fabrication_issues || 0) > 0 ? `<div class="meta-row"><span>编造风险</span><b><span class="badge danger">${esc(fm.fabrication_issues)} 条</span></b></div>` : ''}
           <div class="meta-row"><span>生成于</span><b>${esc((fm.generated_at || '').slice(0, 16).replace('T', ' '))}</b></div>
         </div>
         <div class="meta-card"><h4>阅读</h4>

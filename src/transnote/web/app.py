@@ -12,12 +12,12 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import statistics
 import threading
 import time
 from collections import deque
-from datetime import datetime
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -35,9 +35,34 @@ from ..errors import HINTS, TransNoteError
 from ..pipeline.progress import EpisodeProgress, stage_priors
 from ..pipeline.runner import STAGES, run_course, status as course_status
 from ..quality import delete_custom_tier, list_tiers, resolve_profile, save_custom_tier
+from .maintenance import (
+    data_usage,
+    move_to_trash,
+    new_trash_dir,
+    path_size,
+    purge_trash_entry,
+    restore_files,
+    scan_orphans,
+    trash_payload,
+    trash_root,
+)
 
 _STATIC = Path(__file__).parent / "static"
-app = FastAPI(title="transNote", docs_url=None, redoc_url=None)
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    """把旧 notes/docx 目录迁到带 hash 的新目录名；失败不阻断启动。"""
+    try:
+        from ..render.markdown import migrate_note_folders
+
+        migrate_note_folders(_cfg())
+    except Exception:
+        pass
+    yield
+
+
+app = FastAPI(title="transNote", docs_url=None, redoc_url=None, lifespan=_lifespan)
 app.mount("/static", StaticFiles(directory=_STATIC), name="static")
 _LOCAL_ORIGIN = re.compile(r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$")
 # 课程 ID 只会是 bvid（BVxxx）或内部拼接 id。它会被拼进产物路径，
@@ -100,6 +125,8 @@ _state: dict[str, Any] = {
     "ep_times": [],           # 已完成单集的墙钟耗时
     "run_cfg": None,          # 本次任务生效的配置（含高级选项覆盖）
     "profile_asr_model": None,  # 课程类型预设实际升级到的 ASR 模型（进度先验用）
+    "run_id": None,
+    "run_log_path": None,
     "logs": deque(maxlen=300),
 }
 
@@ -321,17 +348,26 @@ def _log(msg: str) -> None:
     两个状态（换了哪一集、哪一阶段完成），不再承担百分比计算。
     """
     with _lock:
-        _state["logs"].append(f"{datetime.now().strftime('%H:%M:%S')}  {msg}")
-        line = msg.strip()
+        line = f"{datetime.now().strftime('%H:%M:%S')}  {msg}"
+        _state["logs"].append(line)
+        run_log = _state.get("run_log_path")
+        if run_log:
+            try:
+                run_log.parent.mkdir(parents=True, exist_ok=True)
+                with run_log.open("a", encoding="utf-8") as fh:
+                    fh.write(line + "\n")
+            except OSError:
+                pass
+        clean = msg.strip()
         if _state.get("tracker") is not None:
             return  # 事件通道正常，日志只入队不解析
 
-        m = _COURSE_LINE.match(line)
+        m = _COURSE_LINE.match(clean)
         if m:
             _state["course_title"] = m.group(1).strip()
             return
 
-        m = _EPISODE_LINE.match(line)
+        m = _EPISODE_LINE.match(clean)
         if m:
             _state["episode"] = {
                 "index": int(m.group(1)),
@@ -425,6 +461,24 @@ def _event(kind: str, payload: dict) -> None:
             _state["run_failed"] = 0
             _state["ep_times"] = []
             _state["profile_asr_model"] = None
+            run_id = _state.get("run_id")
+            run_cfg = _state.get("run_cfg")
+            if run_id and run_cfg is not None:
+                try:
+                    from ..store.db import Database
+
+                    db = Database(run_cfg.data_dir / "transnote.db")
+                    try:
+                        db.update_run(
+                            int(run_id),
+                            course_id=_state["course_id"],
+                            title=_state["course_title"],
+                            total=_state["run_total"],
+                        )
+                    finally:
+                        db.close()
+                except Exception:
+                    pass
         elif kind == "profile":
             _state["profile_asr_model"] = str(payload.get("asr_model") or "") or None
         elif kind == "episode_start":
@@ -502,14 +556,76 @@ def _progress(frac: float, msg: str) -> None:
             _state["logs"].append(f"{datetime.now().strftime('%H:%M:%S')}  · {msg}")
 
 
-def _start(job: str, fn, cfg: Config | None = None) -> None:
+def _run_log_path(cfg: Config, run_id: int):
+    return cfg.data_dir / "runs" / f"{int(run_id):06d}.log"
+
+
+def _finalize_run(run_id: int | None, report=None, error: str | None = None) -> None:
+    """把本次任务的最终状态写进 runs；任何异常都不能影响主流程。"""
+    if not run_id:
+        return
+    from ..store.db import Database
+
+    cfg = _state.get("run_cfg") or _cfg()
+    results = list(getattr(report, "results", None) or [])
+    course = getattr(report, "course", None)
+    done = sum(1 for r in results if getattr(r, "status", "") == "done")
+    failed = sum(1 for r in results if getattr(r, "status", "") == "failed")
+    cancelled = sum(1 for r in results if getattr(r, "status", "") == "cancelled")
+    if error or failed:
+        status = "failed"
+    elif cancelled:
+        status = "cancelled"
+    else:
+        status = "done"
+    if not error and failed:
+        error = next((getattr(r, "error", None) for r in results if getattr(r, "status", "") == "failed"), None)
+    try:
+        db = Database(cfg.data_dir / "transnote.db")
+        try:
+            db.finish_run(
+                int(run_id),
+                status,
+                done=done if results else int(_state.get("run_done") or 0),
+                failed=failed if results else int(_state.get("run_failed") or 0),
+                total=int(_state.get("run_total") or 0) or (len(results) if results else 0),
+                error=error,
+                course_id=str(getattr(course, "id", "") or _state.get("course_id") or ""),
+                title=str(getattr(course, "title", "") or _state.get("course_title") or ""),
+            )
+        finally:
+            db.close()
+    except Exception:
+        pass
+
+
+def _start(job: str, fn, cfg: Config | None = None, run_meta: dict | None = None) -> int | None:
+    cfg = cfg or _cfg()
     with _lock:
         if _state["running"]:
             raise RuntimeError("已有任务在跑")
+        run_id = None
+        log_path = None
+        if run_meta is not None:
+            try:
+                from ..store.db import Database
+
+                db = Database(cfg.data_dir / "transnote.db")
+                try:
+                    run_id = db.create_run(**run_meta)
+                    log_path = _run_log_path(cfg, run_id)
+                    db.update_run(int(run_id), log_path=str(log_path))
+                finally:
+                    db.close()
+            except Exception:
+                run_id = None
+                log_path = None
         _cancel.clear()
         _state["run_cfg"] = cfg
         _state["running"] = True
         _state["job"] = job
+        _state["run_id"] = run_id
+        _state["run_log_path"] = log_path
         _state["course_title"] = ""
         _state["episode"] = None
         _state["stages"] = {s: "pending" for s in STAGES}
@@ -525,12 +641,16 @@ def _start(job: str, fn, cfg: Config | None = None) -> None:
         _state["logs"].clear()
 
     def runner() -> None:
+        result = None
+        error = None
         try:
-            fn()
+            result = fn()
             _log("任务结束")
         except Exception as e:
-            _log(f"✗ {type(e).__name__}: {e}")
+            error = f"{type(e).__name__}: {e}"
+            _log(f"✗ {error}")
         finally:
+            _finalize_run(run_id, result, error)
             with _lock:
                 _state["running"] = False
                 tracker = _state.get("tracker")
@@ -538,8 +658,11 @@ def _start(job: str, fn, cfg: Config | None = None) -> None:
                     tracker.finish_episode()
                     _state["progress"] = tracker.snapshot()
                 _cancel.clear()
+                _state["run_id"] = None
+                _state["run_log_path"] = None
 
     threading.Thread(target=runner, daemon=True).start()
+    return run_id
 
 
 class GrabReq(BaseModel):
@@ -1034,6 +1157,127 @@ def list_courses(
     )
 
 
+def _run_payload(row) -> dict:
+    data = dict(row)
+    raw = data.pop("config_json", "{}")
+    try:
+        data["config"] = json.loads(raw or "{}")
+    except (TypeError, json.JSONDecodeError):
+        data["config"] = {}
+    if data.get("log_path"):
+        data["log_url"] = f"/api/runs/{data['id']}/log"
+    else:
+        data["log_url"] = None
+    return data
+
+
+@app.get("/api/runs")
+def api_runs(course_id: str | None = None, limit: int = 50) -> dict:
+    from ..store.db import Database
+
+    cfg = _cfg()
+    db = Database(cfg.data_dir / "transnote.db")
+    try:
+        items = [_run_payload(r) for r in db.list_runs(course_id, limit=limit)]
+    finally:
+        db.close()
+    return {"items": items, "total": len(items)}
+
+
+@app.get("/api/runs/{run_id}")
+def api_run(run_id: int) -> dict:
+    from ..store.db import Database
+
+    cfg = _cfg()
+    db = Database(cfg.data_dir / "transnote.db")
+    try:
+        row = db.get_run(run_id)
+        if row is None:
+            raise HTTPException(404, "任务不存在")
+        return _run_payload(row)
+    finally:
+        db.close()
+
+
+@app.get("/api/runs/{run_id}/log", response_class=PlainTextResponse)
+def api_run_log(run_id: int) -> str:
+    from ..store.db import Database
+
+    cfg = _cfg()
+    db = Database(cfg.data_dir / "transnote.db")
+    try:
+        row = db.get_run(run_id)
+        if row is None:
+            raise HTTPException(404, "任务不存在")
+        raw = row["log_path"]
+    finally:
+        db.close()
+    if not raw:
+        return ""
+    path = Path(raw)
+    root = (cfg.data_dir / "runs").resolve()
+    try:
+        if not path.resolve().is_relative_to(root) or not path.is_file():
+            return ""
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+@app.get("/api/search")
+def search(q: str = "", limit: int = 20) -> dict:
+    """课程、分集、笔记正文的轻量全文搜索。"""
+    from ..store.db import Database
+
+    text = (q or "").strip()
+    if not text:
+        return {"items": []}
+    term = text.casefold()
+    limit = max(1, min(50, int(limit or 20)))
+    cfg = _cfg()
+    db = Database(cfg.data_dir / "transnote.db")
+    items: list[dict] = []
+    try:
+        courses = {c["id"]: dict(c) for c in db.list_courses()}
+        for c in courses.values():
+            title = str(c.get("title") or "")
+            if term in title.casefold():
+                items.append({
+                    "type": "course", "course_id": c["id"], "title": title,
+                    "subtitle": str(c.get("up_name") or ""), "snippet": "",
+                    "href": f"/courses/{c['id']}", "score": 2,
+                })
+        for cid, c in courses.items():
+            for ep in db.list_episodes(cid):
+                title = str(ep["title"] or "")
+                href = f"/courses/{cid}/episodes/{ep['idx']}"
+                found = term in title.casefold()
+                snippet = ""
+                if not found:
+                    note = cfg.data_dir / "courses" / cid / "episodes" / f"p{ep['idx']:03d}" / "note.md"
+                    if note.is_file():
+                        try:
+                            body = note.read_text(encoding="utf-8", errors="replace")
+                            if body.startswith("---"):
+                                body = body.split("---", 2)[-1]
+                            pos = body.casefold().find(term)
+                            if pos >= 0:
+                                found = True
+                                snippet = " ".join(body[max(0, pos - 40):pos + 120].split())
+                        except OSError:
+                            pass
+                if found:
+                    items.append({
+                        "type": "episode", "course_id": cid, "idx": int(ep["idx"]),
+                        "title": title, "subtitle": str(c.get("title") or ""),
+                        "snippet": snippet, "href": href, "score": 3 if term in title.casefold() else 1,
+                    })
+    finally:
+        db.close()
+    items.sort(key=lambda x: (-int(x["score"]), x["title"].casefold()))
+    return {"items": items[:limit], "total": len(items)}
+
+
 @app.get("/api/courses/{course_id}")
 def course_detail(course_id: str) -> dict:
     course_id = _safe_course_id(course_id)
@@ -1047,6 +1291,7 @@ def course_detail(course_id: str) -> dict:
     db = Database(cfg.data_dir / "transnote.db")
     try:
         eps = db.list_episodes(course_id)
+        last_run = db.latest_run(course_id)
     finally:
         db.close()
     episodes = []
@@ -1064,7 +1309,11 @@ def course_detail(course_id: str) -> dict:
                 "has_note": note.is_file(),
             }
         )
-    return {"course": card, "episodes": episodes}
+    return {
+        "course": card,
+        "episodes": episodes,
+        "last_run": _run_payload(last_run) if last_run else None,
+    }
 
 
 class DeleteCourseReq(BaseModel):
@@ -1089,10 +1338,47 @@ def _ensure_not_running(course_id: str) -> None:
         raise HTTPException(409, "这个合集正在处理，请先停止任务再删除")
 
 
+def _make_trash_entry(
+    cfg: Config,
+    db,
+    *,
+    kind: str,
+    course_id: str,
+    episode_idx: int | None,
+    title: str,
+    records: dict,
+    paths: list[tuple[Path, str]],
+) -> int:
+    """先移文件、备份库，再把回收站条目落库；返回 trash id。"""
+    trash_dir = new_trash_dir(cfg, kind, course_id, episode_idx)
+    files: list[dict] = []
+    for src, rel in paths:
+        moved = move_to_trash(src, trash_dir, rel)
+        if moved:
+            files.append(moved)
+    backup_path = None
+    if records:
+        backup = trash_dir / "transnote.db"
+        try:
+            db.backup_to(backup)
+            backup_path = str(backup)
+        except Exception:
+            backup_path = None
+    return db.add_trash(
+        kind=kind,
+        course_id=course_id,
+        episode_idx=episode_idx,
+        title=title,
+        trash_dir=str(trash_dir),
+        records=records,
+        files=files,
+        backup_path=backup_path,
+    )
+
+
 @app.delete("/api/courses/{course_id}")
 def delete_course(course_id: str, req: DeleteCourseReq) -> dict:
     from ..render.markdown import course_folder_name
-    from ..store.artifacts import ArtifactStore
     from ..store.db import Database
 
     course_id = _safe_course_id(course_id)
@@ -1101,6 +1387,7 @@ def delete_course(course_id: str, req: DeleteCourseReq) -> dict:
         raise HTTPException(400, "至少选择一项删除范围")
     cfg = _cfg()
     db = Database(cfg.data_dir / "transnote.db")
+    trash_id = None
     try:
         course = db.get_course(course_id)
         if course is None:
@@ -1113,16 +1400,27 @@ def delete_course(course_id: str, req: DeleteCourseReq) -> dict:
             ]
             if same:
                 raise HTTPException(409, "另一个合集使用同名导出目录，已拒绝删除 notes，请先手动处理")
+        records = db.export_course_records(course_id) if req.records else {}
+        paths: list[tuple[Path, str]] = []
+        if req.data:
+            paths.append((cfg.data_dir / "courses" / course_id, f"data/courses/{course_id}"))
+        if req.notes and cfg.render.export_dir:
+            base = Path(cfg.render.export_dir)
+            paths.append((base / folder, f"notes/{folder}"))
+            paths.append((cfg.data_dir / "exports" / f"{folder}.docx", f"exports/{folder}.docx"))
+        trash_id = _make_trash_entry(
+            cfg, db,
+            kind="course", course_id=course_id, episode_idx=None,
+            title=course["title"], records=records, paths=paths,
+        )
         if req.records:
             db.delete_course(course_id)
     finally:
         db.close()
-
-    if req.data:
-        shutil.rmtree(ArtifactStore(cfg.data_dir).course_dir(course_id), ignore_errors=True)
-    if req.notes and cfg.render.export_dir:
-        shutil.rmtree(Path(cfg.render.export_dir) / folder, ignore_errors=True)
-    return {"ok": True, "course_id": course_id, "records": req.records, "data": req.data, "notes": req.notes}
+    return {
+        "ok": True, "course_id": course_id, "records": req.records,
+        "data": req.data, "notes": req.notes, "trash_id": trash_id,
+    }
 
 
 @app.delete("/api/courses/{course_id}/episodes/{idx}")
@@ -1130,7 +1428,6 @@ def delete_episode(course_id: str, idx: int, req: DeleteEpisodeReq) -> dict:
     from types import SimpleNamespace
 
     from ..render.markdown import course_folder_name, note_basename
-    from ..store.artifacts import ArtifactStore
     from ..store.db import Database
 
     course_id = _safe_course_id(course_id)
@@ -1139,27 +1436,193 @@ def delete_episode(course_id: str, idx: int, req: DeleteEpisodeReq) -> dict:
         raise HTTPException(400, "至少选择一项删除范围")
     cfg = _cfg()
     db = Database(cfg.data_dir / "transnote.db")
+    trash_id = None
     try:
         course = db.get_course(course_id)
         ep = db.get_episode(course_id, idx)
         if course is None or ep is None:
             raise HTTPException(404, "单集不存在")
+        records = db.export_episode_records(course_id, idx) if req.records else {}
+        paths: list[tuple[Path, str]] = []
+        if req.data:
+            paths.append((
+                cfg.data_dir / "courses" / course_id / "episodes" / f"p{idx:03d}",
+                f"data/courses/{course_id}/episodes/p{idx:03d}",
+            ))
+        if req.notes and cfg.render.export_dir:
+            folder = course_folder_name(course["title"], course_id)
+            base = Path(cfg.render.export_dir) / folder
+            fake = SimpleNamespace(idx=idx, title=ep["title"])
+            note_name = note_basename(fake)
+            paths.append((base / note_name, f"notes/{folder}/{note_name}"))
+            paths.append((base / "assets" / ep["id"], f"notes/{folder}/assets/{ep['id']}"))
+        trash_id = _make_trash_entry(
+            cfg, db,
+            kind="episode", course_id=course_id, episode_idx=idx,
+            title=ep["title"], records=records, paths=paths,
+        )
         if req.records:
             db.delete_episode(ep["id"])
     finally:
         db.close()
+    return {
+        "ok": True, "course_id": course_id, "idx": idx, "records": req.records,
+        "data": req.data, "notes": req.notes, "trash_id": trash_id,
+    }
 
-    if req.data:
-        shutil.rmtree(
-            ArtifactStore(cfg.data_dir).episode_dir(course_id, idx), ignore_errors=True
-        )
-    if req.notes and cfg.render.export_dir:
-        folder = course_folder_name(course["title"], course_id)
-        base = Path(cfg.render.export_dir) / folder
-        fake = SimpleNamespace(idx=idx, title=ep["title"])
-        (base / note_basename(fake)).unlink(missing_ok=True)
-        shutil.rmtree(base / "assets" / ep["id"], ignore_errors=True)
-    return {"ok": True, "course_id": course_id, "idx": idx, "records": req.records, "data": req.data, "notes": req.notes}
+
+@app.get("/api/trash")
+def list_trash(limit: int = 100) -> dict:
+    from ..store.db import Database
+
+    cfg = _cfg()
+    db = Database(cfg.data_dir / "transnote.db")
+    try:
+        rows = db.list_trash(limit=limit)
+        items = [trash_payload(r) for r in rows]
+    finally:
+        db.close()
+    return {"items": items, "total": len(items), "bytes": sum(int(x["bytes"]) for x in items)}
+
+
+@app.post("/api/trash/{trash_id}/restore")
+def restore_trash(trash_id: int) -> dict:
+    import json
+
+    from ..store.db import Database
+
+    with _lock:
+        if _state["running"]:
+            raise HTTPException(409, "任务运行中，先停止任务再恢复回收站")
+    cfg = _cfg()
+    db = Database(cfg.data_dir / "transnote.db")
+    try:
+        row = db.get_trash(trash_id)
+        if row is None or row["restored_at"]:
+            raise HTTPException(404, "回收站条目不存在")
+        try:
+            records = json.loads(row["records_json"] or "{}")
+            files = json.loads(row["files_json"] or "[]")
+        except ValueError as e:
+            raise HTTPException(400, "回收站记录损坏") from e
+        if records.get("course"):
+            db.restore_course_records(records)
+        elif records.get("episode"):
+            course_id = records["episode"].get("course_id")
+            if not course_id or db.get_course(course_id) is None:
+                raise HTTPException(409, "合集记录已不存在，无法单独恢复该分集")
+            db.restore_episode_records(records)
+        skipped = restore_files(files)
+        db.mark_trash_restored(trash_id)
+        purge_trash_entry(cfg, db, row)
+    finally:
+        db.close()
+    return {"ok": True, "restored": True, "skipped": skipped}
+
+
+@app.delete("/api/trash/{trash_id}")
+def delete_trash(trash_id: int) -> dict:
+    from ..store.db import Database
+
+    cfg = _cfg()
+    db = Database(cfg.data_dir / "transnote.db")
+    try:
+        row = db.get_trash(trash_id)
+        if row is None:
+            raise HTTPException(404, "回收站条目不存在")
+        purge_trash_entry(cfg, db, row)
+    finally:
+        db.close()
+    return {"ok": True}
+
+
+class CleanupReq(BaseModel):
+    orphans: bool = False
+    uploads_days: int | None = None
+    trash_days: int | None = None
+
+
+@app.get("/api/data/usage")
+def api_data_usage() -> dict:
+    from ..store.db import Database
+
+    cfg = _cfg()
+    usage = data_usage(cfg)
+    db = Database(cfg.data_dir / "transnote.db")
+    try:
+        orphans = scan_orphans(cfg, db)
+    finally:
+        db.close()
+    usage["orphans"] = {
+        "count": len(orphans),
+        "bytes": sum(int(x["bytes"]) for x in orphans),
+        "items": orphans[:50],
+    }
+    return usage
+
+
+@app.post("/api/data/cleanup")
+def cleanup_data(req: CleanupReq) -> dict:
+    from ..store.db import Database
+
+    with _lock:
+        if _state["running"]:
+            raise HTTPException(409, "任务运行中，先停止任务再清理数据")
+    cfg = _cfg()
+    db = Database(cfg.data_dir / "transnote.db")
+    result = {"uploads_removed": 0, "uploads_bytes": 0, "trash_purged": 0, "orphans_moved": 0, "orphans_bytes": 0}
+    now = datetime.now(UTC)
+    try:
+        if req.uploads_days is not None:
+            cutoff = now - timedelta(days=max(0, req.uploads_days))
+            uploads = cfg.data_dir / "uploads"
+            if uploads.is_dir():
+                for path in uploads.iterdir():
+                    if not path.is_file():
+                        continue
+                    try:
+                        if datetime.fromtimestamp(path.stat().st_mtime, UTC) < cutoff:
+                            size = path.stat().st_size
+                            path.unlink(missing_ok=True)
+                            result["uploads_removed"] += 1
+                            result["uploads_bytes"] += size
+                    except OSError:
+                        pass
+        if req.trash_days is not None:
+            cutoff = (now - timedelta(days=max(0, req.trash_days))).strftime("%Y-%m-%dT%H:%M:%S")
+            for row in db.list_trash(limit=500, include_restored=True):
+                if str(row["created_at"]) < cutoff:
+                    purge_trash_entry(cfg, db, row)
+                    result["trash_purged"] += 1
+        if req.orphans:
+            orphans = scan_orphans(cfg, db)
+            if orphans:
+                trash_dir = new_trash_dir(cfg, "orphans")
+                files: list[dict] = []
+                for item in orphans:
+                    src = Path(item["path"])
+                    try:
+                        if cfg.render.export_dir and src.is_relative_to(Path(cfg.render.export_dir)):
+                            rel = Path("notes") / src.relative_to(Path(cfg.render.export_dir))
+                        elif src.is_relative_to(cfg.data_dir):
+                            rel = Path("data") / src.relative_to(cfg.data_dir)
+                        else:
+                            rel = Path("other") / src.name
+                    except ValueError:
+                        rel = Path("other") / src.name
+                    moved = move_to_trash(src, trash_dir, str(rel))
+                    if moved:
+                        files.append(moved)
+                        result["orphans_moved"] += 1
+                        result["orphans_bytes"] += int(item["bytes"])
+                if files:
+                    db.add_trash(
+                        kind="orphans", title="孤儿产物清理",
+                        trash_dir=str(trash_dir), records={}, files=files,
+                    )
+    finally:
+        db.close()
+    return {"ok": True, **result}
 
 
 @app.get("/api/running")
@@ -1290,12 +1753,20 @@ def grab(req: GrabReq) -> dict:
             _log(f"完成 {report.done}/{len(report.results)}")
         for r in report.failed:
             _log(f"✗ P{r.idx} {r.error}")
+        return report
 
+    run_meta = {
+        "kind": "grab",
+        "source_url": req.url,
+        "quality": cfg_final.quality.profile,
+        "course_profile": req.course_profile,
+        "config": req.model_dump(),
+    }
     try:
-        _start(req.url, job, cfg_final)
+        run_id = _start(req.url, job, cfg_final, run_meta=run_meta)
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
-    return {"ok": True}
+    return {"ok": True, "run_id": run_id}
 
 
 @app.post("/api/cancel")
@@ -1312,22 +1783,18 @@ def cancel() -> dict:
 class RetryReq(BaseModel):
     course_id: str
     idxs: list[int] | None = None   # 指定要重跑的单集；None = 全部失败项
-    course_profile: str = "auto"
+    config: dict | None = None      # 上次任务的选项；不传则用当前配置
+    course_profile: str | None = None
     glossary_mode: str | None = None
 
 
 @app.post("/api/retry")
 def retry(req: RetryReq) -> dict:
-    if req.course_profile not in {"auto", "programming", "math", "language", "general", "none"}:
+    if req.course_profile and req.course_profile not in {"auto", "programming", "math", "language", "general", "none"}:
         raise HTTPException(400, "course_profile 只能是 auto/programming/math/language/general/none")
     if req.glossary_mode and req.glossary_mode not in {"off", "title", "subtitle", "title+subtitle"}:
         raise HTTPException(400, "glossary_mode 只能是 off/title/subtitle/title+subtitle")
     cfg = _cfg()
-    if req.glossary_mode:
-        data = cfg.model_dump()
-        data["base_dir"] = str(cfg.base_dir)
-        data["asr"] = {**data["asr"], "glossary_mode": req.glossary_mode}
-        cfg = Config(**data)
     rows = course_status(cfg)
     row = next((r for r in rows if r["course_id"] == req.course_id), None)
     if row is None:
@@ -1344,19 +1811,50 @@ def retry(req: RetryReq) -> dict:
         idxs = sorted(failed)
     url = row["source_url"]
 
-    def job() -> None:
+    # 重试默认沿用上次任务的选项；显式传入的 profile/glossary 仍然优先。
+    saved = dict(req.config or {})
+    saved.pop("url", None)
+    saved["url"] = url
+    saved["p"] = None
+    saved["all_pages"] = False
+    saved["limit"] = None
+    saved["from_stage"] = None
+    saved["subtitle_file"] = None
+    saved["force"] = False
+    if req.course_profile:
+        saved["course_profile"] = req.course_profile
+    if req.glossary_mode:
+        saved["glossary_mode"] = req.glossary_mode
+    allowed = set(GrabReq.model_fields)
+    saved = {k: v for k, v in saved.items() if k in allowed}
+    try:
+        gr = GrabReq(**saved)
+    except Exception as e:
+        raise HTTPException(400, f"重试配置无效：{e}") from e
+    cfg = _cfg_with_overrides(cfg, gr)
+    course_profile = gr.course_profile
+
+    def job():
         _log(f"重试 {len(idxs)} 个分集：{idxs}")
-        run_course(
-            cfg, url, only=idxs, course_profile=req.course_profile,
+        report = run_course(
+            cfg, url, only=idxs, course_profile=course_profile,
             should_stop=_cancel.is_set,
             on_event=_event, log=_log, progress=_progress,
         )
+        return report
 
+    run_meta = {
+        "kind": "retry",
+        "source_url": url,
+        "quality": cfg.quality.profile,
+        "course_profile": course_profile,
+        "config": gr.model_dump(),
+    }
     try:
-        _start("重试", job, cfg)
+        run_id = _start("重试", job, cfg, run_meta=run_meta)
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
-    return {"ok": True, "count": len(idxs)}
+    return {"ok": True, "count": len(idxs), "run_id": run_id}
 
 
 @app.get("/api/peek")

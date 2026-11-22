@@ -304,6 +304,7 @@
 
 .episodes-table .title-main a { color: var(--text); }
 .episodes-table .title-main a:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+.ep-pick-check { width: 15px; height: 15px; margin-right: 4px; vertical-align: middle; accent-color: var(--ink); }
 
 @media (max-width: 760px) {
   .detail-head { flex-direction: column; gap: 16px; }

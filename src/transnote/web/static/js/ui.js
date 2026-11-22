@@ -25,8 +25,12 @@ export function fmtMs(ms) {
 
 export function fmtWhen(iso) {
   if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16).replace('T', ' ');
+  const raw = String(iso);
+  // 数据库时间统一写 UTC，但不带 Z；直接 new Date() 会被当成本地时间，
+  // 在 UTC+8 上所有“最近处理/任务历史”都会凭空早 8 小时。
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : `${raw}Z`;
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return raw.slice(0, 16).replace('T', ' ');
   const now = Date.now();
   const diff = (now - d.getTime()) / 1000;
   if (diff >= 0 && diff < 60) return '刚刚';
@@ -113,7 +117,7 @@ export function openDeleteScope({
   dataLabel = '删除中间产物',
   dataHint = 'data/ 下对应的字幕、转写、截图与笔记',
   notesLabel = '删除导出成品',
-  notesHint = 'notes/ 下对应的 Markdown、assets 与目录；删除后不可恢复',
+  notesHint = 'notes/ 下对应的 Markdown、assets 与目录；删除会先进入回收站，可在设置 → 数据中恢复',
   confirmText = '删除',
   onConfirm,
 }) {

@@ -77,4 +77,47 @@ CREATE TABLE IF NOT EXISTS metrics (
   updated_at TEXT NOT NULL
 );
 
+-- 任务历史：一次「开始处理 / 继续处理 / 重试 / 单集重跑」一行。
+-- config_json 保存本次请求的选项（不含密钥），用于按原配置重跑。
+CREATE TABLE IF NOT EXISTS runs (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  course_id      TEXT NOT NULL DEFAULT '',
+  source_url     TEXT NOT NULL DEFAULT '',
+  title          TEXT NOT NULL DEFAULT '',
+  kind           TEXT NOT NULL DEFAULT 'grab',
+  status         TEXT NOT NULL DEFAULT 'running',
+  quality        TEXT NOT NULL DEFAULT '',
+  course_profile TEXT NOT NULL DEFAULT '',
+  config_json    TEXT NOT NULL DEFAULT '{}',
+  total          INTEGER NOT NULL DEFAULT 0,
+  done           INTEGER NOT NULL DEFAULT 0,
+  failed         INTEGER NOT NULL DEFAULT 0,
+  error          TEXT,
+  log_path       TEXT,
+  created_at     TEXT NOT NULL,
+  finished_at    TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_runs_course ON runs(course_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_runs_created ON runs(created_at DESC);
+
+-- 删除回收站：记录被删掉的行、移走的文件，以及删除前的整库备份。
+-- 恢复时优先回插 records_json；备份用于人工兜底。
+CREATE TABLE IF NOT EXISTS trash (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind         TEXT NOT NULL,
+  course_id    TEXT NOT NULL DEFAULT '',
+  episode_idx  INTEGER,
+  title        TEXT NOT NULL DEFAULT '',
+  trash_dir    TEXT NOT NULL,
+  records_json TEXT NOT NULL DEFAULT '{}',
+  files_json   TEXT NOT NULL DEFAULT '[]',
+  backup_path  TEXT,
+  created_at   TEXT NOT NULL,
+  expires_at   TEXT,
+  restored_at  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_trash_created ON trash(created_at DESC);
+
 INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', '1');

@@ -1,15 +1,15 @@
-import { api } from './api.js?v=20261121-rc15';
-import { route, startRouter } from './router.js?v=20261121-rc15';
-import { cycleTheme, applyTheme, getTheme, cycleAccent, accentLabel, applyAccent, setTheme } from './theme.js?v=20261121-rc15';
-import { toast } from './ui.js?v=20261121-rc15';
-import overview from './pages/overview.js?v=20261121-rc15';
-import newTask from './pages/new-task.js?v=20261121-rc15';
-import runs from './pages/runs.js?v=20261121-rc15';
-import courses from './pages/courses.js?v=20261121-rc15';
-import courseDetail from './pages/course.js?v=20261121-rc15';
-import reader from './pages/reader.js?v=20261121-rc15';
-import settings from './pages/settings.js?v=20261121-rc15';
-import about from './pages/about.js?v=20261121-rc15';
+import { api } from './api.js?v=20261121-rc19';
+import { route, startRouter, navigate } from './router.js?v=20261121-rc19';
+import { cycleTheme, applyTheme, getTheme, cycleAccent, accentLabel, applyAccent, setTheme } from './theme.js?v=20261121-rc19';
+import { toast, esc } from './ui.js?v=20261121-rc19';
+import overview from './pages/overview.js?v=20261121-rc19';
+import newTask from './pages/new-task.js?v=20261121-rc19';
+import runs from './pages/runs.js?v=20261121-rc19';
+import courses from './pages/courses.js?v=20261121-rc19';
+import courseDetail from './pages/course.js?v=20261121-rc19';
+import reader from './pages/reader.js?v=20261121-rc19';
+import settings from './pages/settings.js?v=20261121-rc19';
+import about from './pages/about.js?v=20261121-rc19';
 
 route('/', overview);
 route('/new', newTask);
@@ -185,9 +185,119 @@ async function refreshSidebar() {
   }
 }
 
+function setupSearch() {
+  const button = document.getElementById('search-btn');
+  const root = document.getElementById('modal-root');
+  if (!button || !root) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'command-backdrop';
+  wrap.hidden = true;
+  wrap.innerHTML = `<div class="command-panel" role="dialog" aria-modal="true" aria-label="搜索">
+    <input class="command-input" id="command-input" placeholder="搜索课程、分集或笔记内容…" autocomplete="off" spellcheck="false">
+    <div class="command-results" id="command-results"></div>
+  </div>`;
+  root.appendChild(wrap);
+  const input = wrap.querySelector('#command-input');
+  const box = wrap.querySelector('#command-results');
+  let items = [];
+  let active = -1;
+  let timer = null;
+  let seq = 0;
+
+  function close() {
+    wrap.hidden = true;
+    input.value = '';
+    items = [];
+    active = -1;
+    box.innerHTML = '';
+  }
+
+  function open() {
+    wrap.hidden = false;
+    input.value = '';
+    items = [];
+    active = -1;
+    box.innerHTML = '<div class="command-empty">输入关键词开始搜索</div>';
+    input.focus();
+  }
+
+  function render() {
+    if (!items.length) {
+      box.innerHTML = '<div class="command-empty">没有匹配结果</div>';
+      return;
+    }
+    box.innerHTML = items.map((x, i) => `<button class="command-item ${i === active ? 'active' : ''}" data-index="${i}">
+      <span class="title">${esc(x.title)}</span>
+      <span class="meta">${esc([x.type === 'course' ? '课程' : '分集', x.subtitle, x.snippet].filter(Boolean).join(' · '))}</span>
+    </button>`).join('');
+    box.querySelectorAll('.command-item').forEach((el) => {
+      el.onclick = () => {
+        const item = items[Number(el.dataset.index)];
+        if (item) navigate(item.href);
+        close();
+      };
+    });
+  }
+
+  async function query() {
+    const q = input.value.trim();
+    const current = ++seq;
+    if (!q) {
+      items = [];
+      active = -1;
+      box.innerHTML = '<div class="command-empty">输入关键词开始搜索</div>';
+      return;
+    }
+    try {
+      const data = await api.get(`/api/search?q=${encodeURIComponent(q)}&limit=20`);
+      if (current !== seq) return;
+      items = data.items || [];
+      active = items.length ? 0 : -1;
+      render();
+    } catch (e) {
+      if (current !== seq) return;
+      box.innerHTML = `<div class="command-empty">${esc(e.message)}</div>`;
+    }
+  }
+
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(query, 180);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!items.length) return;
+      const delta = e.key === 'ArrowDown' ? 1 : -1;
+      active = (active + delta + items.length) % items.length;
+      render();
+      box.querySelector('.command-item.active')?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && items[active]) {
+      e.preventDefault();
+      navigate(items[active].href);
+      close();
+    }
+  });
+  wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) close(); });
+  button.addEventListener('click', open);
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (wrap.hidden) open(); else close();
+    } else if (e.key === 'Escape' && !wrap.hidden) {
+      close();
+    }
+  });
+  document.addEventListener('tn:route', close);
+}
+
 function boot() {
   setupTheme();
   setupHeaderMenu();
+  setupSearch();
   syncNavBadgeWidth();
   markNav(location.pathname);
   document.addEventListener('tn:route', () => markNav(location.pathname));

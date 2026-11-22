@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261121-rc15';
-import { esc } from '../ui.js?v=20261121-rc15';
+import { api } from '../api.js?v=20261121-rc19';
+import { esc } from '../ui.js?v=20261121-rc19';
 
 export default async function about() {
   const page = document.getElementById('page');
@@ -27,7 +27,7 @@ export default async function about() {
         <div class="summary-row"><span>运行手册</span><b>docs/08-runbook.md</b></div>
         <div class="summary-row"><span>交接清单</span><b>docs/09-handover.md</b></div>
       </div></div>
-      <div class="card"><div class="card-head"><h3>提示</h3></div><div class="card-body"><div class="mini">这个服务只监听本机，没有多用户鉴权。不要把它暴露到公网；删除操作不可恢复，请先确认范围。</div></div></div>
+      <div class="card"><div class="card-head"><h3>提示</h3></div><div class="card-body"><div class="mini">这个服务只监听本机，没有多用户鉴权。不要把它暴露到公网；删除操作会先进入回收站（默认保留 30 天），清理前请确认范围。</div></div></div>
     </div>`;
   return { title: '诊断', crumb: [] };
 }

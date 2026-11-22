@@ -104,14 +104,28 @@ def _read_wav(path: Path):
         with wave.open(str(path), "rb") as w:
             if w.getnchannels() != 1 or w.getsampwidth() != 2 or w.getframerate() != _SAMPLE_RATE:
                 return None
-            frames = w.readframes(w.getnframes())
+            total = w.getnframes()
+            if total <= 0:
+                return None
+            # 预分配 float32 后按块读取：避免"整段 bytes + 整段 float32"两份
+            # 同时驻留（83 分钟约多占 160MB，jobs=2 时很可观）。
+            out = np.empty(total, dtype=np.float32)
+            pos = 0
+            while pos < total:
+                frames = w.readframes(min(65536, total - pos))
+                if not frames:
+                    break
+                chunk = np.frombuffer(frames, dtype=np.int16)
+                end = pos + len(chunk)
+                out[pos:end] = chunk.astype(np.float32) / 32768.0
+                pos = end
+            if pos == 0:
+                return None
+            return out[:pos] if pos < total else out
     except (wave.Error, OSError, EOFError):
         # EOFError：文件为空或被截断（抽取中途被杀）。这种情况必须回退给
         # faster-whisper 自己判断，而不是把 EOFError 抛给上层当成内部错误。
         return None
-    if not frames:
-        return None
-    return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
 
 
 def _set_hf_endpoint(url: str | None) -> None:

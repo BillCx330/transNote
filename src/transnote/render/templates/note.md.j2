@@ -2,15 +2,21 @@
 title: "{{ episode.title }}"
 source: "{{ episode.page_url }}"
 course: "{{ course.title }}"
+course_id: "{{ course.id }}"
 up: "{{ course.up_name }}"
 duration: "{{ duration_h }}"
 subtitle_source: "{{ doc.source }}"
 coverage: {{ "%.3f"|format(doc.coverage) }}
+subtitle_coverage: {{ "%.3f"|format(doc.coverage) }}
 summary_mode: "{{ summary.mode }}"
 summary_model: "{{ summary.model or '-' }}"
 note_title: "{{ summary.note_title }}"
 content_type: "{{ summary.content_type }}"
+tags: [transnote, {{ summary.content_type }}]
 heading_count: {{ total_bullets }}
+quality_score: {{ summary.usage.get('quality_score', 0) }}
+review_rounds: {{ summary.usage.get('review_rounds', 0) }}
+fabrication_issues: {{ (summary.usage.get('review', {}).get('final_issues', []) | selectattr('type', 'equalto', '编造') | list | length) }}
 generated_at: "{{ generated_at }}"
 ---
 

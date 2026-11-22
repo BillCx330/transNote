@@ -152,7 +152,7 @@ PLAN_PROMPT = """你在为一段课堂录像设计笔记结构。
 
 课程：{course}
 本讲：{episode}
-
+{profile_block}
 转写（每句前有编号，仅用于定位）：
 {lines}
 
@@ -317,6 +317,7 @@ REVIEW_PROMPT = """你在审校一份课程笔记。请对照原始转写逐项�
 - 80 分以上、且没有任何「编造」类问题，才能给 pass
 - 只要给了 revise，revised 就必须是**完整全文**，不是片段或修改说明
 - 修改时优先补足被压缩的延伸讲解，其次删重复和废话
+- 如果存在「编造」问题，revised 必须优先修正这些句子；改完逐条对照原文复核，避免引入新的数字、API 或行为错误
 """
 
 
@@ -445,10 +446,19 @@ def _headings(md: str) -> list[str]:
     ]
 
 
-def plan_note(client, course: str, episode: str, segs: list[Segment]) -> NotePlan:
+def plan_note(client, course: str, episode: str, segs: list[Segment], *, profile_hint: str = "") -> NotePlan:
+    profile_block = ""
+    if profile_hint:
+        profile_block = (
+            f"课程级类型预设（自动识别或用户手选，仅作参考；"
+            f"若与本讲实际内容不符，以实际内容为准）：{profile_hint}\n"
+        )
     data = client.chat_json(
         SYSTEM,
-        PLAN_PROMPT.format(course=course, episode=episode, lines=_fmt(segs)),
+        PLAN_PROMPT.format(
+            course=course, episode=episode, lines=_fmt(segs),
+            profile_block=profile_block,
+        ),
         max_tokens=6000,
     )
     plan = NotePlan.from_dict(data)
@@ -653,6 +663,7 @@ def refine(
     hints: list[str] | None = None,
     log=None,
     issues_out: list[dict] | None = None,
+    final_issues_out: list[dict] | None = None,
     emoji_check: str = EMOJI_ON_CHECK,
     math_check: str = "",
 ) -> tuple[str, int, int]:
@@ -673,9 +684,18 @@ def refine(
     score_prev = -1
     prev_count = -1
     best_draft, best_score = draft, -1
+    # (是否有编造, -分数, 问题数)：编造优先于分数，其次才是高分/少问题。
+    best_rank: tuple[int, int, int] = (2, 0, 0)
+    best_issues: list[dict] = []
+    best_round = 0
+    current_issues: list[dict] = []
+    current_round = 0
     carry: list[dict] = []
     rounds = 0
-    for i in range(1, max_rounds + 1):
+    limit = max(0, max_rounds)
+    i = 0
+    while i < limit:
+        i += 1
         rounds = i
         try:
             res = review_once(
@@ -693,11 +713,14 @@ def refine(
 
         cur = res["score"]
         issues = res["issues"]
+        current_issues = [dict(x) for x in issues if isinstance(x, dict)][:20]
+        current_round = i
         if issues_out is not None:
             issues_out.extend(
                 [{**x, "round": i} for x in issues if isinstance(x, dict)][:20]
             )
         kinds = {str(x.get("type") or "") for x in issues if isinstance(x, dict)}
+        fabricated = "编造" in kinds
         first = next((x for x in issues if isinstance(x, dict)), {})
         detail = str(first.get("detail") or "").strip()
         if len(detail) > 500:
@@ -708,31 +731,44 @@ def refine(
             + (f"；首要：{detail}" if detail else "")
         )
 
-        # 这一轮评审描述的就是当前稿，先按它记账
+        # 这一轮评审描述的就是当前稿，按"编造优先，其次分数/问题数"记账
+        rank = (0 if not fabricated else 1, -cur, len(issues))
         score = cur
-        if cur > best_score:
-            best_score, best_draft = cur, draft
+        if rank < best_rank:
+            best_rank, best_score, best_draft = rank, cur, draft
+            best_issues, best_round = current_issues, i
 
         # 只用"分数 + issue 类型"决策，不看 verdict：
         # 实测模型常年给 88 分却说 revise，按 verdict 走会白烧一轮。
-        if cur >= threshold and "编造" not in kinds:
+        if cur >= threshold and not fabricated:
             break
+
+        # 有编造时额外给一轮定向修复；最多比档位多一轮，封顶 4 轮。
+        if fabricated and limit < min(4, max_rounds + 1):
+            limit = min(4, max_rounds + 1)
+            _say(f"  发现编造，追加一轮定向修复（{i}/{limit}）")
+
         if not res["revised"] or not _usable_revision(draft, res["revised"]):
             _say("  修改稿不可用（疑似截断），保留当前稿")
             break
 
-        # 边际收益递减：改完分数没涨，再改一轮大概率还是这样，白花一次调用。
-        # 这里**不采纳**这一轮的修改稿（draft 保持上一轮的结果），但分数仍然是
-        # `cur`——cur 评审的正是手上这份稿子，回退成 score_prev 会让落库分数
-        # 与正文差一轮（score_prev 描述的是更早的那份）。
-        # 刚采纳的修改稿明显更差：回滚到评分最高的那一稿。
-        # 实跑遇到过 79 → 62 还照样落盘的情况，越改越差比不改更糟。
-        if best_score >= 0 and cur < best_score - 2 and cur < score_prev:
-            _say(f"  修改后分数下降（{score_prev} → {cur}），回滚到 {best_score} 分那一稿")
-            draft, score = best_draft, best_score
+        # 最后一轮不再采纳未经复审的修改稿：否则落库分数描述的是上一稿。
+        if i >= limit:
             break
 
-        if score_prev >= 0 and cur <= score_prev + 1:
+        # 当前稿出现编造、而手里已有无编造的高分稿：不要用有编造的稿覆盖它。
+        if fabricated and best_rank[0] == 0:
+            _say("  当前稿存在编造，回滚到无编造的最高分稿")
+            break
+
+        # 非编造的明显退步：回滚到最高分稿，省一轮调用。
+        if best_score >= 0 and not fabricated and cur < best_score - 2 and cur < score_prev:
+            _say(f"  修改后分数下降（{score_prev} → {cur}），回滚到 {best_score} 分那一稿")
+            break
+
+        if fabricated and i < limit:
+            _say("仍有编造，继续定向修复")
+        elif score_prev >= 0 and cur <= score_prev + 1:
             # 分数不动时，问题数也没减少，才真的没救了；
             # 问题从 5 条降到 2 条但分数没动，说明修改在收敛，值得再来一轮。
             if prev_count >= 0 and len(issues) >= prev_count:
@@ -745,7 +781,13 @@ def refine(
         draft = res["revised"]
 
     # 兜底：最高分不是最后一稿时，返回最高分那稿（分数与正文必须对得上）
-    if best_score > score:
+    chosen_best = best_score >= 0 and (best_draft != draft or best_score != score)
+    if final_issues_out is not None:
+        chosen_issues = best_issues if chosen_best else current_issues
+        chosen_round = best_round if chosen_best else current_round
+        final_issues_out.clear()
+        final_issues_out.extend({**x, "round": chosen_round} for x in chosen_issues)
+    if chosen_best:
         return best_draft, best_score, rounds
     return draft, score, rounds
 
@@ -764,6 +806,7 @@ def author_note(
     grab=None,
     write_tools: bool = True,
     emoji: bool = True,
+    course_profile: str = "",
     log=None,
     on_progress=None,
 ) -> NoteSummary:
@@ -779,7 +822,7 @@ def author_note(
     if total_chars <= max_chars:
         if on_progress:
             on_progress(0.15, "规划结构")
-        plan = plan_note(client, course, episode, usable)
+        plan = plan_note(client, course, episode, usable, profile_hint=course_profile)
         _say(f"  规划：{TYPE_LABEL.get(plan.content_type, plan.content_type)}，{len(plan.sections)} 个知识点")
 
         if on_progress:
@@ -797,7 +840,7 @@ def author_note(
         _say(f"  转写较长（{total_chars} 字），分 {len(units)} 段撰写")
         if on_progress:
             on_progress(0.1, "规划结构")
-        plan = plan_note(client, course, episode, _sample_for_plan(usable, max_chars))
+        plan = plan_note(client, course, episode, _sample_for_plan(usable, max_chars), profile_hint=course_profile)
         parts = []
         written: list[str] = []
         # 分段撰写时，每一段都看不到别的段：read_transcript 让模型能回看全文
@@ -837,6 +880,7 @@ def author_note(
 
     score, rounds = 0, 0
     review_issues: list[dict] = []
+    final_review_issues: list[dict] = []
     if max_review_rounds > 0 and draft.strip():
         if on_progress:
             on_progress(0.86, "审校")
@@ -844,6 +888,7 @@ def author_note(
             client, draft, usable,
             max_rounds=max_review_rounds, threshold=quality_threshold,
             hints=quality.missing_sections, log=log, issues_out=review_issues,
+            final_issues_out=final_review_issues,
             emoji_check=emoji_check, math_check=math_check,
         )
 
@@ -871,7 +916,7 @@ def author_note(
             "quality_score": score,
             "review_rounds": rounds,
             "quality": quality.to_dict(),
-            "review": {"issues": review_issues[:40]},
+            "review": {"issues": review_issues[:40], "final_issues": final_review_issues[:20]},
             "write_tools": sorted(set(tools.used)) if tools else [],
         },
     )

@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import threading
 import time
+import wave
 from pathlib import Path
 
 import numpy as np
 
-from transnote.asr.faster_whisper import FasterWhisperEngine
+from transnote.asr.faster_whisper import FasterWhisperEngine, _read_wav
 
 
 class _Seg:
@@ -155,3 +156,18 @@ def test_resume_still_offsets_when_audio_is_decodable(monkeypatch, tmp_path: Pat
     assert seen["len"] == 16000 * 30        # 只把后半段交给模型
     assert seen["total"] == 30_000
     assert chunks[0].start_ms == 30_000     # 输出时间戳补回偏移
+
+def test_read_wav_chunked_matches_pcm(tmp_path: Path) -> None:
+    """分块解码不能改样本；同时覆盖 16k/mono/s16le 的快速路径。"""
+    pcm = (np.linspace(-1, 1, 16_000, dtype=np.float32) * 32767).astype(np.int16)
+    path = tmp_path / "a.wav"
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16_000)
+        w.writeframes(pcm.tobytes())
+
+    arr = _read_wav(path)
+    assert arr is not None
+    assert arr.shape == (16_000,)
+    assert np.allclose(arr, pcm.astype(np.float32) / 32768.0)

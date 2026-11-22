@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc15';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc15';
-import { navigate } from '../router.js?v=20261121-rc15';
+import { api } from '../api.js?v=20261121-rc19';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc19';
+import { navigate } from '../router.js?v=20261121-rc19';
 
 const state = {
   step: 1,
@@ -221,7 +221,7 @@ export default async function newTask() {
           <div class="step-panel ${step===3?'active':''}">
             <div class="form-grid">
               <label class="field"><span>质量档位</span><select class="select" id="nt-quality">${(meta.tiers||[]).map(t=>`<option value="${esc(t.key)}" ${state.quality===t.key?'selected':''}>${esc(t.label)}</option>`).join('')}</select><span class="hint">${esc(tierFor(meta).tagline || '')}</span></label>
-              <label class="field"><span>课程类型</span><select class="select" id="nt-profile"><option value="auto" ${state.profile==='auto'?'selected':''}>自动识别</option>${(meta.course_profiles||[]).map(p=>`<option value="${esc(p.key)}" ${state.profile===p.key?'selected':''}>${esc(p.label)}</option>`).join('')}<option value="none" ${state.profile==='none'?'selected':''}>不套预设</option></select></label>
+              <label class="field"><span>课程类型</span><select class="select" id="nt-profile"><option value="auto" ${state.profile==='auto'?'selected':''}>自动识别</option>${(meta.course_profiles||[]).map(p=>`<option value="${esc(p.key)}" ${state.profile===p.key?'selected':''}>${esc(p.label)}</option>`).join('')}<option value="none" ${state.profile==='none'?'selected':''}>不套预设</option></select><span class="hint">只影响转写模型、术语表和推理强度；笔记结构由内容自动判断。</span></label>
               <label class="field"><span>模型供应商</span><select class="select" id="nt-preset">${(meta.llm_presets||[]).map(p=>`<option value="${esc(p.key)}" ${state.preset===p.key?'selected':''}>${esc(p.label||p.key)}</option>`).join('')}</select></label>
               <label class="field"><span>模型</span><select class="select" id="nt-model"><option value="">供应商默认</option>${models.map(m=>`<option value="${esc(m.id)}" ${state.model===m.id?'selected':''}>${esc(m.name||m.id)}</option>`).join('')}</select></label>
               <label class="field"><span>自动术语表</span><select class="select" id="nt-glossary">${[['title+subtitle','标题 + 字幕'],['title','只用标题'],['subtitle','只用字幕'],['off','不用']].map(([k,l])=>`<option value="${k}" ${state.glossaryMode===k?'selected':''}>${l}</option>`).join('')}</select></label>

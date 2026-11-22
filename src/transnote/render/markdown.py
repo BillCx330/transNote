@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+import hashlib
 from typing import Callable
 from datetime import datetime
 from pathlib import Path
@@ -57,10 +58,54 @@ def note_basename(episode: Episode) -> str:
     return f"{episode.idx:03d}-{name}.md"
 
 
-def course_folder_name(course_title: str, fallback: str) -> str:
-    """notes/ 下的课程目录名。导出、目录、docx 必须共用，否则会各写各的。"""
+def _course_folder_stem(course_title: str, fallback: str) -> str:
     head = re.split(r"[，,、：:；;|｜]", course_title)[0].strip()
     return _BAD_FS.sub("_", head).strip(" .")[:30] or fallback
+
+
+def legacy_course_folder_name(course_title: str, fallback: str) -> str:
+    """2026-11-22 之前的目录名；只用于迁移，不要再用于新产物。"""
+    return _course_folder_stem(course_title, fallback)
+
+
+def course_folder_name(course_title: str, fallback: str) -> str:
+    """notes/ 下的课程目录名。导出、目录、docx 必须共用，否则会各写各的。
+
+    末尾带 fallback 的短 hash：两门课标题前 30 字相同也不会共用目录。
+    """
+    stem = _course_folder_stem(course_title, fallback)[:30]
+    suffix = hashlib.sha1((fallback or "").encode("utf-8")).hexdigest()[:8]
+    return f"{stem}-{suffix}"
+
+
+def migrate_note_folders(cfg: Config) -> list[str]:
+    """把旧的无 hash notes/ 和 docx 目录迁移到新目录名；幂等。"""
+    if not cfg.render.export_dir:
+        return []
+    from ..store.db import Database
+
+    db = Database(cfg.data_dir / "transnote.db")
+    try:
+        courses = db.list_courses()
+    finally:
+        db.close()
+    moved: list[str] = []
+    base = Path(cfg.render.export_dir)
+    exports = cfg.data_dir / "exports"
+    for c in courses:
+        old = legacy_course_folder_name(c["title"], c["id"])
+        new = course_folder_name(c["title"], c["id"])
+        if old == new:
+            continue
+        old_dir, new_dir = base / old, base / new
+        if old_dir.is_dir() and not new_dir.exists():
+            old_dir.rename(new_dir)
+            moved.append(f"{old} -> {new}")
+        old_docx, new_docx = exports / f"{old}.docx", exports / f"{new}.docx"
+        if old_docx.is_file() and not new_docx.exists():
+            old_docx.rename(new_docx)
+            moved.append(f"{old}.docx -> {new}.docx")
+    return moved
 
 
 def export_note(

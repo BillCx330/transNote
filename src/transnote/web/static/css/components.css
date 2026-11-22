@@ -452,6 +452,54 @@ table.data input[type="checkbox"] { width: 15px; height: 15px; accent-color: var
 .modal-close { border: 0; background: transparent; color: var(--text-3); width: 30px; height: 30px; border-radius: 6px; font-size: 18px; }
 .modal-close:hover { background: var(--surface-2); color: var(--text); }
 @keyframes modal-in { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: none; } }
+
+.command-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 12vh 16px 24px;
+  background: rgba(20, 20, 18, .38);
+}
+.command-backdrop[hidden] { display: none; }
+.command-panel {
+  width: min(640px, 100%);
+  overflow: hidden;
+  border: 1px solid var(--stroke-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-8);
+  animation: modal-in var(--dur-2) var(--ease);
+}
+.command-input {
+  width: 100%;
+  padding: 16px 18px;
+  border: 0;
+  border-bottom: 1px solid var(--stroke);
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+}
+.command-input::placeholder { color: var(--text-3); }
+.command-results { max-height: min(430px, 60vh); overflow: auto; padding: 6px; }
+.command-item {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.command-item:hover, .command-item.active { background: var(--surface-hover); }
+.command-item .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.command-item .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-3); }
+.command-empty { padding: 18px 12px; color: var(--text-3); font-size: 12px; }
 .modal-foot .btn.danger {
   border-color: var(--danger);
   background: var(--danger);

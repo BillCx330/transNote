@@ -64,6 +64,12 @@ def summarize(
     grab=None,
 ) -> NoteSummary:
     """`visual` 是从视频截图提取的文字（有的话）。写正文时会用它纠正听错的产品名/公式。"""
+    profile_label = {
+        "programming": "编程",
+        "math": "数学",
+        "language": "语言",
+        "general": "通识",
+    }.get(cfg.course_profile, "")
     def _say(msg: str) -> None:
         if log:
             log(msg)
@@ -91,6 +97,7 @@ def summarize(
             grab=grab,
             write_tools=cfg.llm.write_tools,
             emoji=cfg.render.emoji_headings,
+            course_profile=profile_label,
             log=log,
             on_progress=on_progress,
         )

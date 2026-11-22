@@ -118,3 +118,8 @@ llm:
         Config.load(p)
     assert "nope" in str(exc.value)
     assert "opencode" in str(exc.value)
+
+def test_funasr_provider_is_rejected_early(tmp_path: Path) -> None:
+    p = _write(tmp_path, "asr: {provider: funasr}\n")
+    with pytest.raises(Exception, match="FunASR"):
+        Config.load(p)

@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261121-rc15';
-import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText, confirmDialog, openDeleteScope } from '../ui.js?v=20261121-rc15';
+import { api } from '../api.js?v=20261121-rc19';
+import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText, confirmDialog, openDeleteScope } from '../ui.js?v=20261121-rc19';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -19,11 +19,14 @@ export default async function runs() {
   let tick = 0;
   let cachedStatus = null;
   let refreshSeq = 0;
+  let historyKey = '';
 
   page.innerHTML = `<div class="page-head"><div><h1>任务</h1><div class="sub">当前任务进度、阶段日志与失败重试。</div></div></div>
-    <div class="run-grid"><div class="stack" id="run-left"></div><div class="stack" id="run-right"></div></div>`;
+    <div class="run-grid"><div class="stack" id="run-left"></div><div class="stack" id="run-right"></div></div>
+    <div id="run-history" style="margin-top:24px"></div>`;
   const left = page.querySelector('#run-left');
   const right = page.querySelector('#run-right');
+  const historyBox = page.querySelector('#run-history');
 
   function atBottom(box) {
     return box.scrollHeight - box.scrollTop - box.clientHeight < 40;
@@ -190,7 +193,9 @@ export default async function runs() {
     right.querySelectorAll('[data-retry]').forEach((b) => {
       b.onclick = async () => {
         const [cid, idx] = b.dataset.retry.split(':');
-        try { await api.post('/api/retry', { course_id: cid, idxs: [Number(idx)] }); toast('已提交重试'); } catch (e) { toast(e.message, 'error'); }
+        let config = null;
+        try { config = (await api.get(`/api/courses/${encodeURIComponent(cid)}`)).last_run?.config || null; } catch {}
+        try { await api.post('/api/retry', { course_id: cid, idxs: [Number(idx)], config }); toast('已提交重试'); } catch (e) { toast(e.message, 'error'); }
       };
     });
     right.querySelectorAll('[data-delete-fail]').forEach((b) => {
@@ -198,7 +203,7 @@ export default async function runs() {
         const [cid, idx] = b.dataset.deleteFail.split(':');
         const scope = await openDeleteScope({
           title: `删除失败项 P${idx}？`,
-          intro: '默认只移除该集记录；中间产物和导出成品可选，删除后不可恢复。',
+          intro: '默认只移除该集记录；中间产物和导出成品可选，删除会先进入回收站，可在设置 → 数据中恢复。',
           recordsHint: '单集状态、任务与产物索引',
           dataHint: '该集的字幕、转写、截图与 note.md',
           notesHint: 'notes/ 中对应的 Markdown 与 assets',
@@ -210,6 +215,31 @@ export default async function runs() {
         await refresh();
       };
     });
+  }
+
+  async function loadHistory() {
+    if (!historyBox) return;
+    let data;
+    try { data = await api.get('/api/runs?limit=20'); } catch { return; }
+    const runs = data.items || [];
+    const key = runs.map((r) => `${r.id}:${r.status}:${r.done}:${r.total}:${r.failed}:${r.title}`).join('|');
+    if (key === historyKey) return;
+    historyKey = key;
+    if (!runs.length) {
+      historyBox.innerHTML = '<div class="card"><div class="card-head"><h2>任务历史</h2></div><div class="card-body"><div class="mini">还没有任务历史。</div></div></div>';
+      return;
+    }
+    const kindLabel = { grab: '处理', retry: '重试' };
+    const qualityLabel = { draft: '草稿', fast: '速览', balanced: '标准', thorough: '精读', custom: '自定义' };
+    const profileLabel = { programming: '编程', math: '数学', language: '语言', general: '通识' };
+    historyBox.innerHTML = `<div class="card"><div class="card-head"><h2>任务历史</h2><div class="right"><span class="mini">最近 ${runs.length} 次</span></div></div><div class="card-body"><div class="table-wrap"><table class="data"><thead><tr><th>开始</th><th>合集</th><th>类型</th><th>配置</th><th>结果</th><th class="actions">日志</th></tr></thead><tbody>${runs.map((r) => `<tr>
+      <td class="num">${esc(fmtWhen(r.created_at))}</td>
+      <td><div class="title-main" title="${esc(r.title || r.course_id || '')}">${esc(r.title || r.course_id || '—')}</div></td>
+      <td>${esc(kindLabel[r.kind] || r.kind || '—')}</td>
+      <td><span class="mini">${esc([qualityLabel[r.quality] || r.quality, profileLabel[r.course_profile] || r.course_profile].filter(Boolean).join(' / ') || '默认')}</span></td>
+      <td>${statusBadge(r.status === 'running' ? 'running' : r.status === 'failed' ? 'failed' : r.status === 'done' ? 'done' : 'pending')} <span class="mini">${r.done}/${r.total}${r.failed ? ` · 失败 ${r.failed}` : ''}${r.status === 'cancelled' ? ' · 已停止' : ''}</span></td>
+      <td class="actions">${r.log_url ? `<a class="btn small subtle" href="${esc(r.log_url)}" target="_blank" rel="noreferrer">查看</a>` : '—'}</td>
+    </tr>`).join('')}</tbody></table></div></div></div>`;
   }
 
   async function refresh() {
@@ -252,6 +282,7 @@ export default async function runs() {
       failedList(failed);
       failedKey = fkey;
     }
+    if (withStatus) loadHistory().catch(() => {});
   }
 
   await refresh();

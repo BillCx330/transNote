@@ -2,11 +2,14 @@
 title: "{{ episode.title }}"
 source: "{{ episode.page_url }}"
 course: "{{ course.title }}"
+course_id: "{{ course.id }}"
 up: "{{ course.up_name }}"
 duration: "{{ duration_h }}"
 subtitle_source: "{{ doc.source }}"
 subtitle_lan: "{{ doc.lan }}"
 coverage: {{ "%.3f"|format(doc.coverage) }}
+subtitle_coverage: {{ "%.3f"|format(doc.coverage) }}
+tags: [transnote, raw]
 section_source: "{{ section_source }}"
 segment_count: {{ segments|length }}
 generated_at: "{{ generated_at }}"

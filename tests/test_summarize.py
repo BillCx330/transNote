@@ -523,3 +523,44 @@ def test_merge_by_headings_unions_same_section():
     assert "定义 A" in out and "定义 C" in out
     assert out.count("定义 B") == 1              # 重复正文去重
     assert "## 列表" in out
+
+def test_profile_hint_is_passed_to_plan_prompt():
+    client = FakeClient(draft=DRAFT)
+    author_note(client, "线性代数", "矩阵", _segs(), max_review_rounds=0, course_profile="数学")
+    assert "课程级类型预设" in client.plan_user
+    assert "数学" in client.plan_user
+
+def test_fabrication_gets_extra_repair_round_instead_of_rollback():
+    revised_one = DRAFT + "\n\n## 2. 修正后\n\n这是第一轮修正。\n"
+    revised_two = DRAFT + "\n\n## 2. 修正后\n\n这是第二轮修正，已对照原文。\n"
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[
+            {"score": 84, "issues": [{"type": "编造", "detail": "第二个需求写错"}], "verdict": "revise", "revised": revised_one},
+            {"score": 71, "issues": [{"type": "编造", "detail": "报错信息写反"}], "verdict": "revise", "revised": revised_two},
+            {"score": 90, "issues": [], "verdict": "pass", "revised": ""},
+        ],
+    )
+    summary = author_note(client, "Python 课", "49. 元组案例", _segs(), max_review_rounds=2)
+    assert "已对照原文" in summary.markdown
+    assert summary.usage["review_rounds"] == 3
+    assert summary.usage["quality_score"] == 90
+    assert not [x for x in summary.usage["review"]["final_issues"] if x.get("type") == "编造"]
+
+
+def test_last_unreviewed_revision_is_not_returned():
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[{"score": 70, "issues": [{"type": "压缩", "detail": "太短"}], "verdict": "revise", "revised": REVISED}],
+    )
+    summary = author_note(client, "c", "e", _segs(), max_review_rounds=1)
+    assert "老师的补充" not in summary.markdown
+    assert summary.usage["quality_score"] == 70
+
+def test_60k_transcript_takes_parts_without_crashing():
+    segs = _segs(n=150, pad=400)
+    client = FakeClient(draft=DRAFT)
+    summary = author_note(client, "c", "e", segs, max_review_rounds=0, max_chars=8000)
+    assert client.md_calls >= 8
+    assert summary.mode == "llm"
+    assert "## 1." in summary.markdown

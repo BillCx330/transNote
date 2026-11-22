@@ -113,10 +113,19 @@ class AsrConfig(_Section):
     # （"真正八年"→"37年"），且解码耗时翻倍。默认关闭，
     # 繁简统一交给 normalize 里的 opencc 兜底——那个是确定性的。
     # 转写成功后是否保留 wav。200P × 40MB ≈ 8GB；关掉能省空间，
+    # 转写成功后是否保留 wav。200P × 40MB ≈ 8GB；关掉能省空间，
     # 但换更大的模型重跑时要重新下载音频（流水线会自动重采，不会报错）。
     vad: VadConfig = Field(default_factory=VadConfig)
     # 模型与量化精度不在配置里写死，由 quality 档位决定（见 quality.py）。
     # 需要单点微调时用 quality.overrides.asr_model。
+
+    @model_validator(mode="after")
+    def _reject_unavailable_provider(self) -> "AsrConfig":
+        if self.provider == "funasr":
+            raise ValueError(
+                "FunASR 引擎尚未接入；请把 asr.provider 改为 faster-whisper"
+            )
+        return self
 
 
 class NormalizeConfig(_Section):
@@ -178,7 +187,7 @@ class LlmConfig(_Section):
     reasoning_effort: Literal["low", "medium", "high"] | None = None
     timeout_s: int = 120
     max_transcript_chars: int = 40000  # 超过这个长度才分段撰写
-    prompt_version: int = 27
+    prompt_version: int = 29
     # 写作阶段允许模型调工具（回看转写 / 补看一眼画面）。关掉就退回单次调用。
     write_tools: bool = True
     # 两套供应商配置，切换时只覆盖上面的扁平字段，不复制整份 config.yaml。
