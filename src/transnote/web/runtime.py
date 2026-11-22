@@ -389,9 +389,16 @@ class TaskRuntime:
                 error = f"{type(e).__name__}: {e}"
                 self.log(f"✗ {error}")
             finally:
-                self.finalize_run(run_id, result, error)
-                with s.lock:
-                    s.finish_run()
+                # 即使写 runs 失败，也必须把 running 复位；否则界面会永远
+                # 显示"任务运行中"，后续任务也启动不了。异常只记日志，
+                # 不让后台线程抛出未处理异常。
+                try:
+                    self.finalize_run(run_id, result, error)
+                except Exception as e:
+                    self.log(f"✗ 写入任务记录失败：{type(e).__name__}: {e}")
+                finally:
+                    with s.lock:
+                        s.finish_run()
 
         threading.Thread(target=runner, daemon=True).start()
         return run_id

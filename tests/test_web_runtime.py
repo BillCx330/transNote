@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from transnote.config import Config
@@ -81,6 +83,29 @@ def test_maintenance_guard_rejects_nested_operations_and_running_tasks(tmp_path)
     finally:
         with st.lock:
             st.running = False
+
+
+def test_runner_clears_running_even_when_finalize_run_raises(tmp_path):
+    """写 runs 失败不能把 running 永久卡在 True。"""
+    st = RunState()
+    runtime = TaskRuntime(
+        state=st,
+        cfg_loader=lambda: Config(app={"data_dir": tmp_path}),
+        priors_for=lambda _ms: {s: 1.0 for s in STAGES},
+    )
+    cfg = Config(app={"data_dir": tmp_path})
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("runs 写入失败")
+
+    runtime.finalize_run = boom  # type: ignore[method-assign]
+    runtime.start("grab", lambda: None, cfg)
+    deadline = time.time() + 3
+    while time.time() < deadline and st.running:
+        time.sleep(0.01)
+    assert st.running is False
+    assert st.run_id is None
+    assert st.run_log_path is None
 
 
 def test_app_state_cancel_and_lock_are_the_same_objects():
