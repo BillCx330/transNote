@@ -192,8 +192,16 @@ class BiliClient:
                 prefer_lang
                 and any(s.get("lan") in prefer_lang and s.get("subtitle_url") for s in subs)
             )
-            # 章节也可能只在 wbi 接口里；有字幕但没章节时仍补查一次。
-            if has_preferred and first.get("view_points"):
+            # v2 的 AI 字幕偶尔会串到别的视频（实测 P46：102 句无关内容），
+            # wbi 才是本集。只要偏好语言里有 AI 字幕，就必须再查一次 wbi；
+            # 人工字幕稳定得多，有章节时可以直接用。
+            preferred_ai = any(
+                s.get("lan") in prefer_lang
+                and str(s.get("lan") or "").startswith("ai")
+                and s.get("subtitle_url")
+                for s in subs
+            )
+            if has_preferred and first.get("view_points") and not preferred_ai:
                 return first
 
         try:

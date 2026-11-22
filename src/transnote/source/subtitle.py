@@ -77,28 +77,55 @@ def load_subtitle_file(path: Path) -> list[Cue]:
     return parse_srt(raw)
 
 
-def pick_subtitle(subs: list[dict], prefer_lang: list[str]) -> dict | None:
-    """按语言优先级挑一条。人工字幕优先于同语言的机器字幕。"""
-    if not subs:
-        return None
-    by_lan: dict[str, dict] = {}
-    for s in subs:
-        lan = s.get("lan") or ""
-        url = s.get("subtitle_url") or ""
-        if not lan or not url:
-            continue  # 空 URL = 还在生成，不是可用字幕
-        # 同语言出现多条时，保留非 AI 的那条
-        if lan not in by_lan or (by_lan[lan].get("ai_status") and not s.get("ai_status")):
-            by_lan[lan] = s
+def pick_subtitle_candidates(subs: list[dict], prefer_lang: list[str]) -> list[dict]:
+    """按语言优先级返回**所有**可用候选，人工字幕排在 AI 前面。
 
+    同一个语言可能同时出现多条 AI 字幕，而且 B 站 `player/v2` 偶尔会返回
+    另一条视频的 ai-zh（实测 P46：v2 102 句无关内容，wbi 434 句才是本集）。
+    所以不能只留一条；调用方需要下载后按覆盖率/句数挑真正对应本集的。
+    """
+    if not subs:
+        return []
+
+    ordered: list[dict] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    def add(s: dict) -> None:
+        lan = str(s.get("lan") or "")
+        url = str(s.get("subtitle_url") or "")
+        if not lan or not url:
+            return  # 空 URL = 还在生成，不是可用字幕
+        key = (lan, str(s.get("id_str") or s.get("id") or ""), url)
+        if key in seen:
+            return
+        seen.add(key)
+        ordered.append(s)
+
+    # 先按配置语言顺序；同语言先人工、再 AI
     for lan in prefer_lang:
-        if lan in by_lan:
-            return by_lan[lan]
-    # 兜底：优先人工中文，再任意
-    for lan, s in by_lan.items():
+        for s in subs:
+            s_lan = str(s.get("lan") or "")
+            if s_lan == lan and not s_lan.startswith("ai"):
+                add(s)
+        for s in subs:
+            s_lan = str(s.get("lan") or "")
+            if s_lan == lan and s_lan.startswith("ai"):
+                add(s)
+
+    # 兜底：优先人工中文，再其余语言；保持接口返回顺序
+    for s in subs:
+        lan = str(s.get("lan") or "")
         if not lan.startswith("ai") and lan.startswith("zh"):
-            return s
-    return next(iter(by_lan.values()), None)
+            add(s)
+    for s in subs:
+        add(s)
+    return ordered
+
+
+def pick_subtitle(subs: list[dict], prefer_lang: list[str]) -> dict | None:
+    """兼容旧调用：返回候选里的第一条。新代码应下载候选后做质量比较。"""
+    candidates = pick_subtitle_candidates(subs, prefer_lang)
+    return candidates[0] if candidates else None
 
 
 def evaluate(

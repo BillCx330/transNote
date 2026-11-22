@@ -55,7 +55,7 @@ def test_player_merges_zh_and_en_subtitles(monkeypatch) -> None:
     assert len(calls) == 2
 
 
-def test_player_skips_wbi_when_v2_has_preferred_language(monkeypatch) -> None:
+def test_player_skips_wbi_when_v2_has_manual_subtitle(monkeypatch) -> None:
     client = BiliClient()
     calls: list[str] = []
 
@@ -63,7 +63,7 @@ def test_player_skips_wbi_when_v2_has_preferred_language(monkeypatch) -> None:
         calls.append(url)
         return {
             "data": {
-                "subtitle": {"subtitles": [{"lan": "ai-zh", "id_str": "zh", "subtitle_url": "//x"}]},
+                "subtitle": {"subtitles": [{"lan": "zh-CN", "id_str": "zh", "subtitle_url": "//x"}]},
                 "view_points": [{"content": "1. 开箱"}],
             }
         }
@@ -71,8 +71,36 @@ def test_player_skips_wbi_when_v2_has_preferred_language(monkeypatch) -> None:
     monkeypatch.setattr(client, "get_json", fake)
     data = client.player("BVx", 1, ["zh-CN", "ai-zh"])
 
-    assert [s["lan"] for s in data["subtitle"]["subtitles"]] == ["ai-zh"]
+    assert [s["lan"] for s in data["subtitle"]["subtitles"]] == ["zh-CN"]
     assert calls == ["https://api.bilibili.com/x/player/v2"]
+
+
+def test_player_queries_wbi_for_ai_subtitle_even_with_chapters(monkeypatch) -> None:
+    """v2 的 ai-zh 可能串到别的视频；有章节也不能跳过 wbi 的交叉核对。"""
+    client = BiliClient()
+    calls: list[str] = []
+
+    def fake(url: str, params=None):
+        calls.append(url)
+        if url.endswith("/x/player/v2"):
+            return {
+                "data": {
+                    "subtitle": {"subtitles": [{"lan": "ai-zh", "id_str": "v2", "subtitle_url": "//v2"}]},
+                    "view_points": [{"content": "1. 开箱"}],
+                }
+            }
+        return {
+            "data": {
+                "subtitle": {"subtitles": [{"lan": "ai-zh", "id_str": "wbi", "subtitle_url": "//wbi"}]},
+                "view_points": [],
+            }
+        }
+
+    monkeypatch.setattr(client, "get_json", fake)
+    data = client.player("BVx", 1, ["zh-CN", "ai-zh"])
+
+    assert [s["id_str"] for s in data["subtitle"]["subtitles"]] == ["v2", "wbi"]
+    assert len(calls) == 2
 
 
 def test_login_state_detects_expired_cookie(monkeypatch) -> None:

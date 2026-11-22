@@ -2,14 +2,14 @@
 
 把 B 站公开课程视频（多 P 合集 / UGC 合集）转成结构化学习笔记。本地运行，个人自用。
 
-> **当前状态**：M0–M3 已完成；Anki 导出与真实 185P 全量验收尚未完成。
+> **当前状态**：M0–M3 已完成；Anki 导出与真实 185P 全量验收尚未完成。登录支持 B 站扫码。
 
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
 | M0 | 采集 / 转写 / 清洗 / 分段 / 断点续传 | 完成 |
 | M1 | 笔记生成：规划 → 撰写 → 审校循环 | 完成 |
 | M2 | 阶段内断点、可操作 status、时长加权、并发/超时/AUTH 熔断、课程目录 | 完成 |
-| M3 | **本地 Web 界面** | **第一批完成** |
+| M3 | **本地 Web 界面** | 完成 |
 | M3+ | 按需截图、导出 docx/Obsidian 双链 | 已完成 |
 | 待办 | Anki 导出、185P 全量验收 | Anki 未做；全量由用户自行执行 |
 
@@ -78,8 +78,9 @@ cp config.example.yaml config.yaml    # Windows: copy config.example.yaml config
 macOS / Linux 继续用 `transnote serve`，或 `python -m transnote.cli serve`。
 
 **Cookie（强烈建议配）**：双击 `start.bat`（或运行 `transnote serve`）打开页面，点右上角「设置」，
-把浏览器里的 Cookie 粘贴进去即可（支持请求头 / cookies.txt / 插件 JSON，保存后自动验证登录）。
-也可以手工放 `secrets/cookies.txt`。不配也能跑，但绝大多数视频拿不到字幕，会全部走转写（慢很多）。
+用 B 站手机 App 扫描「B 站登录」二维码即可，扫码确认后自动保存并验证；不需要复制 Cookie。
+手动粘贴仍保留为备用（支持请求头 / cookies.txt / 插件 JSON）。也可以手工放 `secrets/cookies.txt`。
+不配也能跑，但绝大多数视频拿不到字幕，会全部走转写（慢很多）。
 
 ```bash
 transnote doctor        # 环境自检

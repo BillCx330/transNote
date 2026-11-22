@@ -112,7 +112,13 @@ def test_poll_maps_waiting_and_rejects_bad_key(monkeypatch):
 def test_qr_poll_endpoint_saves_cookie_without_echoing_it(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    cfg = Config(app={"data_dir": tmp_path / "data"}, base_dir=tmp_path)
+    cfg = Config(
+        app={"data_dir": tmp_path / "data"},
+        base_dir=tmp_path,
+        # 必须显式指到临时文件：默认 cookie.file 是相对 CWD 的
+        # secrets/cookies.txt，测试曾因此覆盖真实登录态。
+        source={"cookie": {"file": tmp_path / "secrets" / "cookies.txt"}},
+    )
     monkeypatch.setattr(web_app, "_cfg", lambda: cfg)
     monkeypatch.setattr(
         bili_login,

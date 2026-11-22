@@ -32,7 +32,13 @@ from ..render.markdown import render_note
 from ..source.bili_api import BiliClient
 from ..source.media import extract_audio, grab_frame
 from ..source.resolve import page_url
-from ..source.subtitle import evaluate, is_usable, load_subtitle_file, parse_bili_json, pick_subtitle
+from ..source.subtitle import (
+    evaluate,
+    is_usable,
+    load_subtitle_file,
+    parse_bili_json,
+    pick_subtitle_candidates,
+)
 from ..source.ytdlp_adapter import get_streams
 from ..llm.client import build_client
 from ..summarize import NoteSummary, summarize
@@ -117,21 +123,49 @@ def stage_acquire(ctx: Ctx) -> None:
             ctx.log(f"  字幕信息获取失败，将走音频转写：{e.message}")
             chapters = []
             subs = []
-        picked = pick_subtitle(subs, ctx.cfg.source.prefer_lang)
-        if picked:
-            try:
-                body = ctx.client.subtitle_body(picked["subtitle_url"])
-                cues = parse_bili_json(body)
-                lan = picked.get("lan") or ""
-                doc = evaluate(
-                    cues,
-                    ep.duration_ms,
-                    source=lan,
-                    lan=lan,
-                    is_machine=lan.startswith("ai"),
+        candidates = pick_subtitle_candidates(subs, ctx.cfg.source.prefer_lang)
+        preferred = [c for c in candidates if c.get("lan") in ctx.cfg.source.prefer_lang]
+        candidates = preferred or candidates[:3]
+        if candidates:
+            best_doc = None
+            best_rank: tuple[bool, float, bool, int] | None = None
+            best_lan = ""
+            best_cues = 0
+            for cand in candidates[:4]:
+                lan = str(cand.get("lan") or "")
+                try:
+                    body = ctx.client.subtitle_body(cand["subtitle_url"])
+                    cues = parse_bili_json(body)
+                    cur = evaluate(
+                        cues,
+                        ep.duration_ms,
+                        source=lan,
+                        lan=lan,
+                        is_machine=lan.startswith("ai"),
+                    )
+                except TransNoteError as e:
+                    ctx.log(f"  字幕候选下载失败（{lan or '?'}）：{e.message}")
+                    continue
+                rank = (
+                    bool(is_usable(cur)),
+                    float(cur.coverage),
+                    not lan.startswith("ai"),
+                    len(cues),
                 )
-            except TransNoteError as e:
-                ctx.log(f"字幕下载失败，将回退转写：{e.message}")
+                if best_rank is None or rank > best_rank:
+                    best_rank, best_doc, best_lan, best_cues = rank, cur, lan, len(cues)
+                # 已经拿到高覆盖字幕，不必再把同语言的其他候选都下完。
+                if is_usable(cur) and cur.coverage >= 0.92:
+                    break
+            if best_doc is not None:
+                doc = best_doc
+                if len(candidates) > 1:
+                    ctx.log(
+                        f"  字幕候选 {len(candidates)} 条，选用 {best_lan or '?'}"
+                        f"（{best_cues} 句，覆盖 {doc.coverage * 100:.0f}%）"
+                    )
+        else:
+            ctx.log("  接口没有返回可下载的字幕 URL，将回退转写")
 
     if doc is None and not ctx.subtitle_file and not ctx.warned_no_subtitle:
         ctx.warned_no_subtitle = True

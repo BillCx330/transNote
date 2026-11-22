@@ -7,7 +7,14 @@ from pathlib import Path
 from transnote.domain.models import Cue, Segment, SubtitleDoc
 from transnote.enrich.normalize import normalize
 from transnote.enrich.segment import build_sections
-from transnote.source.subtitle import evaluate, is_usable, parse_bili_json, parse_srt, pick_subtitle
+from transnote.source.subtitle import (
+    evaluate,
+    is_usable,
+    parse_bili_json,
+    parse_srt,
+    pick_subtitle,
+    pick_subtitle_candidates,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -50,6 +57,18 @@ def test_pick_subtitle_prefers_manual_and_skips_empty_url():
     ]
     picked = pick_subtitle(subs, ["zh-CN", "ai-zh"])
     assert picked is not None and picked["lan"] == "zh-CN"
+
+
+def test_pick_subtitle_candidates_keeps_all_ai_variants():
+    """同语言可能有多条 AI 字幕，必须留给调用方按覆盖率挑。"""
+    subs = [
+        {"lan": "ai-zh", "id_str": "wrong", "subtitle_url": "//wrong"},
+        {"lan": "zh-CN", "id_str": "manual", "subtitle_url": "//manual"},
+        {"lan": "ai-zh", "id_str": "right", "subtitle_url": "//right"},
+        {"lan": "ai-en", "id_str": "en", "subtitle_url": "//en"},
+    ]
+    out = pick_subtitle_candidates(subs, ["zh-CN", "ai-zh"])
+    assert [s.get("id_str") for s in out] == ["manual", "wrong", "right", "en"]
 
 
 def test_evaluate_flags_placeholder_and_incomplete():
