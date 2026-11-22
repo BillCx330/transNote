@@ -61,13 +61,23 @@ transnote serve               # 打开 http://127.0.0.1:8765
 
 ```bash
 python -m venv .venv
-.venv/Scripts/activate            # Windows；macOS/Linux: source .venv/bin/activate
-pip install -e ".[asr-whisper]"
+.venv\Scripts\activate            # Windows；macOS/Linux: source .venv/bin/activate
+pip install -e ".[asr-whisper,web,docx]"
 
-cp config.example.yaml config.yaml
+cp config.example.yaml config.yaml    # Windows: copy config.example.yaml config.yaml
 ```
 
-**Cookie（强烈建议配）**：打开 `transnote serve` 的页面，点右上角「设置」，
+装好依赖后，Windows 可以直接双击项目根目录的 **`start.bat`**：
+
+- 自动优先使用 `.venv`，没有则回退到系统 Python；
+- 读取 `config.yaml` 里的 `app.port`，启动 Web 界面并自动打开浏览器；
+- 关闭启动窗口即停止服务；
+- 首次运行如果缺少 `config.yaml`，会自动从 `config.example.yaml` 复制一份；
+- 如果启动失败，窗口会停在错误信息上，不会一闪而过。
+
+macOS / Linux 继续用 `transnote serve`，或 `python -m transnote.cli serve`。
+
+**Cookie（强烈建议配）**：双击 `start.bat`（或运行 `transnote serve`）打开页面，点右上角「设置」，
 把浏览器里的 Cookie 粘贴进去即可（支持请求头 / cookies.txt / 插件 JSON，保存后自动验证登录）。
 也可以手工放 `secrets/cookies.txt`。不配也能跑，但绝大多数视频拿不到字幕，会全部走转写（慢很多）。
 
