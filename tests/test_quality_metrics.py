@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from transnote.domain.models import Section, Segment
 from transnote.summarize.quality import analyze
+from transnote.summarize.schema import NotePlan, PlanSection
 
 
 def _seg(sid: str, text: str, start: int = 0, flags: list[str] | None = None) -> Segment:
@@ -167,6 +168,20 @@ def test_moderate_expansion_on_short_transcript_is_not_flagged():
     assert not any("补写过多" in w for w in r.warnings)
 
 
+def test_raw_transcript_details_are_not_counted_as_body():
+    """include_raw_subtitle 附加的整段转写不属于正文，不能抬高字数/重复度。"""
+    body = "## 1. 📦 元组\n\n元组用小括号定义，一旦创建就不能修改。\n"
+    raw = (
+        "<details>\n<summary>原始转写（2 段）</summary>\n\n"
+        "元组用小括号定义。\n元组不能修改。\n\n</details>\n"
+    )
+    plain = analyze(body)
+    with_raw = analyze(body + "\n" + raw)
+    assert with_raw.chars == plain.chars
+    assert with_raw.paragraphs == plain.paragraphs
+    assert with_raw.duplicate_ratio == plain.duplicate_ratio
+
+
 def test_frontmatter_is_not_counted_as_body():
     """生成时算的是草稿、事后从 note.md 重算时带 frontmatter，两者必须一致。"""
     body = "## 1. 标题\n\n" + "正文内容。" * 20
@@ -214,3 +229,152 @@ def test_list_heavy_note_flags_duplicate_metric_as_not_applicable():
     r = analyze(md)
     assert r.paragraphs == 0
     assert any("重复检测不适用" in w for w in r.warnings)
+
+
+def _plan_fixture() -> tuple[NotePlan, list[Segment]]:
+    det = "行列式 行列式 按行展开 按行展开 代数余子式 代数余子式 计算 计算 余子式"
+    eig = "特征值 特征值 特征向量 特征向量 矩阵 矩阵 对角化 对角化 相似 相似 迹"
+    segs = [
+        _seg("p1", det, 0),
+        _seg("p2", det, 10_000),
+        _seg("p3", eig, 20_000),
+        _seg("p4", eig, 30_000),
+    ]
+    plan = NotePlan(sections=[
+        PlanSection(title="行列式的计算", role="定义", from_line=1, to_line=2),
+        PlanSection(title="特征值与对角化", role="规则", from_line=3, to_line=4),
+    ])
+    return plan, segs
+
+
+def test_hard_and_soft_warnings_are_separated():
+    para = (
+        "矩阵可对角化当且仅当有足够多的线性无关特征向量，相似变换不改变迹与行列式，"
+        "这一点在计算高次幂时非常有用。"
+    )
+    note = f"## 1. 📦 对角化\n\n{para}\n\n## 2. 🧮 幂运算\n\n{para}\n\n## 3. 📝 小结\n\n{para}\n"
+    dup = analyze(note)
+    assert any("复述" in w for w in dup.hard_warnings)
+    assert any("复述" in w for w in dup.warnings)
+
+    soft = analyze("## 1. 标题\n\n" + "这是一段足够长的正文内容，用于触发段落统计。" * 3)
+    assert any("emoji" in w for w in soft.warnings)
+    assert soft.hard_warnings == []
+
+    broken = analyze("## 1. 代码\n\n```python\nprint(1)\n")
+    assert any("代码围栏未闭合" in w for w in broken.hard_warnings)
+
+
+def test_plan_section_keeps_from_to_roundtrip():
+    plan = NotePlan.from_dict(
+        {
+            "content_type": "math",
+            "sections": [
+                {"title": "行列式", "role": "定义", "hint": "展开", "from": "1", "to": 2},
+            ],
+        }
+    )
+    assert plan.sections[0].from_line == 1
+    assert plan.sections[0].to_line == 2
+    dumped = plan.to_dict()["sections"][0]
+    assert dumped["from"] == 1 and dumped["to"] == 2
+
+
+def test_plan_knowledge_point_coverage_flags_missing_point():
+    plan, plan_segs = _plan_fixture()
+    note = (
+        "## 1. 📦 行列式的计算\n\n"
+        "行列式按行展开，用代数余子式逐项计算，余子式是划掉行列后的行列式。\n"
+    )
+    r = analyze(note, plan=plan, plan_segments=plan_segs)
+    assert r.missing_plan_sections == ["特征值与对角化"]
+    assert any("疑似漏写知识点" in w and "特征值与对角化" in w for w in r.warnings)
+    assert any("疑似漏写知识点" in w for w in r.hard_warnings)
+
+
+def test_plan_knowledge_point_coverage_accepts_covered_note():
+    plan, plan_segs = _plan_fixture()
+    note = (
+        "## 1. 📦 行列式的计算\n\n"
+        "行列式按行展开，用代数余子式逐项计算，余子式是划掉行列后的行列式。\n\n"
+        "## 2. 🧮 特征值与对角化\n\n"
+        "特征值满足 Ax=λx，特征向量张成特征空间，矩阵可对角化，相似变换不改变迹。\n"
+    )
+    r = analyze(note, plan=plan, plan_segments=plan_segs)
+    assert r.missing_plan_sections == []
+    assert not any("知识点" in w for w in r.warnings)
+
+
+def test_plan_coverage_single_point_has_no_verdict():
+    """只有一个可检查的知识点时，覆盖检查没有区分力，不能报假警报。"""
+    segs = [_seg("p1", "行列式 行列式 按行展开 按行展开 代数余子式 代数余子式", 0)]
+    plan = NotePlan(sections=[PlanSection(title="行列式的计算", from_line=1, to_line=1)])
+    r = analyze("## 1. 📦 别的\n\n完全没有提到规划里的内容。", plan=plan, plan_segments=segs)
+    assert r.missing_plan_sections == []
+    assert not any("知识点" in w for w in r.warnings)
+
+
+def test_evidence_missing_from_transcript_is_flagged():
+    note = "## 1. 📦 更新\n\nOpenAI 发布了 GPT-4 Turbo，准确率提升到 80%。\n"
+    segs = [_seg("t1", "今天我们讲模型更新和准确率提升。", 0)]
+    r = analyze(note, segments=segs)
+    assert "GPT-4" in r.unsupported_evidence
+    assert "Turbo" in r.unsupported_evidence
+    assert "80%" in r.unsupported_evidence
+    assert any("找不到依据" in w for w in r.warnings)
+    assert not any("找不到依据" in w for w in r.hard_warnings)
+
+
+def test_evidence_present_in_visual_is_not_flagged():
+    note = "## 1. 📦 更新\n\nGPT-4 Turbo 的准确率提升到 80%。\n"
+    r = analyze(
+        note,
+        segments=[_seg("t1", "今天我们讲模型更新。", 0)],
+        visual="画面文字：GPT-4 Turbo，准确率 80%",
+    )
+    assert r.unsupported_evidence == []
+    assert not any("找不到依据" in w for w in r.warnings)
+
+
+def test_code_only_tokens_are_not_evidence_claims():
+    note = (
+        "## 1. 📦 示例\n\n"
+        "```text\nGPT-4 Turbo 80%\n```\n\n"
+        "正文把 `GPT-4` 写在行内代码里，只是举例。\n"
+    )
+    r = analyze(note)
+    assert r.unsupported_evidence == []
+
+
+def test_links_urls_and_visual_sections_are_not_evidence_claims():
+    note = (
+        "## 1. 📦 更新\n\n"
+        "[GPT-4 发布说明](https://example.com/GPT-4) 与 ![截图](https://example.com/x.png) 见原文。\n\n"
+        "## 🖼 画面摘录\n\nGPT-4 Turbo 80%\n\n"
+        "## ⏱ 时间轴\n\n0:00 开场\n"
+    )
+    r = analyze(note)
+    assert r.unsupported_evidence == []
+
+
+def test_raw_transcript_math_and_anchors_are_not_evidence_claims():
+    """模板附带的原始转写、公式变量和锚点不是"笔记里的事实主张"。"""
+    note = (
+        "## 1. 📦 矩阵\n\n"
+        '<a id="sec_01"></a>\n\n'
+        "未知数 $x_1,x_2$ 写成 $$\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}$$。\n\n"
+        "<details><summary>原始转写</summary>\n\n"
+        "ASR 把 Copilot 听成 CELINE，把 GPT-4 Turbo 听成 GB14top，准确率 80%。\n\n"
+        "</details>\n"
+    )
+    r = analyze(note, segments=[_seg("t1", "矩阵与行列式", 0)])
+    assert r.unsupported_evidence == []
+
+
+def test_over_expansion_is_soft_not_a_convergence_blocker():
+    """歌词解读/视觉拆解天然比稀疏转写长，不能把它当成必须打回的硬告警。"""
+    segs = [_seg("a1", "微软发布了新功能" * 30, 0)]
+    note = "## 1. 背景\n\n" + ("这是模型补充的行业背景知识，原文并没有讲。" * 200)
+    r = analyze(note, segments=segs)
+    assert any("补写过多" in w for w in r.warnings)
+    assert not any("补写过多" in w for w in r.hard_warnings)

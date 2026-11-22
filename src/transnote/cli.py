@@ -664,6 +664,9 @@ def quality(
                 "score": usage.get("quality_score"),
                 "rounds": usage.get("review_rounds"),
                 "warnings": q.get("warnings") or [],
+                "hard_warnings": q.get("hard_warnings") or [],
+                "missing_plan_sections": q.get("missing_plan_sections") or [],
+                "unsupported_evidence": q.get("unsupported_evidence") or [],
             }
         )
 

@@ -94,6 +94,9 @@ class WriteTools:
 
 # 单次能塞进模型的字符上限。中文约 1 字 1 token，留一半余量给提示词和输出。
 PLAN_MAX_CHARS = 40_000
+# 规划只需要"看清结构"，不需要逐字写作。它的取样预算和写作预算脱钩：
+# 长课如果按写作阈值取样，落在中段的知识点会在规划里直接消失。
+PLAN_SAMPLE_CHARS = 120_000
 
 EMOJI_ON = (
     "- **每个 `##` 标题前加一个与内容相关的 emoji**，全篇 emoji 总数控制在 10 个以内；"
@@ -154,7 +157,7 @@ PLAN_PROMPT = """你在为一段课堂录像设计笔记结构。
 
 课程：{course}
 本讲：{episode}
-{profile_block}
+{profile_block}{glossary_block}{course_map_block}
 转写（每句前有编号，仅用于定位）：
 {lines}
 
@@ -198,7 +201,7 @@ WRITE_PROMPT = """按下面的结构，把这一讲写成一份可以独立阅�
 本讲：{episode}
 类型：{type_label}
 学完应该能做到：{goal}
-{visual_block}
+{glossary_block}{visual_block}
 结构：
 {plan_lines}
 
@@ -245,7 +248,7 @@ PART_PROMPT = """这是同一讲课程的第 {idx}/{total} 部分。请把这一
 本讲：{episode}
 整讲的结构（供你保持一致，不要重复其他部分的内容）：
 {plan_lines}
-{written_block}{visual_block}
+{written_block}{glossary_block}{visual_block}
 写作要求：
 {type_guide}
 - 从 ## 开始，不要写一级标题
@@ -264,7 +267,7 @@ MERGE_PROMPT = """以下是同一讲课程分段整理的笔记片段，请合�
 课程：{course}
 本讲：{episode}
 类型：{type_label}
-
+{glossary_block}
 整讲结构：
 {plan_lines}
 
@@ -280,14 +283,13 @@ MERGE_PROMPT = """以下是同一讲课程分段整理的笔记片段，请合�
 - 只输出最终 Markdown，不要解释
 """
 
+# 提示词按"稳定内容在前、易变内容在后"排序，方便供应商做前缀缓存：
+# 原始转写整场不变；规划/画面/机械告警/上轮问题每轮可能不同；初稿放最后。
 REVIEW_PROMPT = """你在审校一份课程笔记。请对照原始转写逐项检查，给出评分，并直接改好。
 
-初稿：
-{draft}
-{mechanical}{carry}
 原始转写：
 {lines}
-
+{plan_block}{visual_block}{mechanical}{carry}
 四个维度各 25 分，合计 100：
 
 1. **准确性**：有没有事实性错误——错的 API、错的行为、错的数字、错的前提？
@@ -320,6 +322,9 @@ REVIEW_PROMPT = """你在审校一份课程笔记。请对照原始转写逐项�
 - 只要给了 revise，revised 就必须是**完整全文**，不是片段或修改说明
 - 修改时优先补足被压缩的延伸讲解，其次删重复和废话
 - 如果存在「编造」问题，revised 必须优先修正这些句子；改完逐条对照原文复核，避免引入新的数字、API 或行为错误
+
+初稿：
+{draft}
 """
 
 
@@ -448,6 +453,69 @@ def _visual_block(visual: str) -> str:
     )
 
 
+def _glossary_block(glossary: str) -> str:
+    """课程术语表：统一拼写，避免同一个概念写出几种译名。"""
+    text = (glossary or "").strip()
+    if not text:
+        return ""
+    return (
+        "\n术语表（这些是课程里的规范拼写；同一个概念只用这里的写法，"
+        "不要另造译名或缩写）：\n"
+        + text[:800]
+        + "\n"
+    )
+
+
+def _course_map_block(course_map: str) -> str:
+    """前面各讲已经覆盖的知识点，只用于衔接，防止重复讲。"""
+    text = (course_map or "").strip()
+    if not text:
+        return ""
+    return (
+        "\n前面已经讲过的内容（用于衔接，不要重复讲）：\n"
+        + text[:3000]
+        + "\n"
+    )
+
+
+def _review_plan_block(plan_lines: str) -> str:
+    text = str(plan_lines or "").strip()
+    if not text:
+        return ""
+    return (
+        "\n笔记规划（按此结构核对覆盖度；实际内容与规划不符时以原文为准，"
+        "不要为了凑节硬拆）：\n"
+        + text
+        + "\n"
+    )
+
+
+def _review_visual_block(visual: str) -> str:
+    """审校看到的画面信息：只用来校准专名/公式/代码，不作为"编造"证据。"""
+    text = (visual or "").strip()
+    if not text:
+        return ""
+    return (
+        "\n画面信息（从视频截图提取，用于核对专名/公式/代码）：\n"
+        + text[:1600]
+        + "\n转写与画面冲突时以画面为准；写作者依据画面做出的纠正，不要判为编造。\n"
+    )
+
+
+def _mechanical_block(hints: list[str] | None) -> str:
+    """机械告警可能来自覆盖度、重复度、结构、篇幅、证据检查等多项。"""
+    items = [str(h).strip() for h in (hints or []) if str(h).strip()]
+    if not items:
+        return ""
+    return (
+        "\n机械检查告警（以下是代码做的确定性检查，可能是真问题，也可能是误报）：\n"
+        + "\n".join(f"- {t}" for t in items)
+        + "\n请逐条核对：真有问题就修（漏写补上、重复删掉、结构/公式/代码修好、"
+        "与原文不符的句子改回原文说法）；但不要为了消掉告警而删改正文，"
+        "误报可以保留，内容本身正确、完整最重要。\n"
+    )
+
+
 def _headings(md: str) -> list[str]:
     return [
         _heading_name(ln)
@@ -467,7 +535,10 @@ def _heading_name(line: str) -> str:
     return _H2_PREFIX.sub("", line).strip()
 
 
-def plan_note(client, course: str, episode: str, segs: list[Segment], *, profile_hint: str = "") -> NotePlan:
+def plan_note(
+    client, course: str, episode: str, segs: list[Segment], *,
+    profile_hint: str = "", glossary: str = "", course_map: str = "",
+) -> NotePlan:
     profile_block = ""
     if profile_hint:
         profile_block = (
@@ -479,6 +550,8 @@ def plan_note(client, course: str, episode: str, segs: list[Segment], *, profile
         PLAN_PROMPT.format(
             course=course, episode=episode, lines=_fmt(segs),
             profile_block=profile_block,
+            glossary_block=_glossary_block(glossary),
+            course_map_block=_course_map_block(course_map),
         ),
         max_tokens=6000,
     )
@@ -518,7 +591,8 @@ def _write(client, prompt: str, tools: WriteTools | None, *, max_tokens: int = 1
 
 def write_note(
     client, course: str, episode: str, plan: NotePlan, segs: list[Segment], *,
-    visual: str = "", tools: WriteTools | None = None, emoji_rule: str = EMOJI_ON,
+    visual: str = "", glossary: str = "", tools: WriteTools | None = None,
+    emoji_rule: str = EMOJI_ON,
 ) -> str:
     prompt = WRITE_PROMPT.format(
         course=course,
@@ -527,6 +601,7 @@ def write_note(
         goal=plan.learner_goal or "掌握这一讲的知识点",
         plan_lines=_plan_lines(plan),
         type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
+        glossary_block=_glossary_block(glossary),
         visual_block=_visual_block(visual),
         emoji_rule=emoji_rule,
         lines=_fmt(segs),
@@ -537,7 +612,7 @@ def write_note(
 def write_part(
     client, course: str, episode: str, plan: NotePlan, segs: list[Segment],
     idx: int, total: int, *, already: list[str] | None = None, visual: str = "",
-    tools: WriteTools | None = None, emoji_rule: str = EMOJI_ON,
+    glossary: str = "", tools: WriteTools | None = None, emoji_rule: str = EMOJI_ON,
 ) -> str:
     written_block = ""
     if already:
@@ -554,6 +629,7 @@ def write_part(
         plan_lines=_plan_lines(plan),
         type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
         written_block=written_block,
+        glossary_block=_glossary_block(glossary),
         visual_block=_visual_block(visual),
         emoji_rule=emoji_rule,
         lines=_fmt(segs),
@@ -598,18 +674,24 @@ def merge_by_headings(parts: list[str]) -> str:
     return "\n".join(out).strip() + "\n"
 
 
-def merge_parts(client, course: str, episode: str, plan: NotePlan, parts: list[str]) -> str:
+def merge_parts(
+    client, course: str, episode: str, plan: NotePlan, parts: list[str],
+    *, glossary: str = "",
+) -> str:
     joined = "\n\n".join(f"<片段{i}>\n{p}\n</片段{i}>" for i, p in enumerate(parts, start=1))
+    # 合并稿要和"各段拼接"同量级，输出预算跟着输入长度走；上限封顶避免浪费。
+    max_tokens = min(32000, max(16000, len(joined) * 2))
     md = client.chat_markdown(
         SYSTEM,
         MERGE_PROMPT.format(
             course=course,
             episode=episode,
             type_label=TYPE_LABEL.get(plan.content_type, "通识讲解"),
+            glossary_block=_glossary_block(glossary),
             plan_lines=_plan_lines(plan),
             parts=joined,
         ),
-        max_tokens=16000,
+        max_tokens=max_tokens,
     )
     return _strip_h1(md)
 
@@ -660,25 +742,22 @@ def _norm_issues(value) -> list[dict[str, str]]:
 def review_once(
     client, draft: str, segs: list[Segment], *,
     hints: list[str] | None = None, carry: list[dict] | None = None,
+    plan_lines: str = "", visual: str = "",
     emoji_check: str = EMOJI_ON_CHECK,
     math_check: str = "",
 ) -> dict:
     """审校一轮：返回 {score, issues, verdict, revised}。
 
-    `hints` 是机械质检发现"疑似漏写"的小节名。把它塞进提示词，比另开一次
-    "补写"调用便宜，也比等用户自己发现靠谱。
+    `hints` 是机械质检的告警（漏写/重复/结构/篇幅/证据等）。把它塞进提示词，
+    比另开一次"补写"调用便宜，也比等用户自己发现靠谱。
+
+    `plan_lines` 让评审按规划核对覆盖度；`visual` 是截图文字，用来校准专名，
+    写作者依据画面做的纠正不算编造。
 
     `carry` 是上一轮指出的问题。带上它，评审才知道"这些是复查项"，
     而不是每轮从零开始、把同样的问题再发现一遍。
     """
-    mechanical = ""
-    if hints:
-        mechanical = (
-            "\n机械检查发现：下面这些小节对应的讲稿内容，在初稿里几乎找不到对应表述。"
-            "请优先核对是否漏写（若原文确实没展开，可并入相邻小节，不要编造）：\n"
-            + "\n".join(f"- {t}" for t in hints)
-            + "\n"
-        )
+    mechanical = _mechanical_block(hints)
     carry_block = ""
     if carry:
         lines = []
@@ -697,7 +776,10 @@ def review_once(
         SYSTEM,
         REVIEW_PROMPT.format(
             draft=draft, lines=_fmt(segs), mechanical=mechanical,
-            carry=carry_block, emoji_check=emoji_check, math_check=math_check,
+            carry=carry_block,
+            plan_block=_review_plan_block(plan_lines),
+            visual_block=_review_visual_block(visual),
+            emoji_check=emoji_check, math_check=math_check,
         ),
         max_tokens=min(32000, max(16000, len(draft) * 2)),
     )
@@ -725,6 +807,13 @@ def refine(
     max_rounds: int = 2,
     threshold: int = 80,
     hints: list[str] | None = None,
+    sections: list | None = None,
+    plan=None,
+    plan_segments: list[Segment] | None = None,
+    plan_sections: int = 0,
+    require_emoji: bool = False,
+    content_type: str = "",
+    visual: str = "",
     log=None,
     issues_out: list[dict] | None = None,
     final_issues_out: list[dict] | None = None,
@@ -736,7 +825,9 @@ def refine(
     `issues_out`：把每轮的结构化问题收集起来（上限 20 条/轮）。以前只打印第一条，
     其余全丢——想统计"这类课最常犯什么错"就没有数据。
 
-    收敛条件：拿到 pass 且分数达标，或轮数用完，或修改稿不可用（截断/跑偏）。
+    收敛条件：分数达标、没有编造、**且没有机械硬告警**；或轮数用完，
+    或修改稿不可用（截断/跑偏）。机械指标每轮重算，所以"分数够了但
+    代码仍能证明有问题"时不会提前放行。
     """
     def _say(msg: str) -> None:
         if log:
@@ -748,8 +839,9 @@ def refine(
     score_prev = -1
     prev_count = -1
     best_draft, best_score = draft, -1
-    # (是否有编造, -分数, 问题数)：编造优先于分数，其次才是高分/少问题。
-    best_rank: tuple[int, int, int] = (2, 0, 0)
+    # (是否有编造, -分数, 硬告警数, 实质问题数, 问题数)：编造优先于分数，
+    # 硬告警/实质问题再优先于问题数——同样 85 分，检查干净的稿更值得留。
+    best_rank: tuple[int, int, int, int, int] = (2, 0, 0, 0, 0)
     best_issues: list[dict] = []
     best_round = 0
     current_issues: list[dict] = []
@@ -761,13 +853,42 @@ def refine(
     while i < limit:
         i += 1
         rounds = i
+
+        # 每轮都重新算机械指标：上一轮改完是否真的消掉了告警，只有代码知道。
+        pre_quality = None
+        hard_warnings: list[str] = []
+        mechanical_warnings: list[str] = []
+        # 调用方传入的 hints 只喂第一轮，避免一次性的外部提示每轮重复出现。
+        round_hints: list[str] = list(hints) if i == 1 and hints else []
+        try:
+            pre_quality = analyze(
+                draft,
+                sections=sections,
+                segments=segs,
+                plan=plan,
+                plan_segments=plan_segments,
+                plan_sections=plan_sections or (len(plan.sections) if plan else 0),
+                require_emoji=require_emoji,
+                content_type=content_type,
+                visual=visual,
+            )
+        except Exception as e:
+            # 机械指标只是辅助，算不出来不能拖垮审校。
+            _say(f"  机械质检失败（{type(e).__name__}: {e}），本轮跳过")
+        else:
+            hard_warnings = list(getattr(pre_quality, "hard_warnings", None) or [])
+            mechanical_warnings = list(getattr(pre_quality, "warnings", None) or [])
+            round_hints.extend(mechanical_warnings)
+        round_hints = list(dict.fromkeys(h for h in round_hints if h))
+
         try:
             res = review_once(
                 client, draft, segs,
-                # 机械提示只给第一轮：改过之后是否还缺，由评审自己判断
-                hints=hints if i == 1 else None,
+                hints=round_hints or None,
                 # 上一轮的问题从第二轮起带上，避免每轮从零开始
                 carry=carry if i > 1 else None,
+                plan_lines=_plan_lines(plan) if plan else "",
+                visual=visual,
                 emoji_check=emoji_check,
                 math_check=math_check,
             )
@@ -785,6 +906,9 @@ def refine(
             )
         kinds = {str(x.get("type") or "") for x in issues if isinstance(x, dict)}
         fabricated = "编造" in kinds
+        # 「重复/废话」是风格问题，机械重复度已单独兜底；遗漏/压缩/结构
+        # 说明内容或骨架还不完整，即使自评过线也值得再用一轮。
+        substantive = kinds & {"遗漏", "压缩", "结构"}
         first = next((x for x in issues if isinstance(x, dict)), {})
         detail = str(first.get("detail") or "").strip()
         if len(detail) > 500:
@@ -794,18 +918,34 @@ def refine(
             + (f"（{'/'.join(sorted(kinds))}）" if kinds else "")
             + (f"；首要：{detail}" if detail else "")
         )
+        if mechanical_warnings:
+            _say(f"  机械告警仍在：{'；'.join(mechanical_warnings[:3])}")
 
-        # 这一轮评审描述的就是当前稿，按"编造优先，其次分数/问题数"记账
-        rank = (0 if not fabricated else 1, -cur, len(issues))
+        # 这一轮评审描述的就是当前稿，按"编造优先，其次分数/硬告警/
+        # 实质问题/问题数"记账。同样 85 分，机械检查干净、没有遗漏的稿更值得留。
+        rank = (
+            0 if not fabricated else 1,
+            -cur,
+            len(hard_warnings),
+            len(substantive),
+            len(issues),
+        )
         score = cur
         if rank < best_rank:
             best_rank, best_score, best_draft = rank, cur, draft
             best_issues, best_round = current_issues, i
 
-        # 只用"分数 + issue 类型"决策，不看 verdict：
+        # 只用"分数 + issue 类型 + 机械硬告警"决策，不看 verdict：
         # 实测模型常年给 88 分却说 revise，按 verdict 走会白烧一轮。
-        if cur >= threshold and not fabricated:
+        if cur >= threshold and not fabricated and not hard_warnings and not substantive:
             break
+        if cur >= threshold and not fabricated and (hard_warnings or substantive):
+            reasons = []
+            if hard_warnings:
+                reasons.append("机械：" + "；".join(hard_warnings[:2]))
+            if substantive:
+                reasons.append("审校：" + "/".join(sorted(substantive)))
+            _say("  分数达标但仍有实质问题（" + "；".join(reasons) + "），继续修改")
 
         # 有编造时额外给一轮定向修复；最多比档位多一轮，封顶 4 轮。
         if fabricated and limit < min(4, max_rounds + 1):
@@ -871,11 +1011,15 @@ def author_note(
     write_tools: bool = True,
     emoji: bool = True,
     course_profile: str = "",
+    glossary: str = "",
+    course_map: str = "",
     log=None,
     on_progress=None,
 ) -> NoteSummary:
     usable = [s for s in segments if "noise" not in s.flags] or segments
     total_chars = sum(len(s.text) for s in usable)
+    # 规划看全局结构，取样预算给得比写作宽松；写作仍按 max_chars 分段。
+    plan_budget = min(240_000, max(max_chars * 3, PLAN_SAMPLE_CHARS))
 
     def _say(msg: str) -> None:
         if log:
@@ -888,7 +1032,11 @@ def author_note(
     if total_chars <= max_chars:
         if on_progress:
             on_progress(0.15, "规划结构")
-        plan = plan_note(client, course, episode, usable, profile_hint=course_profile)
+        plan_segments = usable
+        plan = plan_note(
+            client, course, episode, usable, profile_hint=course_profile,
+            glossary=glossary, course_map=course_map,
+        )
         _say(f"  规划：{TYPE_LABEL.get(plan.content_type, plan.content_type)}，{len(plan.sections)} 个知识点")
 
         if on_progress:
@@ -897,7 +1045,7 @@ def author_note(
         tools = WriteTools(grab=grab) if (grab and write_tools) else None
         draft = write_note(
             client, course, episode, plan, usable,
-            visual=visual, tools=tools, emoji_rule=emoji_rule,
+            visual=visual, glossary=glossary, tools=tools, emoji_rule=emoji_rule,
         )
         if tools is not None and tools.used:
             _say(f"  写作时用了工具：{'、'.join(tools.used)}")
@@ -906,7 +1054,11 @@ def author_note(
         _say(f"  转写较长（{total_chars} 字），分 {len(units)} 段撰写")
         if on_progress:
             on_progress(0.1, "规划结构")
-        plan = plan_note(client, course, episode, _sample_for_plan(usable, max_chars), profile_hint=course_profile)
+        plan_segments = _sample_for_plan(usable, plan_budget)
+        plan = plan_note(
+            client, course, episode, plan_segments, profile_hint=course_profile,
+            glossary=glossary, course_map=course_map,
+        )
         parts = []
         written: list[str] = []
         # 分段撰写时，每一段都看不到别的段：read_transcript 让模型能回看全文
@@ -918,8 +1070,8 @@ def author_note(
             try:
                 part = write_part(
                     client, course, episode, plan, unit, i, len(units),
-                    already=written[-8:], visual=visual, tools=tools,
-                    emoji_rule=emoji_rule,
+                    already=written[-8:], visual=visual, glossary=glossary,
+                    tools=tools, emoji_rule=emoji_rule,
                 )
             except Exception as e:
                 # 登录/配置错误必须上抛，让队列熔断；其余单段失败只损失这一段。
@@ -944,7 +1096,9 @@ def author_note(
             on_progress(0.72, "合并各段")
         joined = merge_by_headings(parts)
         try:
-            merged = merge_parts(client, course, episode, plan, parts)
+            merged = merge_parts(
+                client, course, episode, plan, parts, glossary=glossary,
+            )
         except Exception as e:
             if isinstance(e, TransNoteError) and (
                 e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID
@@ -954,11 +1108,11 @@ def author_note(
             _say(f"  合并调用失败（{type(e).__name__}: {e}），改用各段标题合并")
             merged = ""
         # 合并是一次额外调用，可能把内容压掉或截断；以前直接采信。
-        # 现在跟"各段原样拼接"比一下：掉一半以上或没有小节标题，就用拼接稿。
+        # 现在跟"各段原样拼接"比一下：掉 20% 以上或没有小节标题，就用拼接稿。
         if (
             not merged
             or not _usable_revision(joined, merged)
-            or len(merged) < len(joined) * 0.55
+            or len(merged) < len(joined) * 0.8
         ):
             if merged:
                 _say(f"  合并稿疑似丢内容（{len(merged)}/{len(joined)} 字），改用各段拼接")
@@ -971,11 +1125,14 @@ def author_note(
     # 初稿先做一次机械质检：疑似漏写的小节直接进审校提示词，比等用户发现靠谱
     quality = analyze(
         draft, sections=sections or [], segments=usable,
+        plan=plan, plan_segments=plan_segments,
         plan_sections=len(plan.sections), require_emoji=emoji,
-        content_type=plan.content_type,
+        content_type=plan.content_type, visual=visual,
     )
     if quality.missing_sections:
         _say(f"  初稿疑似漏写：{'、'.join(quality.missing_sections[:3])}")
+    if quality.hard_warnings:
+        _say(f"  初稿机械硬告警：{'；'.join(quality.hard_warnings[:3])}")
 
     score, rounds = 0, 0
     review_issues: list[dict] = []
@@ -986,16 +1143,20 @@ def author_note(
         draft, score, rounds = refine(
             client, draft, usable,
             max_rounds=max_review_rounds, threshold=quality_threshold,
-            hints=quality.missing_sections, log=log, issues_out=review_issues,
+            hints=quality.warnings, log=log, issues_out=review_issues,
             final_issues_out=final_review_issues,
+            sections=sections or [], plan=plan, plan_segments=plan_segments,
+            plan_sections=len(plan.sections), require_emoji=emoji,
+            content_type=plan.content_type, visual=visual,
             emoji_check=emoji_check, math_check=math_check,
         )
 
     # 最终稿再算一次：这才是要落盘、要跨版本比较的那份
     quality = analyze(
         draft, sections=sections or [], segments=usable,
+        plan=plan, plan_segments=plan_segments,
         plan_sections=len(plan.sections), require_emoji=emoji,
-        content_type=plan.content_type,
+        content_type=plan.content_type, visual=visual,
     )
     _say(f"  质检：{quality.summary_line()}")
 

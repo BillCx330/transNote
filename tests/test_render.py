@@ -17,7 +17,7 @@ from transnote.domain.models import (
     Segment,
     SubtitleDoc,
 )
-from transnote.render.markdown import render_note
+from transnote.render.markdown import course_folder_name, read_course_index, render_note
 from transnote.summarize.schema import NoteSummary
 
 
@@ -71,6 +71,32 @@ def _build(timestamps: bool):
     )
     cfg = Config(render={"timestamps": timestamps})
     return course, ep, doc, segments, sections, cfg, summary
+
+
+def test_read_course_index_supports_wiki_links_and_filters_current(tmp_path) -> None:
+    course, *_ = _build(timestamps=False)
+    cfg = Config(render={"export_dir": tmp_path})
+    folder = course_folder_name(course.title, course.id)
+    path = tmp_path / folder / "00-目录.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "\n".join(
+            [
+                "| # | 标题 | 一句话 |",
+                "|---|---|---|",
+                "| [[001-第一节|001]] | 元组定义 | 能定义元组 |",
+                "| [002](002-%E7%AC%AC%E4%BA%8C%E8%8A%82.md) | 列表操作 | 会增删改查 |",
+                "| 003 | 当前讲 | 这一讲不该出现 |",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out = read_course_index(cfg, course, before_idx=3)
+    assert "P001 元组定义：能定义元组" in out
+    assert "P002 列表操作：会增删改查" in out
+    assert "当前讲" not in out
 
 
 def test_render_timeline_on() -> None:

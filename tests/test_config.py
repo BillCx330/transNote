@@ -119,6 +119,14 @@ llm:
     assert "nope" in str(exc.value)
     assert "opencode" in str(exc.value)
 
+def test_summarize_fingerprint_includes_glossary() -> None:
+    """术语表现在会进写作提示词，改了必须让旧笔记失效。"""
+    one = Config(asr={"initial_prompt": "Copilot、PyTorch"})
+    two = Config(asr={"initial_prompt": "Copilot、TensorFlow"})
+    assert one.stage_fingerprint()["summarize"]["glossary"] == "Copilot、PyTorch"
+    assert one.stage_fingerprint()["summarize"] != two.stage_fingerprint()["summarize"]
+
+
 def test_funasr_provider_is_rejected_early(tmp_path: Path) -> None:
     p = _write(tmp_path, "asr: {provider: funasr}\n")
     with pytest.raises(Exception, match="FunASR"):

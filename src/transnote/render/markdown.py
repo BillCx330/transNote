@@ -213,6 +213,54 @@ def export_course_index(cfg: Config, course: Course, rows: list[dict]) -> Path |
     return target
 
 
+def read_course_index(
+    cfg: Config,
+    course: Course,
+    *,
+    before_idx: int | None = None,
+    limit: int = 40,
+    max_chars: int = 4000,
+) -> str:
+    """读回 `00-目录.md`，拼成规划提示词里的“前情提要”。
+
+    只在目录存在时生效；第一次全量跑时目录还没有生成，规划就按无前情处理。
+    目录的 `#` 列可能是 `[001](...)`、`[[001-标题|001]]` 或纯 `001`，所以
+    不能简单按 `|` 切；标题/一句话取最后两列，避免被 wiki 链接里的 `|` 干扰。
+    """
+    if not cfg.render.export_dir:
+        return ""
+    folder = course_folder_name(course.title, course.id)
+    path = Path(cfg.render.export_dir) / folder / "00-目录.md"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+    rows: list[str] = []
+    for line in text.splitlines():
+        if not line.startswith("|") or not line.rstrip().endswith("|"):
+            continue
+        first = line.split("|", 2)[1] if line.startswith("|") else ""
+        m_idx = re.search(r"\d{1,4}", first)
+        idx = int(m_idx.group()) if m_idx else None
+        if before_idx is not None and idx is not None and idx >= before_idx:
+            continue
+        # 贪婪的 `.*` 吃掉前两列；最后两列才是标题和一句话。
+        m = re.match(r"^\|.*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|\s*$", line)
+        if not m:
+            continue
+        title = m.group(1).strip()
+        goal = m.group(2).strip()
+        if not title or title in {"标题", "---"} or set(title) <= set("-: "):
+            continue
+        prefix = f"P{idx:03d} " if idx is not None else ""
+        rows.append(f"- {prefix}{title}：{goal}" if goal else f"- {prefix}{title}")
+
+    if not rows:
+        return ""
+    return "\n".join(rows[-max(1, limit):])[:max_chars]
+
+
 def make_ts_link(page_url: str, ms: int) -> str:
     """B 站支持 ?t=秒 跳转；URL 里已有参数时要用 &。"""
     sep = "&" if "?" in page_url else "?"

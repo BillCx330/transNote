@@ -17,21 +17,40 @@ SCHEMA_VERSION = 3
 
 @dataclass(slots=True)
 class PlanSection:
-    """规划里的一个部分。模型自己决定分几块、每块讲什么。"""
+    """规划里的一个部分。模型自己决定分几块、每块讲什么。
+
+    `from_line` / `to_line` 是**规划输入转写**的 1-based 句子编号（长课时
+    输入是开头/中段/结尾的采样，不是全量转写）。它们用于知识点级覆盖检查：
+    某个知识点对应的转写词，在笔记里找不找得到。
+    """
 
     title: str
     role: str = ""   # 定义 / 规则 / 示例 / 对比 / 步骤 / 易错 / 练习 / 背景
     hint: str = ""   # 这一部分要说清什么
+    from_line: int = 0
+    to_line: int = 0
 
     def to_dict(self) -> dict[str, Any]:
-        return {"title": self.title, "role": self.role, "hint": self.hint}
+        out = {"title": self.title, "role": self.role, "hint": self.hint}
+        if self.from_line or self.to_line:
+            out["from"] = self.from_line
+            out["to"] = self.to_line
+        return out
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "PlanSection":
+        def _int(value: Any) -> int:
+            try:
+                return max(0, int(float(str(value).strip())))
+            except (TypeError, ValueError, OverflowError):
+                return 0
+
         return cls(
             title=str(d.get("title") or "").strip(),
             role=str(d.get("role") or "").strip(),
             hint=str(d.get("hint") or "").strip(),
+            from_line=_int(d.get("from")),
+            to_line=_int(d.get("to")),
         )
 
 

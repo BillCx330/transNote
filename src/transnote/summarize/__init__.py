@@ -83,6 +83,19 @@ def summarize(
         _say("未找到 API Key（环境变量或 secrets/llm_key.txt），改用抽取式摘要")
         return _tag_settings(summarize_extractive(episode.title, sections, segments), cfg)
 
+    # 课程前情：目录是上一次任务结束时生成的；第一次全量跑时还没有，就为空。
+    # 它刻意不进入 summarize 幂等键：否则前面任何一集重写都会把后面所有集
+    # 判成过期，重跑成本会级联放大。它是软上下文，不是可复现的硬输入。
+    course_map = ""
+    try:
+        from ..render.markdown import read_course_index
+
+        course_map = read_course_index(cfg, course, before_idx=episode.idx)
+    except Exception:
+        course_map = ""
+    if course_map:
+        _say(f"  课程前情：{len(course_map)} 字")
+
     try:
         summary = author_note(
             client,
@@ -98,6 +111,8 @@ def summarize(
             write_tools=cfg.llm.write_tools,
             emoji=cfg.render.emoji_headings,
             course_profile=profile_label,
+            glossary=(cfg.asr.initial_prompt or "").strip(),
+            course_map=course_map,
             log=log,
             on_progress=on_progress,
         )

@@ -187,7 +187,7 @@ class LlmConfig(_Section):
     reasoning_effort: Literal["low", "medium", "high"] | None = None
     timeout_s: int = 120
     max_transcript_chars: int = 40000  # 超过这个长度才分段撰写
-    prompt_version: int = 29
+    prompt_version: int = 30
     # 写作阶段允许模型调工具（回看转写 / 补看一眼画面）。关掉就退回单次调用。
     write_tools: bool = True
     # 两套供应商配置，切换时只覆盖上面的扁平字段，不复制整份 config.yaml。
@@ -374,6 +374,9 @@ class Config(_Section):
                 "max_transcript_chars": self.llm.max_transcript_chars,
                 "review_rounds": spec.review_rounds,
                 "review_threshold": spec.review_threshold,
+                # 术语表现在会进规划/写作提示词，不再只影响 ASR；
+                # 改了统一用语必须重写笔记。
+                "glossary": self.asr.initial_prompt or "",
             },
         }
 

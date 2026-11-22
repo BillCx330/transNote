@@ -61,6 +61,7 @@ class FakeClient:
         self.plan_user = ""
         self.review_users: list[str] = []
         self.md_users: list[str] = []
+        self.md_tokens: list[int] = []
 
     def chat_json(self, system: str, user: str, *, max_tokens: int = 3000) -> dict:
         self.usage.calls += 1
@@ -82,6 +83,7 @@ class FakeClient:
         self.usage.calls += 1
         self.md_calls += 1
         self.md_users.append(user)
+        self.md_tokens.append(max_tokens)
         return self.draft
 
 
@@ -292,6 +294,52 @@ def test_auth_error_is_not_swallowed(monkeypatch):
         summarize_fn(Config(), *_summarize_inputs())
 
 
+def test_summarize_passes_glossary_and_course_map_to_author(tmp_path, monkeypatch):
+    """术语表和 00-目录.md 前情要真正接线到 author_note，而不是只存在配置里。"""
+    from dataclasses import replace
+
+    import transnote.summarize as summarize_mod
+    from transnote.config import Config
+    from transnote.render.markdown import course_folder_name
+    from transnote.summarize import summarize as summarize_fn
+    from transnote.summarize.schema import NoteSummary
+
+    monkeypatch.setattr(summarize_mod, "build_client", lambda _cfg, **_k: _FakeLlmClient())
+
+    course, ep, sections, segs = _summarize_inputs()
+    ep = replace(ep, idx=2)
+    cfg = Config(
+        app={"data_dir": tmp_path / "data"},
+        base_dir=tmp_path,
+        render={"export_dir": tmp_path / "notes"},
+        asr={"initial_prompt": "Copilot、PyTorch"},
+    )
+    index = (
+        tmp_path / "notes" / course_folder_name(course.title, course.id) / "00-目录.md"
+    )
+    index.parent.mkdir(parents=True)
+    index.write_text(
+        "| # | 标题 | 一句话 |\n|---|---|---|\n"
+        "| 001 | 元组定义 | 能定义元组 |\n"
+        "| 002 | 当前讲 | 不应进入前情 |\n",
+        encoding="utf-8",
+    )
+
+    captured: dict = {}
+
+    def fake_author(*_args, **kwargs):
+        captured.update(kwargs)
+        return NoteSummary(mode="llm", model="fake", markdown="## 1. 内容\n\n正文。\n")
+
+    monkeypatch.setattr(summarize_mod, "author_note", fake_author)
+    out = summarize_fn(cfg, course, ep, sections, segs)
+
+    assert out.mode == "llm"
+    assert captured["glossary"] == "Copilot、PyTorch"
+    assert "P001 元组定义：能定义元组" in captured["course_map"]
+    assert "当前讲" not in captured["course_map"]
+
+
 def test_other_llm_failures_still_degrade(monkeypatch):
     from transnote.config import Config
     from transnote.errors import ErrorCode, FatalError
@@ -395,7 +443,7 @@ def test_author_note_stores_review_issues():
 
 
 def test_short_merge_falls_back_to_concatenated_parts():
-    """合并调用可能把内容压掉：掉一半以上就改用各段拼接，而不是照样落盘。"""
+    """合并调用可能把内容压掉：明显变短（<80%）就改用各段拼接，而不是照样落盘。"""
     class ShortMerge(FakeClient):
         def chat_markdown(self, system, user, *, max_tokens=4000):
             self.usage.calls += 1
@@ -720,3 +768,194 @@ def test_author_note_splits_oversized_section_before_writing():
 
     assert summary.mode == "llm"
     assert client.md_calls >= 4     # 3 个 part + 1 次合并；旧逻辑只有 2 次
+
+
+def test_author_note_review_gets_plan_and_visual_context():
+    """审校要看到规划（核对覆盖度）和画面（校准专名），否则两边信息不对称。"""
+    client = FakeClient(draft=DRAFT)
+    author_note(
+        client, "c", "e", _segs(), max_review_rounds=1,
+        visual="[00:06] 画面显示 Copilot、GPT-4 Turbo",
+    )
+
+    prompt = client.review_users[0]
+    assert "笔记规划" in prompt
+    assert "元组的定义［定义］" in prompt
+    assert "Copilot" in prompt
+    assert "转写与画面冲突时以画面为准" in prompt
+    assert "写作者依据画面做出的纠正，不要判为编造" in prompt
+
+
+def test_review_prompt_orders_transcript_before_draft():
+    """稳定内容（原始转写）在前、每轮变化的初稿在后，便于前缀缓存。"""
+    draft = DRAFT + "\n\nDRAFT-ONLY-MARKER\n"
+    client = FakeClient(draft=draft)
+    review_once(client, draft, _segs(), plan_lines="1. 元组的定义［定义］")
+
+    prompt = client.review_users[0]
+    assert prompt.index("原始转写") < prompt.index("初稿")
+    assert prompt.index("[1]") < prompt.index("DRAFT-ONLY-MARKER")
+    assert prompt.index("判定规则") < prompt.index("初稿")
+
+
+def test_high_score_with_substantive_issue_keeps_reviewing():
+    """88 分但审校自己指出遗漏：不能因为分数过线就停止。"""
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[
+            {"score": 88, "issues": [{"type": "遗漏", "detail": "count/index 与列表同类方法"}],
+             "verdict": "pass", "revised": REVISED},
+            {"score": 92, "issues": [], "verdict": "pass", "revised": ""},
+        ],
+    )
+    summary = author_note(client, "c", "e", _segs(), max_review_rounds=2)
+    assert summary.usage["review_rounds"] == 2
+    assert "老师的补充" in summary.markdown
+
+
+def test_high_score_with_only_style_issue_stops():
+    """纯风格类「重复」交给重复度指标，不单独触发第二轮。"""
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[
+            {"score": 88, "issues": [{"type": "重复", "detail": "小结可以更短"}],
+             "verdict": "pass", "revised": REVISED},
+        ],
+    )
+    summary = author_note(client, "c", "e", _segs(), max_review_rounds=2)
+    assert summary.usage["review_rounds"] == 1
+    assert summary.markdown == DRAFT.strip()
+
+
+def test_high_score_with_hard_mechanical_warning_keeps_reviewing(monkeypatch):
+    """分数够了但机械硬告警还在时不能收敛：代码能证明的问题优先于模型自评。"""
+    from transnote.summarize import author as author_mod
+    from transnote.summarize.quality import QualityReport
+
+    reports = [
+        QualityReport(hard_warnings=["疑似复述"], warnings=["疑似复述"]),
+        QualityReport(),
+    ]
+    calls = {"n": 0}
+
+    def fake_analyze(*_args, **_kwargs):
+        report = reports[min(calls["n"], len(reports) - 1)]
+        calls["n"] += 1
+        return report
+
+    monkeypatch.setattr(author_mod, "analyze", fake_analyze)
+
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[
+            {"score": 90, "issues": [], "verdict": "pass", "revised": REVISED},
+            {"score": 92, "issues": [], "verdict": "pass", "revised": ""},
+        ],
+    )
+    final, score, rounds = refine(client, DRAFT, _segs(), max_rounds=2, threshold=80)
+
+    assert len(client.review_users) == 2
+    assert rounds == 2
+    assert score == 92
+    assert "老师的补充" in final
+
+
+def test_plan_sampling_uses_wider_budget_than_writing():
+    """长课的规划取样不能被写作阈值卡住：中段知识点要能进规划。"""
+    segs = _segs(n=60, pad=400)
+    marker = "独特标记：拉格朗日乘子法与对偶问题。" * 20
+    segs[20] = Segment(
+        id=segs[20].id, start_ms=segs[20].start_ms, end_ms=segs[20].end_ms,
+        text=marker, source="asr",
+    )
+    client = FakeClient(draft=DRAFT)
+    author_note(client, "c", "e", segs, max_review_rounds=0, max_chars=3000)
+
+    assert "拉格朗日乘子法" in client.plan_user
+
+
+def test_glossary_and_course_map_reach_plan_and_write_prompts():
+    client = FakeClient(draft=DRAFT)
+    author_note(
+        client, "c", "e", _segs(), max_review_rounds=0,
+        glossary="NumPy、ndarray", course_map="上一讲：数组的创建与索引",
+    )
+
+    assert "NumPy、ndarray" in client.plan_user
+    assert "上一讲：数组的创建与索引" in client.plan_user
+    assert "不要另造译名" in client.plan_user
+
+    writes = [u for u in client.md_users if "结构：" in u]
+    assert writes
+    assert "NumPy、ndarray" in writes[0]
+    assert "上一讲：数组的创建与索引" not in writes[0]
+
+
+def test_glossary_reaches_part_prompts():
+    client = FakeClient(draft=DRAFT)
+    author_note(
+        client, "c", "e", _segs(n=60, pad=400), max_review_rounds=0,
+        max_chars=3000, glossary="NumPy、ndarray",
+    )
+
+    part_prompts = [u for u in client.md_users if "这是同一讲课程的第" in u]
+    assert part_prompts
+    assert all("NumPy、ndarray" in u for u in part_prompts)
+
+
+def test_merge_max_tokens_grows_with_joined_length():
+    from transnote.summarize.author import merge_parts
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    plan = NotePlan(content_type="programming", sections=[PlanSection(title="x")])
+
+    small_client = FakeClient(draft=DRAFT)
+    merge_parts(small_client, "c", "e", plan, ["## 小\n\n短。"])
+    big_parts = [f"## 第{i}节\n\n" + "内容。" * 1500 for i in range(6)]
+    big_client = FakeClient(draft=DRAFT)
+    merge_parts(big_client, "c", "e", plan, big_parts)
+
+    assert small_client.md_tokens == [16000]
+    assert big_client.md_tokens[-1] == 32000
+    assert big_client.md_tokens[-1] > small_client.md_tokens[-1]
+
+
+def test_three_quarter_merge_is_rejected():
+    """0.75 倍长度仍可能丢内容：合并稿必须接近确定性拼接稿的 80%。"""
+    from transnote.summarize.author import merge_by_headings
+
+    class ThreeQuarterMerge(FakeClient):
+        def __init__(self):
+            super().__init__(draft=DRAFT)
+            self.parts: list[str] = []
+
+        def chat_markdown(self, system, user, *, max_tokens=4000):
+            if "这是同一讲课程的第" in user:
+                self.usage.calls += 1
+                self.md_calls += 1
+                self.md_users.append(user)
+                self.md_tokens.append(max_tokens)
+                idx = len(self.parts) + 1
+                part = f"## 第{idx}节\n\n这是第 {idx} 段的内容。" + "补充内容。" * 120
+                self.parts.append(part)
+                return part
+            if "合并成一份完整笔记" in user:
+                self.usage.calls += 1
+                self.md_calls += 1
+                self.md_users.append(user)
+                self.md_tokens.append(max_tokens)
+                joined = merge_by_headings(self.parts)
+                target = int(len(joined) * 0.75)
+                head = "## 合并稿\n\nTOO-SHORT-MERGE\n\n"
+                return head + "字" * max(0, target - len(head))
+            return super().chat_markdown(system, user, max_tokens=max_tokens)
+
+    client = ThreeQuarterMerge()
+    summary = author_note(
+        client, "c", "e", _segs(n=60, pad=400),
+        max_review_rounds=0, max_chars=3000,
+    )
+
+    assert summary.usage["merge_fallback"] is True
+    assert "TOO-SHORT-MERGE" not in summary.markdown
+    assert "## 第1节" in summary.markdown
