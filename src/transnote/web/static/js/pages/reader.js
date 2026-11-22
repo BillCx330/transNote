@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc27';
-import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc27';
-import { navigate } from '../router.js?v=20261121-rc27';
+import { api } from '../api.js?v=20261121-rc30';
+import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc30';
+import { navigate } from '../router.js?v=20261121-rc30';
 
 const DROP_TAGS = 'script,iframe,object,embed,link,meta,form,base,style,noscript';
 
@@ -110,7 +110,7 @@ export default async function reader({ params, query }) {
     <div class="reader-topbar">
       <a class="btn small subtle" href="/courses/${encodeURIComponent(courseId)}" data-link>← 返回合集</a>
       <div class="title"><b>${esc(displayTitle)}</b><span>${esc(course.up_name || '')} · P${idx}${fm.duration ? ` · ${esc(fm.duration)}` : ''}</span></div>
-      <div class="reader-search"><span class="mini">⌕</span><input id="note-search" placeholder="在笔记中查找" aria-label="在笔记中查找"><span class="search-count" id="note-search-count"></span><button class="search-nav" id="note-search-prev" title="上一个匹配" aria-label="上一个匹配">↑</button><button class="search-nav" id="note-search-next" title="下一个匹配" aria-label="下一个匹配">↓</button></div>
+      <div class="reader-search"><span class="mini">⌕</span><input id="note-search" placeholder="在笔记中查找" aria-label="在笔记中查找"></div>
       <button class="btn small subtle" id="font-dec" title="减小字号" aria-label="减小字号">A−</button>
       <button class="btn small subtle" id="font-inc" title="增大字号" aria-label="增大字号">A+</button>
       <a class="btn small" href="/api/note?course_id=${encodeURIComponent(courseId)}&idx=${idx}&download=1" download="p${String(idx).padStart(3, '0')}.md">下载 .md</a>
@@ -136,6 +136,9 @@ export default async function reader({ params, query }) {
           ${Number(fm.fabrication_issues || 0) > 0 ? `<div class="meta-row"><span>编造风险</span><b><span class="badge danger">${esc(fm.fabrication_issues)} 条</span></b></div>` : ''}
           <div class="meta-row"><span>生成于</span><b>${esc((fm.generated_at || '').slice(0, 16).replace('T', ' '))}</b></div>
         </div>
+        <div class="meta-card" id="match-card" hidden><h4>搜索</h4>
+          <div class="match-row"><span class="mini" id="match-side-count">0/0</span><span class="spacer"></span><button class="btn small" id="match-side-prev" title="上一个匹配" aria-label="上一个匹配">↑</button><button class="btn small" id="match-side-next" title="下一个匹配" aria-label="下一个匹配">↓</button></div>
+        </div>
         <div class="meta-card"><h4>阅读</h4>
           <div class="reader-actions">
             <button class="btn small" id="reader-immersive">沉浸阅读</button>
@@ -149,7 +152,8 @@ export default async function reader({ params, query }) {
           </div>
         </div>
       </aside>
-    </div>`;
+    </div>
+    <div class="match-float" id="match-float" hidden><span class="mini" id="match-float-count">0/0</span><button class="search-nav" id="match-float-prev" title="上一个匹配" aria-label="上一个匹配">↑</button><button class="search-nav" id="match-float-next" title="下一个匹配" aria-label="下一个匹配">↓</button></div>`;
 
   const paper = page.querySelector('#note-paper');
   stripHeadingEmoji(paper);
@@ -236,12 +240,26 @@ export default async function reader({ params, query }) {
     tocLinks.forEach((x) => x.classList.toggle('active', x === a));
   }));
   const search = page.querySelector('#note-search');
-  const searchCount = page.querySelector('#note-search-count');
-  const searchPrev = page.querySelector('#note-search-prev');
-  const searchNext = page.querySelector('#note-search-next');
+  const matchCard = page.querySelector('#match-card');
+  const matchFloat = page.querySelector('#match-float');
+  const searchCount = page.querySelector('#match-side-count');
+  const searchPrev = page.querySelector('#match-side-prev');
+  const searchNext = page.querySelector('#match-side-next');
+  const floatCount = page.querySelector('#match-float-count');
+  const floatPrev = page.querySelector('#match-float-prev');
+  const floatNext = page.querySelector('#match-float-next');
   let searchHits = [];
   let searchIndex = -1;
   let searchNeedle = '';
+
+  function setMatchUi() {
+    const total = searchHits.length;
+    const label = total ? `${searchIndex + 1}/${total}` : '';
+    [searchCount, floatCount].forEach((el) => { if (el) el.textContent = label; });
+    [searchPrev, searchNext, floatPrev, floatNext].forEach((el) => { if (el) el.disabled = total < 2; });
+    if (matchCard) matchCard.hidden = !total;
+    if (matchFloat) matchFloat.hidden = !total;
+  }
 
   function clearSearchMarks() {
     const marks = [...paper.querySelectorAll('mark.search-hit')];
@@ -294,21 +312,19 @@ export default async function reader({ params, query }) {
 
   function focusSearchHit(index, { scroll = true } = {}) {
     if (!searchHits.length) {
-      if (searchCount) searchCount.textContent = '0';
-      if (searchPrev) searchPrev.disabled = true;
-      if (searchNext) searchNext.disabled = true;
+      setMatchUi();
       return;
     }
     searchIndex = (index + searchHits.length) % searchHits.length;
     searchHits.forEach((mark, i) => mark.classList.toggle('current', i === searchIndex));
-    if (searchCount) searchCount.textContent = `${searchIndex + 1}/${searchHits.length}`;
-    if (searchPrev) searchPrev.disabled = false;
-    if (searchNext) searchNext.disabled = false;
+    setMatchUi();
     if (scroll) {
-      searchHits[searchIndex].scrollIntoView({
-        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-        block: 'center',
-      });
+      const mark = searchHits[searchIndex];
+      const rect = mark.getBoundingClientRect();
+      const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      // Long jumps should land immediately; smooth scrolling several screens feels broken.
+      const far = Math.abs(rect.top - innerHeight / 2) > innerHeight * 0.9;
+      mark.scrollIntoView({ behavior: reduce || far ? 'instant' : 'smooth', block: 'center' });
     }
   }
 
@@ -319,41 +335,34 @@ export default async function reader({ params, query }) {
     const needle = String(raw || '').trim();
     searchNeedle = needle;
     if (!needle) {
-      if (searchCount) searchCount.textContent = '';
-      if (searchPrev) searchPrev.disabled = true;
-      if (searchNext) searchNext.disabled = true;
+      setMatchUi();
       return;
     }
     searchHits = markMatches(needle);
     if (!searchHits.length) {
-      if (searchCount) searchCount.textContent = '0';
-      if (searchPrev) searchPrev.disabled = true;
-      if (searchNext) searchNext.disabled = true;
+      setMatchUi();
       if (toastEmpty) toast('没有找到', 'error');
       return;
     }
     focusSearchHit(0, { scroll });
   }
 
+  const stepMatch = (delta) => {
+    const q = search.value.trim();
+    if (q !== searchNeedle) runSearch(q, { toastEmpty: true });
+    else if (!searchHits.length) runSearch(q);
+    else focusSearchHit(searchIndex + delta);
+  };
+  [searchPrev, searchNext, floatPrev, floatNext].forEach((btn, i) => {
+    btn?.addEventListener('click', () => stepMatch(i % 2 === 0 ? -1 : 1));
+  });
+
   search?.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
-    runSearch(search.value, { toastEmpty: true });
+    if (!searchHits.length || searchNeedle !== search.value.trim()) runSearch(search.value, { toastEmpty: true });
+    else stepMatch(e.shiftKey ? -1 : 1);
   });
-  searchPrev?.addEventListener('click', () => {
-    const q = search.value.trim();
-    if (q !== searchNeedle) runSearch(q, { toastEmpty: true });
-    else if (!searchHits.length) runSearch(q);
-    else focusSearchHit(searchIndex - 1);
-  });
-  searchNext?.addEventListener('click', () => {
-    const q = search.value.trim();
-    if (q !== searchNeedle) runSearch(q, { toastEmpty: true });
-    else if (!searchHits.length) runSearch(q);
-    else focusSearchHit(searchIndex + 1);
-  });
-  if (searchPrev) searchPrev.disabled = true;
-  if (searchNext) searchNext.disabled = true;
 
   const initialQuery = (query?.get('q') || '').trim();
   if (initialQuery && search) {

@@ -453,16 +453,35 @@ body.reader-immersive .note-paper h2, body.reader-immersive .note-paper h3 { scr
 .reader-topbar .title span { font-size: 11px; color: var(--text-3); }
 .reader-search { display: flex; align-items: center; gap: 6px; padding: 4px 9px; border: 1px solid var(--stroke-strong); border-radius: 6px; background: var(--surface); }
 .reader-search input { border: 0; background: transparent; flex: 1; min-width: 0; width: 150px; font-size: 12px; outline: none; }
-.reader-search .search-count { min-width: 28px; text-align: center; color: var(--text-3); font-size: 10px; font-variant-numeric: tabular-nums; }
-.reader-search .search-nav { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-3); font-size: 12px; line-height: 1; }
-.reader-search .search-nav:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
-.reader-search .search-nav:disabled { opacity: .25; cursor: default; }
+.match-row { display: flex; align-items: center; gap: 6px; }
+.match-row .mini { min-width: 34px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.match-row .btn { min-width: 30px; padding: 3px 0; }
+.match-float { display: none; }
 .search-hit { padding: 0 1px; border-radius: 3px; background: var(--mark-bg); color: var(--text); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .search-hit.current { background: var(--mark-current); box-shadow: 0 0 0 1px var(--mark-ring); }
 
 @media (max-width: 1180px) {
   .reader-layout { grid-template-columns: 180px minmax(0, 1fr); }
   .reader-meta { display: none; }
+  .match-float:not([hidden]) {
+    position: fixed;
+    left: 50%;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    z-index: 35;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 6px 4px 12px;
+    border: 1px solid var(--stroke-strong);
+    border-radius: 999px;
+    background: var(--surface);
+  }
+  .match-float .mini { min-width: 34px; color: var(--text-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .match-float .search-nav { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-2); font-size: 13px; line-height: 1; }
+  .match-float .search-nav:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+  .match-float .search-nav:disabled { opacity: .3; cursor: default; }
+  .page:has(.match-float:not([hidden])) { padding-bottom: 88px; }
 }
 @media (max-width: 900px) {
   .reader-topbar .title { flex: 1 1 200px; min-width: 200px; }
