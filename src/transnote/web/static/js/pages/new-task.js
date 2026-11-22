@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc38';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc38';
-import { navigate } from '../router.js?v=20261121-rc38';
+import { api } from '../api.js?v=20261121-rc41';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc41';
+import { navigate } from '../router.js?v=20261121-rc41';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -161,6 +161,48 @@ function modelLabel() {
   return `${preset.label || state.preset || '默认供应商'} · ${chosen?.name || chosen?.id || preset.model || '供应商默认'}`;
 }
 
+function fmtModelMB(mb) {
+  const n = Number(mb || 0);
+  if (!n) return '未知';
+  return n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.round(n)} MB`;
+}
+
+function asrModelInfo(name) {
+  return (meta?.asr?.models || []).find((m) => m.name === name) || {};
+}
+
+function asrOptionLabel(name, label) {
+  const info = asrModelInfo(name);
+  if (!info.name) return label;
+  return info.downloaded
+    ? `已缓存 · ${label}`
+    : `需下载 ${fmtModelMB(info.download_mb)} · ${label}`;
+}
+
+function asrCacheSuffix(name) {
+  const info = asrModelInfo(name);
+  if (!info.name) return '';
+  return info.downloaded ? ' · 已缓存' : ` · 未缓存（约 ${fmtModelMB(info.download_mb)}）`;
+}
+
+function cudaInfo() {
+  return meta?.asr?.cuda || { ok: false, detail: '尚未检测' };
+}
+
+function asrEnvHtml() {
+  const info = meta?.asr || {};
+  const cuda = cudaInfo();
+  const models = info.models || [];
+  const cached = models.filter((m) => m.downloaded).map((m) => m.name);
+  const missing = models.filter((m) => !m.downloaded).map((m) => m.name);
+  return `<div class="asr-env">
+    <div class="asr-env-row"><span class="asr-dot ${info.engine_available === false ? 'warn' : 'ok'}"></span><b>引擎</b><span>${info.engine_available === false ? "未安装 faster-whisper（pip install -e '.[asr-whisper]'）" : 'faster-whisper 已安装'}</span></div>
+    <div class="asr-env-row"><span class="asr-dot ${cuda.ok ? 'ok' : 'warn'}"></span><b>GPU</b><span>${cuda.ok ? '可用' : '不可用'} · ${esc(cuda.detail || '')}</span></div>
+    <div class="asr-env-row"><span class="asr-dot ${missing.length ? 'warn' : 'ok'}"></span><b>模型缓存</b><span>${cached.length ? `已缓存 ${esc(cached.join(' / '))}` : '尚无缓存'}${missing.length ? `；未缓存 ${esc(missing.join(' / '))}` : ''}</span></div>
+    ${info.cache_dir ? `<div class="asr-env-path"><b>缓存目录</b><span class="mono">${esc(info.cache_dir)}</span></div>` : ''}
+  </div>`;
+}
+
 function advancedBadge() {
   const d = meta?.defaults || {};
   let n = 0;
@@ -209,7 +251,7 @@ function summary() {
     <div class="summary-row"><span>质量档位</span><b>${esc(tierFor().label || state.quality)}</b></div>
     <div class="tier-detail compact">
       <div class="tier-params">
-        <div><span>转写</span><b>${esc(effectiveAsr())}${state.asrDevice !== 'auto' ? ` · ${esc(state.asrDevice)}` : ''}</b></div>
+        <div><span>转写</span><b>${esc(effectiveAsr())}${state.asrDevice !== 'auto' ? ` · ${esc(state.asrDevice)}` : ''}${esc(asrCacheSuffix(effectiveAsr()))}</b></div>
         <div><span>补全遗漏</span><b>${esc(p.fill)}</b></div>
         <div><span>审校</span><b>${esc(reviewLabel())}</b></div>
         <div><span>分段窗口</span><b>${esc(p.window)}</b></div>
@@ -238,9 +280,11 @@ function summary() {
 function advancedOptions() {
   const d = meta?.defaults || {};
   const stages = (meta?.stages || Object.keys(STAGE_LABELS));
+  const cuda = cudaInfo();
   return `<details class="advanced" id="nt-advanced" ${state.advancedOpen ? 'open' : ''}>
     <summary><span>高级选项</span><span class="badge" id="nt-adv-badge">${esc(advancedBadge())}</span></summary>
     <div class="advbody">
+      ${asrEnvHtml()}
       <div class="form-grid">
         <label class="field"><span>审校轮数（覆盖档位）</span>
           <select class="select" id="nt-review">
@@ -251,8 +295,11 @@ function advancedOptions() {
         </label>
         <label class="field"><span>转写设备</span>
           <select class="select" id="nt-device">
-            ${[['auto', '自动（GPU 优先）'], ['cuda', '强制 GPU'], ['cpu', '强制 CPU']].map(([k, l]) => `<option value="${k}" ${state.asrDevice === k ? 'selected' : ''}>${l}</option>`).join('')}
+            <option value="auto" ${state.asrDevice === 'auto' ? 'selected' : ''}>自动（GPU 优先）</option>
+            <option value="cuda" ${state.asrDevice === 'cuda' ? 'selected' : ''} ${cuda.ok ? '' : 'disabled'}>强制 GPU${cuda.ok ? '' : '（本机不可用）'}</option>
+            <option value="cpu" ${state.asrDevice === 'cpu' ? 'selected' : ''}>强制 CPU</option>
           </select>
+          <span class="hint">${cuda.ok ? 'CUDA 已就绪，强制 GPU 会直接使用显卡' : 'CUDA 不可用；自动模式会回退 CPU，强制 GPU 已禁用'}</span>
         </label>
         <label class="field"><span>字幕语言优先</span>
           <select class="select" id="nt-subtitle-lang">
@@ -262,8 +309,9 @@ function advancedOptions() {
         <label class="field"><span>转写模型</span>
           <select class="select" id="nt-asr-model">
             <option value="" ${state.asrModel === '' ? 'selected' : ''}>跟随档位 / 课程预设</option>
-            ${ASR_MODELS.map(([k, l]) => `<option value="${k}" ${state.asrModel === k ? 'selected' : ''}>${l}</option>`).join('')}
+            ${ASR_MODELS.map(([k, l]) => `<option value="${k}" ${state.asrModel === k ? 'selected' : ''}>${esc(asrOptionLabel(k, l))}</option>`).join('')}
           </select>
+          <span class="hint">未缓存的模型首次使用会自动下载；体积见选项前缀</span>
         </label>
         <label class="field"><span>并发 / 超时（秒）</span>
           <div class="row"><input class="input" id="nt-jobs" type="number" min="1" max="4" value="${esc(state.jobs)}" aria-label="并发数"><input class="input" id="nt-timeout" type="number" min="0" step="1" value="${esc(state.timeout)}" aria-label="超时秒数"></div>
@@ -320,9 +368,11 @@ export default async function newTask() {
   const page = document.getElementById('page');
   meta = await api.get('/api/meta');
   if (!page.isConnected) return null;
+  if (meta?.asr?.cuda?.ok === false && state.asrDevice === 'cuda') state.asrDevice = 'auto';
 
   function applyDefaults() {
     const d = meta.defaults || {};
+    const cudaOk = meta?.asr?.cuda?.ok !== false;
     state.quality = d.quality || 'balanced';
     state.profile = d.course_profile || 'auto';
     state.preset = d.llm_preset || '';
@@ -332,7 +382,7 @@ export default async function newTask() {
     state.emoji = !!d.emoji;
     state.force = false;
     state.reviewRounds = '';
-    state.asrDevice = d.asr_device || 'auto';
+    state.asrDevice = (!cudaOk && d.asr_device === 'cuda') ? 'auto' : (d.asr_device || 'auto');
     state.subtitleLang = d.subtitle_lang || 'zh';
     state.jobs = d.jobs ?? 1;
     state.timeout = d.timeout_s ?? 0;
@@ -466,7 +516,7 @@ export default async function newTask() {
           </div>
           <div class="step-panel ${step === 3 ? 'active' : ''}">
             <div class="form-grid">
-              <label class="field"><span>质量档位</span><select class="select" id="nt-quality">${(meta.tiers || []).map((t) => `<option value="${esc(t.key)}" ${state.quality === t.key ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select><span class="hint">${esc(tierFor().tagline || '')}</span></label>
+              <label class="field"><span>质量档位</span><select class="select" id="nt-quality">${(meta.tiers || []).map((t) => `<option value="${esc(t.key)}" ${state.quality === t.key ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select><span class="hint">${esc(tierFor().tagline || '')} · 转写 ${esc(effectiveAsr())}${esc(asrCacheSuffix(effectiveAsr()))}</span></label>
               <label class="field"><span>课程类型</span><select class="select" id="nt-profile"><option value="auto" ${state.profile === 'auto' ? 'selected' : ''}>自动识别</option>${(meta.course_profiles || []).map((p) => `<option value="${esc(p.key)}" ${state.profile === p.key ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}<option value="none" ${state.profile === 'none' ? 'selected' : ''}>不套预设</option></select><span class="hint">只影响转写模型、术语表和推理强度；笔记结构由内容自动判断。</span></label>
               <label class="field"><span>模型供应商</span><select class="select" id="nt-preset">${(meta.llm_presets || []).map((p) => `<option value="${esc(p.key)}" ${state.preset === p.key ? 'selected' : ''}>${esc(p.label || p.key)}</option>`).join('')}</select></label>
               <label class="field"><span>模型</span><select class="select" id="nt-model"><option value="">供应商默认</option>${models.map((m) => `<option value="${esc(m.id)}" ${state.model === m.id ? 'selected' : ''}>${esc(m.name || m.id)}</option>`).join('')}</select><span class="hint" id="nt-model-hint">${state.modelsLoading ? '正在读取可用模型…' : state.modelsError ? `模型列表获取失败：${esc(state.modelsError)}。可在高级选项里手动填写模型名。` : `共 ${models.length} 个可用模型`}</span></label>

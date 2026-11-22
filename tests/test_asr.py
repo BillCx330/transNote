@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from transnote.asr.faster_whisper import FasterWhisperEngine, _read_wav
+from transnote.asr.faster_whisper import FasterWhisperEngine, _read_wav, model_cache_status
 
 
 class _Seg:
@@ -171,3 +171,19 @@ def test_read_wav_chunked_matches_pcm(tmp_path: Path) -> None:
     assert arr is not None
     assert arr.shape == (16_000,)
     assert np.allclose(arr, pcm.astype(np.float32) / 32768.0)
+
+
+def test_model_cache_status_marks_cached_and_missing(tmp_path: Path) -> None:
+    """网页靠这个清单给 large-v3 等未下载模型加提示，不能漏报或误报。"""
+    snap = tmp_path / "models--Systran--faster-whisper-large-v3" / "snapshots" / "abc123"
+    snap.mkdir(parents=True)
+    (snap / "model.bin").write_bytes(b"x" * (2 * 1024 * 1024))
+
+    status = model_cache_status([tmp_path])
+    by_name = {m["name"]: m for m in status["models"]}
+
+    assert by_name["large-v3"]["downloaded"] is True
+    assert by_name["large-v3"]["disk_mb"] == 2
+    assert by_name["medium"]["downloaded"] is False
+    assert by_name["medium"]["download_mb"] > 0
+    assert status["cache_dir"] == str(tmp_path)

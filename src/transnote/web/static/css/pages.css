@@ -579,6 +579,17 @@ body.reader-immersive .page { max-width: none; padding-top: 24px; }
 .advanced[open] > summary::after { content: '－'; }
 .advanced > summary .badge { font-weight: 500; }
 .advanced .advbody { padding-top: 16px; }
+.asr-env { display: grid; gap: 6px; margin-bottom: 16px; padding: 10px 12px; border: 1px solid var(--stroke); border-radius: 8px; background: var(--surface-2); font-size: 11px; }
+.asr-env-row { display: flex; align-items: flex-start; gap: 8px; line-height: 1.5; }
+.asr-env-row b { min-width: 58px; color: var(--text-2); font-weight: 600; }
+.asr-env-row span:last-child { min-width: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.asr-dot { width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: var(--text-3); flex: 0 0 auto; }
+.asr-dot.ok { background: var(--success); }
+.asr-dot.warn { background: var(--warning); }
+.asr-env-path { display: grid; gap: 2px; color: var(--text-3); }
+.asr-env-path b { color: var(--text-3); font-weight: 500; }
+.asr-env-path .mono, .hint .mono { overflow-wrap: anywhere; }
+.asr-env-path .mono { font-size: 10px; overflow-wrap: anywhere; }
 .advanced .adv-checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; margin-top: 14px; }
 .advanced .adv-checks .check-control { min-height: 38px; }
 .tier-compare { font-size: 12px; }

@@ -797,6 +797,34 @@ def _tier_payload(tier) -> dict:
     }
 
 
+def _asr_meta() -> dict:
+    """报告本机转写环境：引擎、CUDA、已缓存模型，供网页标注选项。"""
+    from importlib.util import find_spec
+
+    info: dict[str, Any] = {
+        "engine": "faster-whisper",
+        "engine_available": find_spec("faster_whisper") is not None,
+        "cuda": {"ok": False, "detail": "尚未检测"},
+        "models": [],
+        "cache_dir": "",
+        "cache_dirs": [],
+    }
+    try:
+        from ..asr.faster_whisper import cuda_status
+
+        ok, detail = cuda_status()
+        info["cuda"] = {"ok": bool(ok), "detail": detail}
+    except Exception as e:  # 缺少 ctranslate2 等
+        info["cuda"] = {"ok": False, "detail": f"检测失败：{type(e).__name__}: {e}"}
+    try:
+        from ..asr.faster_whisper import model_cache_status
+
+        info.update(model_cache_status())
+    except Exception as e:
+        info["cache_error"] = f"{type(e).__name__}: {e}"
+    return info
+
+
 @app.get("/api/meta")
 def meta() -> dict:
     cfg = _cfg()
@@ -828,6 +856,7 @@ def meta() -> dict:
         "llm_preset": cfg.llm.active_preset or "",
         "llm_presets": presets,
         "course_profiles": course_profiles,
+        "asr": _asr_meta(),
         "host": cfg.app.host,
         "port": cfg.app.port,
         # 高级选项的默认值：前端用它初始化 + 「恢复默认」

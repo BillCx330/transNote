@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc38';
-import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc38';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc38';
+import { api } from '../api.js?v=20261121-rc41';
+import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc41';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc41';
 
 function fmtBytes(n) {
   const value = Number(n || 0);
@@ -25,6 +25,23 @@ export default async function settings({ query }) {
   const [metaInitial, settings] = await Promise.all([api.get('/api/meta'), api.get('/api/settings')]);
   let meta = metaInitial;
   if (!page.isConnected) return null;
+  const asrInfo = () => meta?.asr || {};
+  const asrModelInfo = (name) => (asrInfo().models || []).find((m) => m.name === name) || {};
+  const fmtModelMB = (mb) => {
+    const n = Number(mb || 0);
+    if (!n) return '未知';
+    return n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.round(n)} MB`;
+  };
+  const asrOptionLabel = (name, label) => {
+    const info = asrModelInfo(name);
+    if (!info.name) return label;
+    return info.downloaded ? `已缓存 · ${label}` : `需下载 ${fmtModelMB(info.download_mb)} · ${label}`;
+  };
+  const asrCacheCell = (tier) => {
+    const info = asrModelInfo(tier.asr_model);
+    if (!info.name) return '—';
+    return info.downloaded ? '已缓存' : `需下载 ${fmtModelMB(info.download_mb)}`;
+  };
   const cfg = settings || {};
   let activePreset = cfg.llm?.preset || meta.llm_preset || '';
   const events = new AbortController();
@@ -89,8 +106,13 @@ export default async function settings({ query }) {
     const base = custom || (meta.tiers || []).find((t) => t.key === 'balanced') || {};
     const windowMin = Math.round(Number(base.window_ms || 600_000) / 60_000);
     const tiers = (meta.tiers || []).filter((t) => !t.placeholder);
+    const cuda = asrInfo().cuda || { ok: false, detail: '尚未检测' };
+    const asrModels = asrInfo().models || [];
+    const cached = asrModels.filter((m) => m.downloaded).map((m) => m.name);
+    const missing = asrModels.filter((m) => !m.downloaded).map((m) => m.name);
     const compareRows = [
       ['转写模型', (t) => t.asr_model],
+      ['本机缓存', (t) => asrCacheCell(t)],
       ['补字幕缺口', (t) => (t.fill_gaps ? '开启' : '关闭')],
       ['章节窗口', (t) => `${Math.round(Number(t.window_ms || 0) / 60_000)} 分钟`],
       ['审校轮数', (t) => t.review_rounds],
@@ -104,9 +126,10 @@ export default async function settings({ query }) {
       <div class="hint">模型和 base_url 在 config.yaml 的 llm.presets 里维护；网页负责选择、测试与本次任务覆盖。</div>
     </div></div></div>
     <div class="card settings-card"><div class="card-head"><h3>自定义质量档位</h3><div class="right"><span class="badge ${custom ? 'success' : 'warn'}">${custom ? `已配置 · ${esc(custom.label)}` : '未配置'}</span></div></div><div class="card-body">
+      <div class="hint" style="margin-bottom:12px">GPU：${cuda.ok ? '可用' : '不可用'} · ${esc(cuda.detail || '')}<br>已缓存：${esc(cached.join(' / ') || '无')}${missing.length ? `；未缓存：${esc(missing.join(' / '))}` : ''}${asrInfo().cache_dir ? `<br>缓存目录 <span class="mono">${esc(asrInfo().cache_dir)}</span>` : ''}</div>
       <div class="form-grid">
         <label class="field"><span>档位名称</span><input class="input" id="tier-label" maxlength="8" placeholder="例如 精读" value="${esc(custom?.label || '')}"></label>
-        <label class="field"><span>转写模型</span><select class="select" id="tier-asr">${[['tiny', 'tiny（最快）'], ['base', 'base'], ['small', 'small'], ['medium', 'medium'], ['large-v3', 'large-v3（最准）']].map(([k, l]) => `<option value="${k}" ${base.asr_model === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="field"><span>转写模型</span><select class="select" id="tier-asr">${[['tiny', 'tiny（最快）'], ['base', 'base'], ['small', 'small'], ['medium', 'medium'], ['large-v3', 'large-v3（最准）']].map(([k, l]) => `<option value="${k}" ${base.asr_model === k ? 'selected' : ''}>${esc(asrOptionLabel(k, l))}</option>`).join('')}</select></label>
         <label class="field"><span>章节窗口（分钟）</span><input class="input" id="tier-window" type="number" min="2" max="30" value="${esc(windowMin)}"></label>
         <label class="field"><span>审校轮数</span><input class="input" id="tier-rounds" type="number" min="0" max="4" value="${esc(base.review_rounds ?? 2)}"></label>
         <label class="field"><span>自评阈值</span><input class="input" id="tier-threshold" type="number" min="50" max="95" value="${esc(base.review_threshold ?? 80)}"></label>

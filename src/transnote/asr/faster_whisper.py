@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from ..errors import ErrorCode, FatalError, RetryableError
+from ..quality import SUPPORTED_ASR
 from .base import AsrChunk, ProgressFn
 
 
@@ -368,3 +369,100 @@ class FasterWhisperEngine:
 
 def default_download_root() -> Path:
     return Path(os.environ.get("TRANSNOTE_MODEL_DIR", "./data/models")).resolve()
+
+
+# 首次下载的大致体积（MB），用于界面提前提示；已缓存时另给实际 model.bin 大小。
+MODEL_DOWNLOAD_MB: dict[str, int] = {
+    "tiny": 75,
+    "base": 145,
+    "small": 484,
+    "medium": 1_530,
+    "large-v3": 3_090,
+}
+
+_MODEL_REPOS = {
+    name: f"models--Systran--faster-whisper-{name}" for name in SUPPORTED_ASR
+}
+
+
+def model_cache_dirs() -> list[Path]:
+    """faster-whisper / huggingface_hub 可能使用的权重目录，按优先级排列。"""
+    out: list[Path] = []
+
+    def add(path: Path | str | None) -> None:
+        if not path:
+            return
+        p = Path(path).expanduser()
+        if p not in out:
+            out.append(p)
+
+    add(os.environ.get("HF_HUB_CACHE"))
+    hf_home = os.environ.get("HF_HOME")
+    if hf_home:
+        add(Path(hf_home) / "hub")
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    if xdg:
+        add(Path(xdg) / "huggingface" / "hub")
+    add(Path.home() / ".cache" / "huggingface" / "hub")
+    add(default_download_root())
+    return out
+
+
+def _model_bin(repo: Path) -> Path | None:
+    direct = repo / "model.bin"
+    if direct.is_file():
+        return direct
+    snapshots = repo / "snapshots"
+    if not snapshots.is_dir():
+        return None
+    try:
+        for snap in snapshots.iterdir():
+            candidate = snap / "model.bin"
+            if snap.is_dir() and candidate.is_file():
+                return candidate
+    except OSError:
+        return None
+    return None
+
+
+def cached_model_paths(roots: list[Path] | None = None) -> dict[str, Path]:
+    """返回已缓存的模型名 → model.bin 路径。"""
+    found: dict[str, Path] = {}
+    for root in roots if roots is not None else model_cache_dirs():
+        for name, repo_name in _MODEL_REPOS.items():
+            if name in found:
+                continue
+            path = _model_bin(root / repo_name)
+            if path is not None:
+                found[name] = path
+    return found
+
+
+def model_cache_status(roots: list[Path] | None = None) -> dict:
+    """给网页用的模型缓存清单；不下载、不加载权重。"""
+    dirs = [Path(p) for p in (roots if roots is not None else model_cache_dirs())]
+    found = cached_model_paths(dirs)
+    existing = [p for p in dirs if p.exists()]
+    primary = existing[0] if existing else (dirs[0] if dirs else default_download_root())
+    models = []
+    for name in SUPPORTED_ASR:
+        path = found.get(name)
+        disk_mb = None
+        if path is not None:
+            try:
+                disk_mb = max(1, round(path.stat().st_size / 1024 / 1024))
+            except OSError:
+                pass
+        models.append(
+            {
+                "name": name,
+                "downloaded": path is not None,
+                "download_mb": MODEL_DOWNLOAD_MB.get(name, 0),
+                "disk_mb": disk_mb,
+            }
+        )
+    return {
+        "models": models,
+        "cache_dir": str(primary),
+        "cache_dirs": [str(p) for p in dirs],
+    }

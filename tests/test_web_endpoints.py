@@ -50,6 +50,18 @@ def test_spa_shell_and_retired_legacy_route():
         assert missing_api.status_code == 404
 
 
+def test_meta_reports_asr_environment():
+    import transnote.web.app as web_app
+
+    with TestClient(web_app.app) as client:
+        payload = client.get("/api/meta").json()
+    asr = payload["asr"]
+    assert [m["name"] for m in asr["models"]] == ["tiny", "base", "small", "medium", "large-v3"]
+    assert all({"downloaded", "download_mb"} <= set(m) for m in asr["models"])
+    assert {"ok", "detail"} <= set(asr["cuda"])
+    assert asr["cache_dir"]
+
+
 def test_settings_llm_key_is_saved_per_preset(tmp_path, monkeypatch):
     import transnote.web.app as web_app
 
