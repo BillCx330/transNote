@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc47';
-import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc47';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc47';
+import { api } from '../api.js?v=20261121-rc48';
+import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc48';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc48';
 
 function fmtBytes(n) {
   const value = Number(n || 0);
@@ -79,10 +79,24 @@ export default async function settings({ query }) {
     return diagnosticsHtml();
   }
 
+  function cookieBadge(cookie = {}) {
+    if (cookie.verify?.ok) return { cls: 'success', text: '已验证' };
+    if (cookie.verify && cookie.verify.ok === false) return { cls: 'danger', text: '登录失效' };
+    return { cls: 'warn', text: cookie.configured ? '已配置 · 未验证' : '未配置' };
+  }
+
+  function cookieMeta(cookie = {}) {
+    const base = cookie.preview || '未配置：拿不到 AI 字幕，也不能按观看历史定位集数。';
+    if (cookie.verify?.ok) return `${base} · 已验证${cookie.verify.uname ? `：${cookie.verify.uname}` : ''}`;
+    if (cookie.verify && cookie.verify.ok === false) return `${base} · ${cookie.verify.detail || '验证失败'}`;
+    return base;
+  }
+
   function credentialsHtml() {
     const cookie = cfg.cookie || {};
-    return `<div class="card settings-card"><div class="card-head"><h3>B 站 Cookie</h3><div class="right"><span class="badge ${cookie.verify?.ok ? 'success' : cookie.configured ? 'warn' : 'warn'}">${cookie.verify?.ok ? '已验证' : cookie.configured ? '已配置 · 未验证' : '未配置'}</span></div></div><div class="card-body stack">
-      <div class="mini">${esc(cookie.preview || '未配置：拿不到 AI 字幕，也不能按观看历史定位集数。')}${cookie.verified ? ' · 已验证' : ''}</div>
+    const badge = cookieBadge(cookie);
+    return `<div class="card settings-card"><div class="card-head"><h3>B 站 Cookie</h3><div class="right"><span class="badge ${badge.cls}" id="cookie-badge">${badge.text}</span></div></div><div class="card-body stack">
+      <div class="mini" id="cookie-meta">${esc(cookieMeta(cookie))}</div>
       <label class="field"><span>粘贴 Cookie（请求头 / cookies.txt / JSON）</span><textarea class="input" id="cookie-input" placeholder="SESSDATA=xxxx; bili_jct=yyyy; buvid3=zzzz"></textarea></label>
       <div class="row"><button class="btn primary" id="cookie-save">保存并验证</button><button class="btn" id="cookie-verify">验证当前</button><button class="btn danger" id="cookie-clear">清除</button></div>
       <div id="cookie-result" class="mini"></div>
@@ -346,8 +360,16 @@ export default async function settings({ query }) {
       } catch (e) { result('#cookie-result', false, e.message); }
     });
     page.querySelector('#cookie-verify')?.addEventListener('click', async () => {
-      try { const r = await api.post('/api/settings/cookie/verify'); result('#cookie-result', r.ok, r.ok ? '验证通过' : (r.detail || '验证失败')); }
-      catch (e) { result('#cookie-result', false, e.message); }
+      try {
+        const r = await api.post('/api/settings/cookie/verify');
+        const ok = !!r.verify?.ok;
+        const msg = ok
+          ? `验证通过${r.verify.uname ? `：${r.verify.uname}` : ''}`
+          : `验证失败：${r.verify?.detail || '未知原因'}`;
+        if (r.status) cfg.cookie = r.status;
+        render();
+        result('#cookie-result', ok, msg);
+      } catch (e) { result('#cookie-result', false, e.message); }
     });
     page.querySelector('#cookie-clear')?.addEventListener('click', async () => {
       if (!await confirmDialog({ title: '清除 Cookie？', body: '<div class="mini">清除后可能拿不到 AI 字幕，但仍可音频转写。</div>', confirmText: '清除', danger: true })) return;
