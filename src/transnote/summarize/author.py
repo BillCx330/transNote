@@ -48,8 +48,8 @@ class WriteTools:
 
     grab: Callable[..., Any] | None = None
     segments: list[Segment] | None = None
-    max_steps: int = 3
-    max_tool_calls: int = 2
+    max_steps: int = 4
+    max_tool_calls: int = 3
     used: list[str] = field(default_factory=list)
 
     def enabled(self) -> bool:
@@ -99,11 +99,11 @@ PLAN_MAX_CHARS = 40_000
 PLAN_SAMPLE_CHARS = 120_000
 
 EMOJI_ON = (
-    "- **每个 `##` 标题前加一个与内容相关的 emoji**，全篇 emoji 总数控制在 10 个以内；"
+    "- **每个 `##` 标题前加一个与内容相关的 emoji**；标题有几个就配几个，不另设总数上限；"
     "正文句子里不要插 emoji。例：`## 📦 元组的概念与特点`"
 )
 EMOJI_ON_CHECK = (
-    "检查 emoji：**每个二级标题前应有一个**，总数为 0 或超过 10 都算问题；"
+    "检查 emoji：**每个二级标题前应有一个**，缺失或与节数明显不符才算问题；"
     "正文句子中间不应出现 emoji。"
 )
 EMOJI_OFF = "- 不要使用 emoji（标题和正文都不要）。"
@@ -143,14 +143,18 @@ TYPE_GUIDE = {
     ),
     "math": (
         "符号第一次出现要说明含义；定理先给条件再给结论；"
-        "推导不能跳步；例题给完整解法而不只是答案。"
+        "推导不能跳步；例题给完整解法而不只是答案。例题按理解需要给，可以多个，"
+        "不受“一个知识点一个例子”的限制。"
         "**每一个数学记号都必须放进 `$...$`**：包括单字母 A、上下标 a_{ij}、"
         "转置 A^{T}、行列式 |A|、逆矩阵 A^{-1}、求和 \\sum、分块矩阵。"
         "禁止裸写 A^T、a_ij、|A|、A^{-1} 这种纯文本公式。"
     ),
-    "language": "每个语言点给 2-3 个例句并标注使用场景；区分书面语和口语；标出易混点。",
-    "tool": "按步骤写，每一步写清「操作」和「预期结果」；标注版本差异和替代做法。",
-    "general": "先给结论和框架，再给论据；能说清就不举例。",
+    "language": "每个语言点给 2-3 个例句并标注使用场景；区分书面语和口语；标出易混点。"
+                "例句数量按语言学习需要，不受“一个知识点一个例子”的限制。",
+    "tool": "按步骤写，每一步写清「操作」和「预期结果」；标注版本差异和替代做法。"
+            "关键步骤可以配截图说明或多组命令示例，不要为了“少举例”省掉操作细节。",
+    "general": "先给结论和框架，再给论据；需要例子帮助理解时就举，"
+               "优先用老师原例，不要为了凑数重复同一个例子。",
 }
 
 PLAN_PROMPT = """你在为一段课堂录像设计笔记结构。
@@ -169,11 +173,11 @@ programming / math / language / tool / general
 输出 JSON：
 {{
   "content_type": "上面五个之一",
-  "note_title": "本讲主题，12 字以内",
+  "note_title": "本讲主题，16 字以内",
   "learner_goal": "学完能达到什么，一句话",
   "sections": [
     {{
-      "title": "知识点名，12 字以内",
+      "title": "知识点名，16 字以内",
       "role": "定义|规则|示例|对比|步骤|易错|练习|延伸|背景",
       "hint": "这部分要说清哪几件事",
       "from": 1,
@@ -183,9 +187,9 @@ programming / math / language / tool / general
 }}
 
 要求：
-- sections 3-8 个，按**知识依赖**排序（先基础后进阶），不要按讲课时间顺序流水账；
+- sections 2-8 个，按**知识依赖**排序（先基础后进阶），不要按讲课时间顺序流水账；
   一讲特别长、知识点明显更多时可以到 12 个，但不要为了凑数拆细
-- **结构要匹配信息量**：转写只有一两分钟、信息点就三四个时，sections 取 3-4 个即可；
+- **结构要匹配信息量**：转写只有一两分钟、信息点就一两个时，sections 取 2-3 个即可；
   不要为了"看起来完整"把一句话拆成好几节，也不要给没展开的内容单列一节
 - from/to 是这段内容覆盖的句子编号范围，必须落在上面出现的编号里
 - hint 要具体，写"讲清 a、b、c"，不要写"介绍 xxx"
@@ -219,29 +223,28 @@ WRITE_PROMPT = """按下面的结构，把这一讲写成一份可以独立阅�
   必要时标成「补充」或放在节末的「学习建议」里。这些是笔记作者的补充，不是事实主张，
   不要为了“有原文依据”把有价值的学习建议删掉
 - **篇幅跟着讲稿走，不跟着"完整感"走**：讲稿里有的内容要讲透，不要为了简洁省掉
-  前提、推导和例子；需要时可以为理解补背景——讲稿没讲、但不补就看不懂的概念/前提，
-  可以用一两段说明并标成「补充」；不要展开成独立课程或整节背景介绍。一集只有
-  三四个信息点，把这三四点写清就够了
+  前提、推导和例子；也不为了“完整感”堆无关内容。一集只有三四个信息点，把这三四点
+  写清就够了
 {emoji_rule}
 
 关于「延伸」内容：
 老师脱离课本自己补充的解释、经验、踩坑，是本讲的精华，要按他讲的细致程度展开，
 不要压缩成一句结论。
 
-三条边界：
-- 老师讲得不完整、跳过了前提或细节，**可以补全**。补的内容必须准确，并且把来龙去脉讲清楚，
-  不要用"众所周知""显然"带过——补全是为了让人看懂，不是为了显得完整。
+**补全边界**（区分“本讲缺口”和“课程外背景”）：
+- **本讲内部跳步/前提缺失**：可以补全，讲清来龙去脉，必要时写详细推导；不要用
+  "众所周知""显然"带过。这是为了让读者学会，不是注水。
+- **本讲之外的新背景/另一门课**：只在理解必需时补，标成「补充」，控制在一两段；
+  不要展开成独立教程，也不要伪装成老师讲过的内容。
 - 结尾可以有一节紧凑的小结：只列真正的结论，不要复述正文细节；作者自己的学习建议、
   记忆口诀可以放在小结或单独小节，保留，但不要冒充老师原话。
 
-**举例与案例**：
-- **老师讲过的例子、类比、案例要保留**，按讲课的细致程度展开，不受"一个知识点最多一个"限制。
-- **作者自己补的例子要克制**：一个知识点最多一个，优先用老师原例；例子两句话讲不完就换掉。
-- **类比**只在能一句话点透时才用；不铺陈、不逐步骤对应。大多数情况下，把规则和边界
-  直接讲清楚比打比方更有效。
-- 例子/案例可以单独成 `##` 节，但标题要写清案例名（如"成绩统计实战"），
-  不要写"举个例子""XX 类比"这种空标题。
-- 代码示例不受此限——那是编程课必须有的，不是"举例子"。
+**例子、案例与延伸**：
+- 例子按上面的**类型指南**来：老师原例优先；数学例题、语言例句、代码、操作步骤按需要给足，
+  不受"一个知识点一个例子"的机械限制。
+- 作者补充的例子/类比只在帮助理解时用；不要复制同一个例子，也不要为了显得完整堆例子。
+- 例子/案例可以单独成 `##` 节，标题写清案例名（如"成绩统计实战"）；不要写
+  "举个例子""XX 类比"这种空标题。
 
 原文（编号仅用于定位，不要写进笔记）：
 {lines}
@@ -464,7 +467,7 @@ def _visual_block(visual: str) -> str:
     return (
         "\n画面信息（从视频截图提取，用来纠正转写里听错的产品名/公式/代码；"
         "与转写冲突时以画面为准，但只在相关小节引用，不要整段照抄）：\n"
-        + text[:2400]
+        + text[:4800]
         + "\n"
     )
 
@@ -513,7 +516,7 @@ def _review_visual_block(visual: str) -> str:
         return ""
     return (
         "\n画面信息（从视频截图提取，用于核对专名/公式/代码）：\n"
-        + text[:1600]
+        + text[:2400]
         + "\n转写与画面冲突时以画面为准；写作者依据画面做出的纠正，不要判为编造。\n"
     )
 
@@ -584,8 +587,9 @@ def plan_note(
 def _write(client, prompt: str, tools: WriteTools | None, *, max_tokens: int = 16000) -> str:
     """有工具就走循环，工具不可用/没产出就退回单次调用。
 
-    写作循环的预算很小（3 轮、2 次工具）：绝大多数段落一次工具都不用，
-    真用到时通常也只是"回看上文"或"确认一眼画面"。
+    写作循环的预算不大（4 轮、3 次工具）：绝大多数段落一次工具都不用，
+    真用到时通常也只是"回看上文"或"确认一眼画面"；代码/公式密集的段落允许
+    多确认一两帧。
     """
     if tools is not None and tools.enabled():
         if not hasattr(client, "chat_tools"):   # 假客户端/旧实现：直接单发
@@ -841,9 +845,9 @@ def refine(
     `issues_out`：把每轮的结构化问题收集起来（上限 20 条/轮）。以前只打印第一条，
     其余全丢——想统计"这类课最常犯什么错"就没有数据。
 
-    收敛条件：分数达标、没有编造、**且没有机械硬告警**；或轮数用完，
-    或修改稿不可用（截断/跑偏）。机械指标每轮重算，所以"分数够了但
-    代码仍能证明有问题"时不会提前放行。
+    收敛条件：没有编造、没有机械硬告警、没有遗漏/压缩/结构问题，并且
+    （分数达标 **或** 审校 verdict=pass）；或轮数用完，或修改稿不可用。
+    不再用“问题数是否下降”这类机械指标决定是否继续，也不因 2 分波动回滚。
     """
     def _say(msg: str) -> None:
         if log:
@@ -852,12 +856,10 @@ def refine(
     # score 始终表示"当前手上这份稿"的评分，不是"最后一次审校给的评分"。
     # 否则拒掉一轮修改后，报出来的分数会和实际内容对不上。
     score = 0
-    score_prev = -1
-    prev_count = -1
     best_draft, best_score = draft, -1
-    # (是否有编造, -分数, 硬告警数, 实质问题数, 问题数)：编造优先于分数，
-    # 硬告警/实质问题再优先于问题数——同样 85 分，检查干净的稿更值得留。
-    best_rank: tuple[int, int, int, int, int] = (2, 0, 0, 0, 0)
+    # (是否有编造, 硬告警数, 实质问题数, 是否非 pass, -分数)：
+    # 先保留“没有硬问题”的稿，再看审校 verdict，最后才看分数。
+    best_rank: tuple[int, int, int, int, int] = (2, 99, 99, 1, 0)
     best_issues: list[dict] = []
     best_round = 0
     current_issues: list[dict] = []
@@ -937,26 +939,35 @@ def refine(
         if mechanical_warnings:
             _say(f"  机械告警仍在：{'；'.join(mechanical_warnings[:3])}")
 
-        # 这一轮评审描述的就是当前稿，按"编造优先，其次分数/硬告警/
-        # 实质问题/问题数"记账。同样 85 分，机械检查干净、没有遗漏的稿更值得留。
+        # 这一轮评审描述的就是当前稿：先看有没有硬问题，再看 verdict，
+        # 最后才用分数打破平局。
+        passed = str(res.get("verdict") or "").lower() == "pass"
         rank = (
             0 if not fabricated else 1,
-            -cur,
             len(hard_warnings),
             len(substantive),
-            len(issues),
+            0 if passed else 1,
+            -cur,
         )
         score = cur
         if rank < best_rank:
             best_rank, best_score, best_draft = rank, cur, draft
             best_issues, best_round = current_issues, i
 
-        # 只用"分数 + issue 类型 + 机械硬告警"决策，不看 verdict：
-        # 实测模型常年给 88 分却说 revise，按 verdict 走会白烧一轮。
-        if cur >= threshold and not fabricated and not hard_warnings and not substantive:
+        blocking = bool(fabricated or hard_warnings or substantive)
+        if not blocking and (cur >= threshold or passed):
+            if passed and cur < threshold:
+                _say(
+                    f"  审校 verdict=pass（{cur} 分低于阈值 {threshold}），"
+                    "没有实质问题，收敛"
+                )
             break
-        if cur >= threshold and not fabricated and (hard_warnings or substantive):
+        if not blocking and not passed:
+            _say("  没有硬问题但审校仍给 revise，继续改一轮")
+        elif blocking and cur >= threshold:
             reasons = []
+            if fabricated:
+                reasons.append("编造")
             if hard_warnings:
                 reasons.append("机械：" + "；".join(hard_warnings[:2]))
             if substantive:
@@ -972,31 +983,22 @@ def refine(
             _say("  修改稿不可用（疑似截断），保留当前稿")
             break
 
+        # 模型原样返回当前稿：再改也不会有新信息，直接停。
+        if res["revised"].strip() == draft.strip():
+            _say("  修改稿与当前稿相同，停止迭代")
+            break
+
         # 最后一轮不再采纳未经复审的修改稿：否则落库分数描述的是上一稿。
         if i >= limit:
             break
 
-        # 当前稿出现编造、而手里已有无编造的高分稿：不要用有编造的稿覆盖它。
+        # 当前稿出现编造、而手里已有无编造的稿：不要用有编造的稿覆盖它。
         if fabricated and best_rank[0] == 0:
             _say("  当前稿存在编造，回滚到无编造的最高分稿")
             break
 
-        # 非编造的明显退步：回滚到最高分稿，省一轮调用。
-        if best_score >= 0 and not fabricated and cur < best_score - 2 and cur < score_prev:
-            _say(f"  修改后分数下降（{score_prev} → {cur}），回滚到 {best_score} 分那一稿")
-            break
-
         if fabricated and i < limit:
             _say("仍有编造，继续定向修复")
-        elif score_prev >= 0 and cur <= score_prev + 1:
-            # 分数不动时，问题数也没减少，才真的没救了；
-            # 问题从 5 条降到 2 条但分数没动，说明修改在收敛，值得再来一轮。
-            if prev_count >= 0 and len(issues) >= prev_count:
-                _say(f"  分数没提升、问题数也没减少（{len(issues)} 条），停止迭代")
-                break
-            _say(f"  分数没提升，但问题在减少（{prev_count} → {len(issues)} 条），再改一轮")
-        score_prev = cur
-        prev_count = len(issues)
         carry = issues
         draft = res["revised"]
 

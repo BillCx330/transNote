@@ -121,6 +121,17 @@ def test_pass_on_first_round_keeps_draft():
     assert summary.usage["review_rounds"] == 1
 
 
+def test_verdict_pass_can_converge_below_numeric_threshold():
+    """审校明确 pass 且没有硬问题时，不被机械阈值强行多审一轮。"""
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[{"score": 78, "issues": [], "verdict": "pass", "revised": ""}],
+    )
+    summary = author_note(client, "c", "e", _segs(), max_review_rounds=2, quality_threshold=90)
+    assert summary.usage["review_rounds"] == 1
+    assert summary.markdown == DRAFT.strip()
+
+
 def test_rejects_revision_that_looks_truncated():
     client = FakeClient(
         draft=DRAFT,
@@ -791,7 +802,7 @@ def test_prompts_allow_author_supplements_but_forbid_false_attribution():
 
     assert "学习建议" in WRITE_PROMPT
     assert "不要写成“老师说" in WRITE_PROMPT
-    assert "老师讲过的例子" in WRITE_PROMPT
+    assert "老师原例优先" in WRITE_PROMPT
     assert "错误归属" in REVIEW_PROMPT
     assert "不要报「编造」" in REVIEW_PROMPT
     assert "紧凑的结论清单" in REVIEW_PROMPT

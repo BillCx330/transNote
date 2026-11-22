@@ -342,6 +342,38 @@ def _heading_text(line: str) -> str:
     return re.sub(r"^##\s+(?:\d+[.、]\s+)?", "", line).strip()
 
 
+def _title_key(text: str) -> str:
+    """标题比较键：去掉 emoji、角色标记、老师补充/延伸等前缀。
+
+    规划标题可能写「老师补充：编辑器与AI提效」，笔记标题写
+    「编辑器与 AI 提效［延伸］」；它们说的是同一个知识点，不能让硬告警
+    因为字符串不同而误报漏写。
+    """
+    s = str(text or "")
+    s = re.sub(r"［[^］]*］\s*$", "", s)      # 末尾 ［步骤］/［延伸］
+    s = _EMOJI.sub("", s)
+    s = _normalize(s)
+    s = re.sub(r"^(老师补充|老师延伸|延伸|补充|案例|示例)", "", s)
+    return s
+
+
+def _title_matches(title: str, headings: list[str]) -> bool:
+    key = _title_key(title)
+    if not key:
+        return False
+    for heading in headings:
+        h = _title_key(heading)
+        if not h:
+            continue
+        if key == h:
+            return True
+        # 允许「编辑器与AI提效」与「编辑器与AI提效技巧」这类轻微扩写，
+        # 但太短的词（如“小结”）不做包含匹配，避免误吞。
+        if len(key) >= 4 and len(h) >= 4 and (key in h or h in key):
+            return True
+    return False
+
+
 def _paragraphs(md: str) -> list[str]:
     body = _body(md)
     blocks = re.split(r"\n\s*\n", body)
@@ -416,11 +448,7 @@ def _plan_coverage(
     if plan is None or not plan.sections or not plan_segments:
         return []
     note = _normalize(_body(md))
-    headings = "".join(
-        _normalize(_EMOJI.sub("", _heading_text(line)))
-        for line in md.splitlines()
-        if line.startswith("## ")
-    )
+    headings = [line for line in md.splitlines() if line.startswith("## ")]
     checked = 0
     missing: list[str] = []
     seen: set[str] = set()
@@ -437,8 +465,7 @@ def _plan_coverage(
         title = (sec.title or "").strip()
         # 标题就是知识点本身。ASR 片段的关键词命中率会被噪声碎片拉低，
         # 只要笔记里已有同名 ## 小节，就不再报“漏写知识点”。
-        title_key = _normalize(title)
-        if title_key and title_key in headings:
+        if _title_matches(title, headings):
             continue
         hit = sum(1 for t in terms if t in note) / len(terms)
         if hit >= 0.3:
@@ -567,11 +594,7 @@ def _coverage(md: str, sections: list[Section], segments: list[Segment]) -> tupl
         return 1.0, []
     by_id = {s.id: s for s in segments}
     note = _normalize(_body(md))
-    headings = "".join(
-        _normalize(_EMOJI.sub("", _heading_text(line)))
-        for line in md.splitlines()
-        if line.startswith("## ")
-    )
+    headings = [line for line in md.splitlines() if line.startswith("## ")]
     considered = 0
     covered = 0
     missing: list[str] = []
@@ -580,8 +603,7 @@ def _coverage(md: str, sections: list[Section], segments: list[Segment]) -> tupl
         text = "".join(s.text for s in segs)
         if len(text) < 80:
             continue
-        title_key = _normalize(sec.title or "")
-        if title_key and title_key in headings:
+        if _title_matches(sec.title, headings):
             considered += 1
             covered += 1
             continue
@@ -686,10 +708,15 @@ def analyze(
         report.warn(f"小节数 {report.sections} 少于规划 {plan_sections}（可能合并了相邻知识点）")
     if require_emoji and h2 and emoji < len(h2) * 0.8:
         report.warn(f"emoji 标题 {emoji}/{len(h2)}")
-    if report.duplicate_ratio >= 0.15:
-        report.warn(f"疑似复述 {report.duplicate_ratio * 100:.0f}%", hard=True)
-    if transcript_chars and report.char_ratio < 0.12:
-        report.warn(f"篇幅偏短（笔记/转写 {report.char_ratio * 100:.0f}%）", hard=True)
+    if report.duplicate_ratio >= 0.30:
+        report.warn(f"严重复述 {report.duplicate_ratio * 100:.0f}%", hard=True)
+    elif report.duplicate_ratio >= 0.15:
+        # 轻微重复交给审校判断；不因为过了 15% 就机械打回。
+        report.warn(f"疑似复述 {report.duplicate_ratio * 100:.0f}%")
+    if transcript_chars and report.char_ratio < 0.08:
+        report.warn(f"篇幅严重偏短（笔记/转写 {report.char_ratio * 100:.0f}%）", hard=True)
+    elif transcript_chars and report.char_ratio < 0.12:
+        report.warn(f"篇幅偏短（笔记/转写 {report.char_ratio * 100:.0f}%）")
     # 短转写的结构开销（标题、表格、列表）本来占比就高，光看倍数会天天报警。
     # 用"3 倍 + 1500 字"兜底：1 分钟新闻写 2200 字不报，写到 5000 字才报。
     if transcript_chars and report.chars > transcript_chars * 3 + 1500:

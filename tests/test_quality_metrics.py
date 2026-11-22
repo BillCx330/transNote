@@ -83,6 +83,20 @@ def test_duplicate_paragraphs_are_flagged():
     assert any("复述" in w for w in r.warnings)
 
 
+def test_moderate_duplicate_is_soft_not_blocking():
+    """15–30% 的复述先让审校判断；只有严重复述才硬拦。"""
+    p1 = "第一段讲行列式按行展开，用代数余子式逐项计算，并说明每一项的符号是怎么确定的，这一步很关键。"
+    p2 = "第二段讲矩阵可对角化的条件，要求有足够多的线性无关特征向量，并说明重根怎么处理。"
+    p3 = "第三段讲相似变换不改变迹与行列式，举例说明计算高次幂时如何先对角化再化简，可以减少很多计算。"
+    p4 = "第四段讲特征值的几何意义，以及特征向量张成特征空间，并区分可对角化与不可对角化。"
+    p5 = p2
+    note = "## 1. 复习\n\n" + "\n\n".join([p1, p2, p3, p4, p5])
+    r = analyze(note)
+    assert 0.15 <= r.duplicate_ratio < 0.30
+    assert any("复述" in w for w in r.warnings)
+    assert not any("复述" in w for w in r.hard_warnings)
+
+
 def test_emoji_and_length_ratio_warnings():
     secs, segs = _sections()
     note = "## 1. 行列式\n\n短。\n\n## 2. 特征值\n\n短。\n"
@@ -333,6 +347,25 @@ def test_plan_coverage_accepts_title_match_when_asr_terms_are_noisy():
         "选中多行后按 Tab，按 Shift+Tab 顶格对齐；按 Ctrl+D 复制当前行。\n"
     )
     r = analyze(note, plan=plan, plan_segments=plan_segs)
+    assert r.missing_plan_sections == []
+
+
+def test_plan_coverage_strips_teacher_prefix_and_role_suffix():
+    plan = NotePlan(
+        sections=[
+            PlanSection(title="行列式的计算", from_line=1, to_line=1),
+            PlanSection(title="老师补充：编辑器与AI提效", from_line=2, to_line=2),
+        ]
+    )
+    segs = [
+        _seg("p1", "行列式 按行展开 代数余子式 计算", 0),
+        _seg("p2", "编辑器 缩进 快捷键 提效", 10_000),
+    ]
+    note = (
+        "## 1. 📦 行列式的计算\n\n按行展开，用代数余子式计算。\n\n"
+        "## 2. 🧑‍🏫 编辑器与 AI 提效［延伸］\n\nTab 缩进，Shift+Tab 顶格。\n"
+    )
+    r = analyze(note, plan=plan, plan_segments=segs)
     assert r.missing_plan_sections == []
 
 

@@ -758,17 +758,27 @@ def _no_visual_info(text: str) -> bool:
     return any(text.startswith(p) for p in _NO_VISUAL_INFO)
 
 
-def _visual_brief(frames: list[dict], total_limit: int = 2400, each_limit: int = 600) -> str:
-    """把截图文字压成一段能塞进写作提示词的摘要。"""
+def _visual_brief(frames: list[dict], total_limit: int = 4800, each_limit: int = 400) -> str:
+    """把截图文字压成一段能塞进写作提示词的摘要。
+
+    按帧数均分预算，而不是“前面的帧吃完、后面的帧全丢”：12 帧时每帧约 400 字，
+    至少保证后半节课的画面也能露脸。超长时只截断最后一帧，不直接 break。
+    """
+    if not frames:
+        return ""
+    per = max(120, min(each_limit, total_limit // max(1, len(frames))))
     lines: list[str] = []
     used = 0
     for f in frames:
         text = " ".join((f.get("text") or "").split())
         if not text or _no_visual_info(text):
             continue
-        line = f"[{ms_to_ts(int(f.get('at_ms') or 0))}] {text[:each_limit]}"
-        if used + len(line) > total_limit:
+        line = f"[{ms_to_ts(int(f.get('at_ms') or 0))}] {text[:per]}"
+        remain = total_limit - used
+        if remain <= 0:
             break
+        if len(line) > remain:
+            line = line[:remain]
         lines.append(line)
         used += len(line) + 1
     return "\n".join(lines)

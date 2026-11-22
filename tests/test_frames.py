@@ -63,6 +63,17 @@ def test_visual_brief_skips_no_information_markers() -> None:
     assert "$E=mc^2$" in brief
 
 
+def test_visual_brief_gives_every_frame_a_share() -> None:
+    """12 帧时不能只让前几帧吃完预算；后半节课的画面也要露脸。"""
+    frames = [
+        {"at_ms": i * 60_000, "text": f"画面{i}：" + ("公式和代码说明" * 100)}
+        for i in range(12)
+    ]
+    brief = _visual_brief(frames)
+    assert all(f"[{i:02d}:00]" in brief for i in range(12))
+    assert len(brief) <= 4800
+
+
 def test_render_includes_frame_section() -> None:
     course, ep, doc, segs, secs, cfg, summary = _build(timestamps=False)
     md = render_note(
