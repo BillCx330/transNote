@@ -39,6 +39,11 @@
   --danger: #b42318;
   --danger-soft: #fdeceb;
 
+  /* 笔记内搜索标记：经典荧光笔黄；暗色下用半透明黄避免刺眼。 */
+  --mark-bg: #fff3a3;
+  --mark-current: #ffe066;
+  --mark-ring: #d4a900;
+
   --stroke: #e4e4df;
   --stroke-strong: #d2d2cc;
 
@@ -103,6 +108,10 @@
   --warning-soft: #2b2314;
   --danger: #fb8a80;
   --danger-soft: #301917;
+
+  --mark-bg: color-mix(in srgb, #facc15 30%, transparent);
+  --mark-current: color-mix(in srgb, #facc15 46%, transparent);
+  --mark-ring: #facc15;
 
   --stroke: #2b2b2e;
   --stroke-strong: #3d3d41;

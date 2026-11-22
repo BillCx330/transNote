@@ -457,8 +457,8 @@ body.reader-immersive .note-paper h2, body.reader-immersive .note-paper h3 { scr
 .reader-search .search-nav { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-3); font-size: 12px; line-height: 1; }
 .reader-search .search-nav:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
 .reader-search .search-nav:disabled { opacity: .25; cursor: default; }
-.search-hit { padding: 0 1px; border-radius: 3px; background: color-mix(in srgb, var(--warning) 26%, transparent); color: var(--text); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-.search-hit.current { background: color-mix(in srgb, var(--warning) 48%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 65%, transparent); }
+.search-hit { padding: 0 1px; border-radius: 3px; background: var(--mark-bg); color: var(--text); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.search-hit.current { background: var(--mark-current); box-shadow: 0 0 0 1px var(--mark-ring); }
 
 @media (max-width: 1180px) {
   .reader-layout { grid-template-columns: 180px minmax(0, 1fr); }
