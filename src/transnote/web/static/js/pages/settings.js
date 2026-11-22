@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc48';
-import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc48';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc48';
+import { api } from '../api.js?v=20261121-rc50';
+import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc50';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc50';
 
 function fmtBytes(n) {
   const value = Number(n || 0);
@@ -81,7 +81,11 @@ export default async function settings({ query }) {
 
   function cookieBadge(cookie = {}) {
     if (cookie.verify?.ok) return { cls: 'success', text: '已验证' };
-    if (cookie.verify && cookie.verify.ok === false) return { cls: 'danger', text: '登录失效' };
+    if (cookie.verify && cookie.verify.ok === false) {
+      const detail = cookie.verify.detail || '';
+      const loginIssue = /未登录|失效|-101|SESSDATA/i.test(detail);
+      return { cls: 'danger', text: loginIssue ? '登录失效' : '验证失败' };
+    }
     return { cls: 'warn', text: cookie.configured ? '已配置 · 未验证' : '未配置' };
   }
 
@@ -384,20 +388,28 @@ export default async function settings({ query }) {
       try {
         const r = await api.post('/api/settings/llm', { api_key: key, preset: activePreset });
         const ok = !!r.test?.ok;
-        const msg = ok ? '保存成功，连通正常' : `已保存，但测试失败：${r.test?.detail || ''}`;
+        const msg = `${ok ? '保存成功，连通正常' : `已保存，但测试失败：${r.test?.detail || ''}`}${r.warning ? `（${r.warning}）` : ''}`;
         toast('API Key 已保存');
         const s = await api.get('/api/settings'); Object.assign(cfg, s); render();
         result('#key-result', ok, msg);
       } catch (e) { result('#key-result', false, e.message); }
     });
     page.querySelector('#key-test')?.addEventListener('click', async () => {
-      try { const r = await api.post(`/api/settings/llm/test?preset=${encodeURIComponent(activePreset)}`); result('#key-result', r.test?.ok, r.test?.ok ? '连通正常' : (r.test?.detail || '测试失败')); }
-      catch (e) { result('#key-result', false, e.message); }
+      try {
+        const r = await api.post(`/api/settings/llm/test?preset=${encodeURIComponent(activePreset)}`);
+        const test = r.test || { ok: !!r.ok, detail: r.detail };
+        const ok = !!test.ok;
+        result('#key-result', ok, ok ? '连通正常' : (test.detail || '测试失败'));
+      } catch (e) { result('#key-result', false, e.message); }
     });
     page.querySelector('#key-clear')?.addEventListener('click', async () => {
       if (!await confirmDialog({ title: '清除这套 Key？', body: '<div class="mini">清除后这个供应商会退回未配置状态。</div>', confirmText: '清除', danger: true })) return;
-      try { await api.delete(`/api/settings/llm?preset=${encodeURIComponent(activePreset)}`); toast('已清除 Key'); const s = await api.get('/api/settings'); Object.assign(cfg, s); render(); }
-      catch (e) { result('#key-result', false, e.message); }
+      try {
+        const r = await api.delete(`/api/settings/llm?preset=${encodeURIComponent(activePreset)}`);
+        toast('已清除 Key');
+        const s = await api.get('/api/settings'); Object.assign(cfg, s); render();
+        if (r.warning) result('#key-result', false, r.warning);
+      } catch (e) { result('#key-result', false, e.message); }
     });
   }
 

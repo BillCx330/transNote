@@ -354,6 +354,15 @@ class Database:
             fields["title"] = title
         self.update_run(run_id, **fields)
 
+    def fail_stale_runs(self, error: str = "服务重启，任务中断") -> int:
+        """把上次进程遗留的 running 任务标记为失败，避免历史页永远显示运行中。"""
+        cur = self.conn.execute(
+            "UPDATE runs SET status='failed', error=?, finished_at=? WHERE status='running'",
+            (error, now_iso()),
+        )
+        self.conn.commit()
+        return int(cur.rowcount)
+
     def list_runs(self, course_id: str | None = None, limit: int = 100) -> list[sqlite3.Row]:
         limit = max(1, min(500, int(limit or 100)))
         if course_id:

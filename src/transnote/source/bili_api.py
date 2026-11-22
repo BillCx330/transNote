@@ -161,7 +161,12 @@ class BiliClient:
             last_error = e
         if first is not None:
             subs = (first.get("subtitle") or {}).get("subtitles") or []
-            if prefer_lang and any(s.get("lan") in prefer_lang for s in subs):
+            has_preferred = bool(
+                prefer_lang
+                and any(s.get("lan") in prefer_lang and s.get("subtitle_url") for s in subs)
+            )
+            # 章节也可能只在 wbi 接口里；有字幕但没章节时仍补查一次。
+            if has_preferred and first.get("view_points"):
                 return first
 
         try:

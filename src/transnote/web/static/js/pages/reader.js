@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc48';
-import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc48';
-import { navigate } from '../router.js?v=20261121-rc48';
+import { api } from '../api.js?v=20261121-rc50';
+import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc50';
+import { navigate } from '../router.js?v=20261121-rc50';
 
 const DROP_TAGS = 'script,iframe,object,embed,link,meta,form,base,style,noscript';
 
@@ -76,6 +76,12 @@ export default async function reader({ params, query }) {
   const ep = detail.episodes.find((x) => x.idx === idx);
   const eps = detail.episodes;
   const pos = eps.findIndex((x) => x.idx === idx);
+  function savedGrabConfig(overrides) {
+    const base = { ...(detail.last_run?.config || {}) };
+    delete base.url;
+    delete base.subtitle_file;
+    return { ...base, ...overrides };
+  }
   let raw;
   try {
     raw = await api.text(`/api/note?course_id=${encodeURIComponent(courseId)}&idx=${idx}`);
@@ -157,7 +163,7 @@ export default async function reader({ params, query }) {
     <div class="match-float" id="match-float" hidden><span class="mini" id="match-float-count">0/0</span><button class="search-nav" id="match-float-prev" title="上一个匹配" aria-label="上一个匹配">↑</button><button class="search-nav" id="match-float-next" title="下一个匹配" aria-label="下一个匹配">↓</button></div>`;
 
   const paper = page.querySelector('#note-paper');
-  stripHeadingEmoji(paper);
+  if (fm.emoji_headings !== 'true') stripHeadingEmoji(paper);
   if (window.renderMathInElement) {
     try {
       renderMathInElement(paper, {
@@ -184,7 +190,7 @@ export default async function reader({ params, query }) {
   page.querySelector('#reader-docx')?.addEventListener('click', () => window.open(`/api/export/docx?course_id=${encodeURIComponent(courseId)}`, '_blank'));
   page.querySelector('#reader-rerun')?.addEventListener('click', async () => {
     if (!await confirmDialog({ title: '重跑这一集？', body: '<div class="mini">会忽略缓存，重新采集/转写/生成，耗时和费用都会增加。</div>', confirmText: '重跑', danger: true })) return;
-    try { await api.post('/api/grab', { url: ep?.page_url || course.source_url, all_pages: false, force: true, quality: 'balanced', course_profile: 'auto' }); toast('已开始重跑'); navigate('/runs'); }
+    try { await api.post('/api/grab', savedGrabConfig({ url: ep?.page_url || course.source_url, all_pages: false, force: true, p: null, limit: null, from_stage: null })); toast('已开始重跑'); navigate('/runs'); }
     catch (e) { toast(e.message, 'error'); }
   });
   page.querySelector('#reader-delete')?.addEventListener('click', async () => {

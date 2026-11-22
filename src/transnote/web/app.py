@@ -54,10 +54,21 @@ _STATIC = Path(__file__).parent / "static"
 @asynccontextmanager
 async def _lifespan(_app):
     """把旧 notes/docx 目录迁到带 hash 的新目录名；失败不阻断启动。"""
+    cfg = _cfg()
     try:
         from ..render.markdown import migrate_note_folders
 
-        migrate_note_folders(_cfg())
+        migrate_note_folders(cfg)
+    except Exception:
+        pass
+    try:
+        from ..store.db import Database
+
+        db = Database(cfg.data_dir / "transnote.db")
+        try:
+            db.fail_stale_runs()
+        finally:
+            db.close()
     except Exception:
         pass
     yield
@@ -2027,6 +2038,20 @@ def _strip_heading_emoji(text: str) -> str:
     return "\n".join(lines)
 
 
+_EMOJI_FRONTMATTER = re.compile(r"(?m)^emoji_headings:\s*(true|false)\s*$")
+
+
+def _emoji_headings_disabled(text: str) -> bool:
+    """旧笔记没有该字段时沿用旧下载行为（去掉标题 emoji）。"""
+    if not text.startswith("---"):
+        return True
+    parts = text.split("---", 2)
+    if len(parts) < 3:
+        return True
+    match = _EMOJI_FRONTMATTER.search(parts[1])
+    return not (match and match.group(1) == "true")
+
+
 @app.get("/api/note", response_class=PlainTextResponse)
 def note(course_id: str, idx: int, download: bool = False) -> str:
     course_id = _safe_course_id(course_id)
@@ -2037,7 +2062,9 @@ def note(course_id: str, idx: int, download: bool = False) -> str:
     text = p.read_text(encoding="utf-8")
     if not download:
         return text
-    text = _strip_heading_emoji(_inline_note_frames(text, p.parent))
+    text = _inline_note_frames(text, p.parent)
+    if _emoji_headings_disabled(text):
+        text = _strip_heading_emoji(text)
     return PlainTextResponse(
         text,
         media_type="text/markdown; charset=utf-8",

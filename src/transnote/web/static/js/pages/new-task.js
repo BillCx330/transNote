@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc48';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc48';
-import { navigate } from '../router.js?v=20261121-rc48';
+import { api } from '../api.js?v=20261121-rc50';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc50';
+import { navigate } from '../router.js?v=20261121-rc50';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -197,7 +197,13 @@ function cookieWarningHtml() {
     return '<div class="hint" style="margin-bottom:14px">未配置 Cookie：拿不到 B 站 AI 字幕，任务会使用音频转写。</div>';
   }
   if (c.verify && c.verify.ok === false) {
-    return `<div class="error-banner" style="margin-bottom:16px"><b>Cookie 登录已失效</b> · AI 字幕和观看历史定位不可用，任务会自动走音频转写。请到 <a href="/settings?tab=credentials" data-link>设置 → 凭据</a> 重新粘贴 Cookie。</div>`;
+    const detail = c.verify.detail || '验证失败';
+    const loginIssue = /未登录|失效|-101|SESSDATA/i.test(detail);
+    const head = loginIssue ? 'Cookie 登录已失效' : 'Cookie 验证失败';
+    const body = loginIssue
+      ? 'AI 字幕和观看历史定位不可用，任务会自动走音频转写。'
+      : `${esc(detail)}。任务会自动走音频转写。`;
+    return `<div class="error-banner" style="margin-bottom:16px"><b>${head}</b> · ${body}请到 <a href="/settings?tab=credentials" data-link>设置 → 凭据</a> 重新粘贴 Cookie。</div>`;
   }
   if (!c.verify) {
     return '<div class="hint" style="margin-bottom:14px">Cookie 未验证，正在检查登录态…</div>';
@@ -440,6 +446,16 @@ export default async function newTask() {
   meta = await api.get('/api/meta');
   if (!page.isConnected) return null;
   if (meta?.asr?.cuda?.ok === false && state.asrDevice === 'cuda') state.asrDevice = 'auto';
+  const tierKeys = new Set((meta.tiers || []).map((t) => t.key));
+  if (!tierKeys.has(state.quality)) state.quality = meta.defaults?.quality || 'balanced';
+  const presetKeys = new Set((meta.llm_presets || []).map((p) => p.key));
+  if (state.preset && !presetKeys.has(state.preset)) {
+    state.preset = meta.llm_preset || '';
+    state.model = '';
+    state.modelManual = '';
+  }
+  const profileKeys = new Set(['auto', 'none', ...(meta.course_profiles || []).map((p) => p.key)]);
+  if (!profileKeys.has(state.profile)) state.profile = 'auto';
 
   function applyDefaults() {
     const d = meta.defaults || {};

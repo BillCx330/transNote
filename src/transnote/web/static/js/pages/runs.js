@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261121-rc48';
-import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText, confirmDialog, openDeleteScope } from '../ui.js?v=20261121-rc48';
+import { api } from '../api.js?v=20261121-rc50';
+import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText, confirmDialog, openDeleteScope } from '../ui.js?v=20261121-rc50';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -82,7 +82,11 @@ export default async function runs() {
         confirmText: '停止任务',
         danger: true,
       })) return;
-      try { await api.post('/api/cancel'); toast('已请求停止'); } catch (e) { toast(e.message, 'error'); }
+      try {
+        const r = await api.post('/api/cancel');
+        if (r.ok === false) toast(r.detail || '没有在跑的任务', 'error');
+        else toast('已请求停止');
+      } catch (e) { toast(e.message, 'error'); }
     });
     left.querySelector('#log-copy')?.addEventListener('click', () => {
       const visible = currentLogs.slice(hiddenLogs).map(cleanLogLine).join('\n');
@@ -237,7 +241,7 @@ export default async function runs() {
       <td><div class="title-main" title="${esc(r.title || r.course_id || '')}">${esc(r.title || r.course_id || '—')}</div></td>
       <td>${esc(kindLabel[r.kind] || r.kind || '—')}</td>
       <td><span class="mini">${esc([qualityLabel[r.quality] || r.quality, profileLabel[r.course_profile] || r.course_profile].filter(Boolean).join(' / ') || '默认')}</span></td>
-      <td>${statusBadge(r.status === 'running' ? 'running' : r.status === 'failed' ? 'failed' : r.status === 'done' ? 'done' : 'pending')} <span class="mini">${r.done}/${r.total}${r.failed ? ` · 失败 ${r.failed}` : ''}${r.status === 'cancelled' ? ' · 已停止' : ''}</span></td>
+      <td>${statusBadge(r.status || 'pending')} <span class="mini">${r.done}/${r.total}${r.failed ? ` · 失败 ${r.failed}` : ''}</span></td>
       <td class="actions">${r.log_url ? `<a class="btn small subtle" href="${esc(r.log_url)}" target="_blank" rel="noreferrer">查看</a>` : '—'}</td>
     </tr>`).join('')}</tbody></table></div></div></div>`;
   }

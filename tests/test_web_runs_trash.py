@@ -99,6 +99,55 @@ def test_run_history_and_log_endpoint(tmp_path, monkeypatch):
         assert "第一行" in text.text
 
 
+def test_startup_marks_orphan_runs_failed(tmp_path, monkeypatch):
+    cfg, *_ = _setup(tmp_path)
+    db = Database(cfg.data_dir / "transnote.db")
+    stale_id = db.create_run(
+        course_id="BVtest",
+        source_url="https://example.com/BVtest",
+        title="测试 Python 课",
+        kind="grab",
+        quality="balanced",
+        total=1,
+    )
+    db.close()
+
+    client, _ = _client(monkeypatch, cfg)
+    with client:
+        pass
+
+    db = Database(cfg.data_dir / "transnote.db")
+    row = db.get_run(stale_id)
+    assert row is not None
+    assert row["status"] == "failed"
+    assert "服务重启" in (row["error"] or "")
+    assert row["finished_at"]
+    db.close()
+
+
+def test_note_download_respects_emoji_frontmatter(tmp_path, monkeypatch):
+    cfg, _folder, ep_dir, _note_dir = _setup(tmp_path)
+    note = ep_dir / "note.md"
+    note.write_text(
+        "---\ntitle: 测试\nemoji_headings: true\n---\n\n## 🧪 标题\n\n正文\n",
+        encoding="utf-8",
+    )
+    client, _ = _client(monkeypatch, cfg)
+    with client:
+        kept = client.get("/api/note?course_id=BVtest&idx=1&download=1")
+        assert kept.status_code == 200
+        assert "🧪" in kept.text
+
+        note.write_text(
+            "---\ntitle: 测试\nemoji_headings: false\n---\n\n## 🧪 标题\n\n正文\n",
+            encoding="utf-8",
+        )
+        stripped = client.get("/api/note?course_id=BVtest&idx=1&download=1")
+        assert stripped.status_code == 200
+        assert "🧪" not in stripped.text
+        assert "## 标题" in stripped.text
+
+
 def test_course_delete_goes_to_trash_and_restores(tmp_path, monkeypatch):
     cfg, folder, ep_dir, note_dir = _setup(tmp_path)
     client, _ = _client(monkeypatch, cfg)

@@ -248,6 +248,7 @@ def render_note(
         generated_at=datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M:%S%z"),
         issues=issues,
         include_raw=cfg.render.include_raw_subtitle,
+        emoji_headings=cfg.render.emoji_headings,
         raw_segments=visible,
         ts=ms_to_ts,
         ts_link=lambda ms: make_ts_link(episode.page_url, ms),

@@ -107,9 +107,15 @@ def stage_acquire(ctx: Ctx) -> None:
             cues, ep.duration_ms, source="manual", lan="manual", is_machine=False
         )
     else:
-        player = ctx.client.player(ep.bvid, ep.cid, ctx.cfg.source.prefer_lang)
-        chapters = player.get("view_points") or []
-        subs = (player.get("subtitle") or {}).get("subtitles") or []
+        try:
+            player = ctx.client.player(ep.bvid, ep.cid, ctx.cfg.source.prefer_lang)
+            chapters = player.get("view_points") or []
+            subs = (player.get("subtitle") or {}).get("subtitles") or []
+        except TransNoteError as e:
+            # 字幕接口是增强项：失败时仍然继续走音频转写，不把整集判死。
+            ctx.log(f"  字幕信息获取失败，将走音频转写：{e.message}")
+            chapters = []
+            subs = []
         picked = pick_subtitle(subs, ctx.cfg.source.prefer_lang)
         if picked:
             try:

@@ -88,6 +88,16 @@ def test_render_timeline_off() -> None:
     assert "t=0" not in md
 
 
+def test_render_frontmatter_records_emoji_setting() -> None:
+    course, ep, doc, segs, secs, cfg, summary = _build(timestamps=False)
+    on = render_note(course, ep, doc, segs, secs, cfg, summary=summary)
+    assert "emoji_headings: true" in on
+
+    off_cfg = Config(render={"timestamps": False, "emoji_headings": False})
+    off = render_note(course, ep, doc, segs, secs, off_cfg, summary=summary)
+    assert "emoji_headings: false" in off
+
+
 def test_render_no_summary_has_no_timeline() -> None:
     """没有结构化摘要时走原始转写模板，不追加时间轴（模板自带时间）。"""
     course, ep, doc, segs, secs, cfg, _summary = _build(timestamps=True)

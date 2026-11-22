@@ -17,6 +17,7 @@ heading_count: {{ total_bullets }}
 quality_score: {{ summary.usage.get('quality_score', 0) }}
 review_rounds: {{ summary.usage.get('review_rounds', 0) }}
 fabrication_issues: {{ (summary.usage.get('review', {}).get('final_issues', []) | selectattr('type', 'equalto', '编造') | list | length) }}
+emoji_headings: {{ 'true' if emoji_headings else 'false' }}
 generated_at: "{{ generated_at }}"
 ---
 

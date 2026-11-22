@@ -42,8 +42,8 @@ def test_player_skips_wbi_when_v2_has_preferred_language(monkeypatch) -> None:
         calls.append(url)
         return {
             "data": {
-                "subtitle": {"subtitles": [{"lan": "ai-zh", "id_str": "zh"}]},
-                "view_points": [],
+                "subtitle": {"subtitles": [{"lan": "ai-zh", "id_str": "zh", "subtitle_url": "//x"}]},
+                "view_points": [{"content": "1. 开箱"}],
             }
         }
 

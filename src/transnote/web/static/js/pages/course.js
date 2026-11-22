@@ -1,6 +1,6 @@
-import { api, qs } from '../api.js?v=20261121-rc48';
-import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, thumb, openDeleteScope } from '../ui.js?v=20261121-rc48';
-import { navigate } from '../router.js?v=20261121-rc48';
+import { api, qs } from '../api.js?v=20261121-rc50';
+import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, thumb, openDeleteScope } from '../ui.js?v=20261121-rc50';
+import { navigate } from '../router.js?v=20261121-rc50';
 
 async function openEpisodeDelete(course, ep, onDone) {
   const scope = await openDeleteScope({
@@ -84,7 +84,7 @@ export default async function courseDetail({ params, query }) {
             return `<tr class="${selected.has(e.idx) ? 'is-selected' : ''}">
             <td class="num">${e.idx}</td>
             <td><div class="title-main"><a href="/courses/${encodeURIComponent(courseId)}/episodes/${e.idx}" data-link title="${esc(rowTitle)}">${esc(rowTitle)}</a></div>${rowSub ? `<div class="title-sub">${esc(rowSub)}</div>` : ''}</td>
-            <td>${statusBadge(e.status === 'done' ? 'done' : e.status === 'failed' ? 'failed' : e.status === 'pending' ? 'pending' : 'active')}</td>
+            <td>${statusBadge(e.status || 'pending')}</td>
             <td><span class="mini">${esc(e.subtitle_source || '—')}</span></td>
             <td class="num">${fmtMs(e.duration_ms)}</td>
             <td class="num">${e.coverage ? `${(e.coverage*100).toFixed(0)}%` : '—'}</td>
