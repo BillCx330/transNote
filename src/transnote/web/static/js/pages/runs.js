@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261121-rc50';
-import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText, confirmDialog, openDeleteScope } from '../ui.js?v=20261121-rc50';
+import { api } from '../api.js?v=20261121-rc51';
+import { esc, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText, confirmDialog, openDeleteScope } from '../ui.js?v=20261121-rc51';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -11,7 +11,7 @@ export default async function runs() {
   let timer = null;
   let mode = '';
   let idleKey = '';
-  let failedKey = '';
+  let failedKey = null;
   let hiddenLogs = 0;
   let renderedLogs = [];
   let logPinned = true;
@@ -192,8 +192,23 @@ export default async function runs() {
     mode = 'idle';
   }
 
-  function failedList(failed) {
-    right.innerHTML = `<div class="card"><div class="card-head"><h2>失败项</h2><div class="right">${failed.length ? `<span class="badge">${failed.length}</span>` : ''}</div></div><div class="card-body">${failed.length ? `<div class="fail-list">${failed.map((f) => `<div class="fail-item"><div class="fail-info"><div class="fail-title">P${f.idx} ${esc(f.title)}</div><div class="fail-meta"><b class="fail-code">${esc(f.code || f.stage || '失败')}</b></div></div><div class="fail-actions"><button class="btn small" data-retry="${f.course_id}:${f.idx}">重试</button><button class="btn small danger" data-delete-fail="${f.course_id}:${f.idx}">删除</button></div></div>`).join('')}</div>` : '<div class="mini" style="padding:10px 0">没有失败项。</div>'}</div></div>`;
+  function failedList(failed, status = []) {
+    const courses = status.length;
+    const done = status.reduce((n, c) => n + Number(c.done || 0), 0);
+    const total = status.reduce((n, c) => n + Number(c.total || 0), 0);
+    const failedCount = failed.length;
+    right.innerHTML = `<div class="card"><div class="card-head"><h2>任务概览</h2><div class="right">${failedCount ? `<span class="badge danger">${failedCount} 项待处理</span>` : '<span class="badge success">运行正常</span>'}</div></div><div class="card-body">
+      <div class="run-stats">
+        <div class="item"><b>${courses}</b><span>合集</span></div>
+        <div class="item"><b>${done}</b><span>已完成</span></div>
+        <div class="item"><b>${total}</b><span>总集数</span></div>
+        <div class="item"><b class="${failedCount ? 'bad' : ''}">${failedCount}</b><span>失败项</span></div>
+      </div>
+      <div class="section-title" style="margin:14px 0 8px">${failedCount ? '需要处理' : '运行状态'}</div>
+      ${failedCount ? `<div class="fail-list">${failed.map((f) => `<div class="fail-item"><div class="fail-info"><div class="fail-title">P${f.idx} ${esc(f.title)}</div><div class="fail-meta"><b class="fail-code">${esc(f.code || f.stage || '失败')}</b></div></div><div class="fail-actions"><button class="btn small" data-retry="${f.course_id}:${f.idx}">重试</button><button class="btn small danger" data-delete-fail="${f.course_id}:${f.idx}">删除</button></div></div>`).join('')}</div>` : '<div class="mini">没有失败项，所有课程状态正常。</div>'}
+      <div class="hint" style="margin-top:14px">任务运行时，这里会显示失败分集和可用操作。</div>
+      <div class="row" style="margin-top:14px"><a class="btn small primary" href="/new" data-link>新建任务</a><a class="btn small" href="/courses" data-link>课程库</a></div>
+    </div></div>`;
     right.querySelectorAll('[data-retry]').forEach((b) => {
       b.onclick = async () => {
         const [cid, idx] = b.dataset.retry.split(':');
@@ -281,9 +296,9 @@ export default async function runs() {
     }
 
     const failed = status.flatMap((c) => (c.failed || []).map((f) => ({ ...f, course_id: c.course_id })));
-    const fkey = failed.map((f) => `${f.course_id}:${f.idx}:${f.code || f.stage || ''}`).join('|');
+    const fkey = `${status.map((c) => `${c.course_id}:${c.done}/${c.total}`).join('|')}::${failed.map((f) => `${f.course_id}:${f.idx}:${f.code || f.stage || ''}`).join('|')}`;
     if (fkey !== failedKey) {
-      failedList(failed);
+      failedList(failed, status);
       failedKey = fkey;
     }
     if (withStatus) loadHistory().catch(() => {});

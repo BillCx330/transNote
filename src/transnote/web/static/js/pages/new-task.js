@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc50';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc50';
-import { navigate } from '../router.js?v=20261121-rc50';
+import { api } from '../api.js?v=20261121-rc51';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc51';
+import { navigate } from '../router.js?v=20261121-rc51';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
