@@ -1,6 +1,6 @@
-import { api, qs } from '../api.js?v=20261121-rc19';
-import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, thumb, openDeleteScope } from '../ui.js?v=20261121-rc19';
-import { navigate } from '../router.js?v=20261121-rc19';
+import { api, qs } from '../api.js?v=20261121-rc21';
+import { esc, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, thumb, openDeleteScope } from '../ui.js?v=20261121-rc21';
+import { navigate } from '../router.js?v=20261121-rc21';
 
 async function openEpisodeDelete(course, ep, onDone) {
   const scope = await openDeleteScope({
@@ -72,15 +72,16 @@ export default async function courseDetail({ params, query }) {
         <div class="toolbar">
           <div class="search-wrap search"><input class="input" id="ep-q" placeholder="搜索标题或集数" value="${esc(q)}"><span class="search-ico">⌕</span></div>
           <div class="row wrap">${[['all','全部'],['done','已完成'],['failed','失败'],['pending','待处理'],['note','有笔记']].map(([k,l])=>`<button class="chip ${filter===k?'active':''}" data-filter="${k}" aria-pressed="${filter===k}">${l}</button>`).join('')}</div>
-          ${bulk ? `<span class="mini" id="ep-selected">已选 ${selected.size}</span><button class="btn small" id="ep-select-all">全选本页</button><button class="btn small" id="ep-bulk-rerun" ${selected.size?'':'disabled'}>重跑选中</button><button class="btn small danger" id="ep-bulk-delete" ${selected.size?'':'disabled'}>删除选中</button><button class="btn small subtle" id="ep-bulk-cancel">退出批量</button>` : `<button class="chip" id="ep-bulk">批量选择</button>`}
+          ${bulk ? '<span class="chip active">批量</span>' : '<button class="chip" id="ep-bulk">批量选择</button>'}
           <span class="mini">${eps.length} 集</span>
         </div>
+        ${bulk ? `<div class="bulkbar"><span class="mini" id="ep-selected">已选 ${selected.size}</span><span class="spacer"></span><button class="btn small" id="ep-select-all">全选本页</button><button class="btn small" id="ep-bulk-rerun" ${selected.size?'':'disabled'}>重跑选中</button><button class="btn small danger" id="ep-bulk-delete" ${selected.size?'':'disabled'}>删除选中</button><button class="btn small subtle" id="ep-bulk-cancel">退出批量</button></div>` : ''}
         <div class="table-wrap episodes-wrap"><table class="data episodes-table"><thead><tr><th class="num" style="width:58px">集</th><th>标题</th><th>状态</th><th>字幕</th><th class="num">时长</th><th class="num">字幕覆盖</th><th class="actions">操作</th></tr></thead><tbody>
           ${shown.length ? shown.map((e) => {
             const solo = c.total === 1 && e.title.trim() !== c.title.trim();
             const rowTitle = solo ? c.title : e.title;
             const rowSub = e.has_note ? '已生成讲义' : '';
-            return `<tr>
+            return `<tr class="${selected.has(e.idx) ? 'is-selected' : ''}">
             <td class="num">${e.idx}</td>
             <td><div class="title-main"><a href="/courses/${encodeURIComponent(courseId)}/episodes/${e.idx}" data-link title="${esc(rowTitle)}">${esc(rowTitle)}</a></div>${rowSub ? `<div class="title-sub">${esc(rowSub)}</div>` : ''}</td>
             <td>${statusBadge(e.status === 'done' ? 'done' : e.status === 'failed' ? 'failed' : e.status === 'pending' ? 'pending' : 'active')}</td>
@@ -133,12 +134,17 @@ export default async function courseDetail({ params, query }) {
     page.querySelector('#ep-bulk')?.addEventListener('click', () => { bulk = true; selected.clear(); render(); });
     page.querySelector('#ep-bulk-cancel')?.addEventListener('click', () => { bulk = false; selected.clear(); render(); });
     page.querySelector('#ep-select-all')?.addEventListener('click', () => {
-      page.querySelectorAll('[data-pick]').forEach((cb) => { cb.checked = true; selected.add(Number(cb.dataset.pick)); });
+      page.querySelectorAll('[data-pick]').forEach((cb) => {
+        cb.checked = true;
+        selected.add(Number(cb.dataset.pick));
+        cb.closest('tr')?.classList.add('is-selected');
+      });
       updateBulkBar();
     });
     page.querySelectorAll('[data-pick]').forEach((cb) => cb.onchange = () => {
       const idx = Number(cb.dataset.pick);
       if (cb.checked) selected.add(idx); else selected.delete(idx);
+      cb.closest('tr')?.classList.toggle('is-selected', cb.checked);
       updateBulkBar();
     });
     page.querySelector('#ep-bulk-rerun')?.addEventListener('click', async () => {

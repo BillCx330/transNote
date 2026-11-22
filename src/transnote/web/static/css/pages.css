@@ -239,10 +239,15 @@
 .bulkbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   padding: 10px 0;
   border-bottom: 1px solid var(--stroke);
   font-size: 12px;
+  position: sticky;
+  top: calc(var(--topbar-h) + 8px);
+  z-index: 20;
+  background: var(--bg);
 }
 .bulkbar .spacer { flex: 1; }
 .course-title-wrap { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: center; min-width: 0; }
@@ -304,6 +309,7 @@
 
 .episodes-table .title-main a { color: var(--text); }
 .episodes-table .title-main a:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+.episodes-table tbody tr.is-selected { background: var(--surface-2); }
 .ep-pick-check { width: 15px; height: 15px; margin-right: 4px; vertical-align: middle; accent-color: var(--ink); }
 
 @media (max-width: 760px) {
