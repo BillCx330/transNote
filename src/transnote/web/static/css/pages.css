@@ -453,6 +453,11 @@ body.reader-immersive .note-paper h2, body.reader-immersive .note-paper h3 { scr
 .reader-topbar .title span { font-size: 11px; color: var(--text-3); }
 .reader-search { display: flex; align-items: center; gap: 6px; padding: 4px 9px; border: 1px solid var(--stroke-strong); border-radius: 6px; background: var(--surface); }
 .reader-search input { border: 0; background: transparent; flex: 1; min-width: 0; width: 150px; font-size: 12px; outline: none; }
+.reader-topbar .topbar-search { display: none; }
+.reader-meta .side-search { margin-top: 2px; }
+.reader-meta .side-search input { width: auto; }
+.reader-meta .match-row { margin-top: 8px; }
+.reader-meta .match-row .mini { font-size: 11px; }
 .match-row { display: flex; align-items: center; gap: 6px; }
 .match-row .mini { min-width: 34px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .match-row .btn { min-width: 30px; padding: 3px 0; }
@@ -463,6 +468,7 @@ body.reader-immersive .note-paper h2, body.reader-immersive .note-paper h3 { scr
 @media (max-width: 1180px) {
   .reader-layout { grid-template-columns: 180px minmax(0, 1fr); }
   .reader-meta { display: none; }
+  .reader-topbar .topbar-search { display: flex; }
   .match-float:not([hidden]) {
     position: fixed;
     left: 50%;

@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc30';
-import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc30';
-import { navigate } from '../router.js?v=20261121-rc30';
+import { api } from '../api.js?v=20261121-rc31';
+import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc31';
+import { navigate } from '../router.js?v=20261121-rc31';
 
 const DROP_TAGS = 'script,iframe,object,embed,link,meta,form,base,style,noscript';
 
@@ -110,7 +110,7 @@ export default async function reader({ params, query }) {
     <div class="reader-topbar">
       <a class="btn small subtle" href="/courses/${encodeURIComponent(courseId)}" data-link>← 返回合集</a>
       <div class="title"><b>${esc(displayTitle)}</b><span>${esc(course.up_name || '')} · P${idx}${fm.duration ? ` · ${esc(fm.duration)}` : ''}</span></div>
-      <div class="reader-search"><span class="mini">⌕</span><input id="note-search" placeholder="在笔记中查找" aria-label="在笔记中查找"></div>
+      <div class="reader-search topbar-search"><span class="mini">⌕</span><input id="note-search-top" class="note-search-input" placeholder="在笔记中查找" aria-label="在笔记中查找"></div>
       <button class="btn small subtle" id="font-dec" title="减小字号" aria-label="减小字号">A−</button>
       <button class="btn small subtle" id="font-inc" title="增大字号" aria-label="增大字号">A+</button>
       <a class="btn small" href="/api/note?course_id=${encodeURIComponent(courseId)}&idx=${idx}&download=1" download="p${String(idx).padStart(3, '0')}.md">下载 .md</a>
@@ -126,6 +126,10 @@ export default async function reader({ params, query }) {
       </aside>
       <article class="note-paper" id="note-paper">${withIds.html}</article>
       <aside class="reader-meta">
+        <div class="meta-card"><h4>搜索</h4>
+          <div class="reader-search side-search"><span class="mini">⌕</span><input id="note-search-side" class="note-search-input" placeholder="在笔记中查找" aria-label="在笔记中查找"></div>
+          <div class="match-row"><span class="mini" id="match-side-count">—</span><span class="spacer"></span><button class="btn small" id="match-side-prev" title="上一个匹配" aria-label="上一个匹配">↑</button><button class="btn small" id="match-side-next" title="下一个匹配" aria-label="下一个匹配">↓</button></div>
+        </div>
         <div class="meta-card"><h4>本集信息</h4>
           <div class="meta-row"><span>类型</span><b>${esc(typeMap[fm.content_type] || fm.content_type || '—')}</b></div>
           <div class="meta-row"><span>字幕来源</span><b>${esc(fm.subtitle_source || ep?.subtitle_source || '—')}</b></div>
@@ -135,9 +139,6 @@ export default async function reader({ params, query }) {
           ${Number(fm.quality_score || 0) ? `<div class="meta-row"><span>自评</span><b>${esc(fm.quality_score)} 分 / ${esc(fm.review_rounds || 0)} 轮</b></div>` : ''}
           ${Number(fm.fabrication_issues || 0) > 0 ? `<div class="meta-row"><span>编造风险</span><b><span class="badge danger">${esc(fm.fabrication_issues)} 条</span></b></div>` : ''}
           <div class="meta-row"><span>生成于</span><b>${esc((fm.generated_at || '').slice(0, 16).replace('T', ' '))}</b></div>
-        </div>
-        <div class="meta-card" id="match-card" hidden><h4>搜索</h4>
-          <div class="match-row"><span class="mini" id="match-side-count">0/0</span><span class="spacer"></span><button class="btn small" id="match-side-prev" title="上一个匹配" aria-label="上一个匹配">↑</button><button class="btn small" id="match-side-next" title="下一个匹配" aria-label="下一个匹配">↓</button></div>
         </div>
         <div class="meta-card"><h4>阅读</h4>
           <div class="reader-actions">
@@ -239,8 +240,9 @@ export default async function reader({ params, query }) {
     target?.scrollIntoView({ behavior: smooth, block: 'start' });
     tocLinks.forEach((x) => x.classList.toggle('active', x === a));
   }));
-  const search = page.querySelector('#note-search');
-  const matchCard = page.querySelector('#match-card');
+  const searchInputs = [...page.querySelectorAll('.note-search-input')];
+  const topSearch = page.querySelector('#note-search-top');
+  const sideSearch = page.querySelector('#note-search-side');
   const matchFloat = page.querySelector('#match-float');
   const searchCount = page.querySelector('#match-side-count');
   const searchPrev = page.querySelector('#match-side-prev');
@@ -252,12 +254,16 @@ export default async function reader({ params, query }) {
   let searchIndex = -1;
   let searchNeedle = '';
 
+  // One search field sits in the top bar, the other in the right rail; only one is visible.
+  const activeSearch = () => (matchMedia('(max-width: 1180px)').matches ? topSearch : sideSearch) || topSearch || sideSearch;
+  const searchValue = () => activeSearch()?.value || '';
+  const setSearchValue = (value) => searchInputs.forEach((input) => { input.value = value; });
+
   function setMatchUi() {
     const total = searchHits.length;
-    const label = total ? `${searchIndex + 1}/${total}` : '';
+    const label = total ? `${searchIndex + 1}/${total}` : '—';
     [searchCount, floatCount].forEach((el) => { if (el) el.textContent = label; });
     [searchPrev, searchNext, floatPrev, floatNext].forEach((el) => { if (el) el.disabled = total < 2; });
-    if (matchCard) matchCard.hidden = !total;
     if (matchFloat) matchFloat.hidden = !total;
   }
 
@@ -348,7 +354,7 @@ export default async function reader({ params, query }) {
   }
 
   const stepMatch = (delta) => {
-    const q = search.value.trim();
+    const q = searchValue().trim();
     if (q !== searchNeedle) runSearch(q, { toastEmpty: true });
     else if (!searchHits.length) runSearch(q);
     else focusSearchHit(searchIndex + delta);
@@ -357,16 +363,21 @@ export default async function reader({ params, query }) {
     btn?.addEventListener('click', () => stepMatch(i % 2 === 0 ? -1 : 1));
   });
 
-  search?.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    if (!searchHits.length || searchNeedle !== search.value.trim()) runSearch(search.value, { toastEmpty: true });
-    else stepMatch(e.shiftKey ? -1 : 1);
+  searchInputs.forEach((input) => {
+    input.addEventListener('input', () => setSearchValue(input.value));
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const q = input.value.trim();
+      if (!searchHits.length || searchNeedle !== q) runSearch(q, { toastEmpty: true });
+      else stepMatch(e.shiftKey ? -1 : 1);
+    });
   });
+  setMatchUi();
 
   const initialQuery = (query?.get('q') || '').trim();
-  if (initialQuery && search) {
-    search.value = initialQuery;
+  if (initialQuery) {
+    setSearchValue(initialQuery);
     requestAnimationFrame(() => requestAnimationFrame(() => runSearch(initialQuery)));
   }
   return {
