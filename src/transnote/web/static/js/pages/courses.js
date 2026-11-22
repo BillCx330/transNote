@@ -1,5 +1,5 @@
-import { api, qs } from '../api.js?v=20261122-rc61';
-import { esc, fmtWhen, statusBadge, toast, emptyState, thumb, openDeleteScope, enhanceSelects } from '../ui.js?v=20261122-rc61';
+import { api, qs } from '../api.js?v=20261122-rc62';
+import { esc, fmtWhen, statusBadge, toast, emptyState, thumb, openDeleteScope, enhanceSelects } from '../ui.js?v=20261122-rc62';
 
 const state = { q: '', status: 'all', sort: 'recent', page: 1, limit: 20, selected: new Set() };
 
@@ -69,7 +69,7 @@ export default async function courses() {
       <div class="toolbar">
         <div class="search-wrap search"><input class="input" id="course-q" placeholder="搜索标题、UP 或 BV 号" value="${esc(state.q)}" aria-label="搜索课程"><span class="search-ico">⌕</span></div>
         <div class="row wrap" id="course-filters">
-          ${[['all','全部'],['active','进行中'],['done','已完成'],['failed','有失败'],['pending','未开始']].map(([k,l]) => `<button class="chip ${state.status===k?'active':''}" data-status="${k}" aria-pressed="${state.status===k}">${l}</button>`).join('')}
+          ${[['all','全部'],['active','部分完成'],['done','已完成'],['failed','有失败'],['pending','未开始']].map(([k,l]) => `<button class="chip ${state.status===k?'active':''}" data-status="${k}" aria-pressed="${state.status===k}">${l}</button>`).join('')}
         </div>
         <select class="select" id="course-sort" aria-label="排序">
           <option value="recent" ${state.sort==='recent'?'selected':''}>最近处理</option>

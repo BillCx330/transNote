@@ -65,7 +65,7 @@ export function fmtWhen(iso) {
 export function statusBadge(state) {
   const map = {
     done: ['success', '已完成'],
-    active: ['brand', '进行中'],
+    active: ['brand', '部分完成'],
     failed: ['danger', '有失败'],
     pending: ['', '未开始'],
     running: ['brand', '运行中'],
