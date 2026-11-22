@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc44';
-import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc44';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc44';
+import { api } from '../api.js?v=20261121-rc45';
+import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261121-rc45';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261121-rc45';
 
 function fmtBytes(n) {
   const value = Number(n || 0);

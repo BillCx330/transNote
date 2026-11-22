@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc44';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc44';
-import { navigate } from '../router.js?v=20261121-rc44';
+import { api } from '../api.js?v=20261121-rc45';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc45';
+import { navigate } from '../router.js?v=20261121-rc45';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -323,7 +323,7 @@ function summary() {
     <div class="summary-row"><span>笔记时间戳</span><b>${state.timestamps ? '开启' : '关闭'}</b></div>
     <div class="summary-row"><span>标题表情</span><b>${state.emoji ? '开启' : '关闭'}</b></div>
     <div class="summary-row"><span>附原始转写</span><b>${state.rawSubtitle ? '开启' : '关闭'}</b></div>
-    <div class="summary-row"><span>繁转简</span><b>${state.t2s ? '开启' : '关闭'}</b></div>
+    <div class="summary-row"><span>繁转简</span><b>${state.t2s ? '开启（转写稿）' : '关闭'}</b></div>
     <div class="summary-row"><span>保留音频</span><b>${state.keepAudio ? '开启' : '关闭'}</b></div>
     ${state.fromStage ? `<div class="summary-row"><span>重跑起点</span><b>${esc(STAGE_LABELS[state.fromStage] || state.fromStage)}</b></div>` : ''}
     ${state.noLlm ? '<div class="summary-row"><span>生成方式</span><b>抽取式（不用大模型）</b></div>' : ''}
@@ -401,7 +401,7 @@ function advancedOptions() {
         <label class="check-control"><input type="checkbox" id="nt-no-llm" ${state.noLlm ? 'checked' : ''}><span>不用大模型（抽取式，质量低）</span></label>
         <label class="check-control"><input type="checkbox" id="nt-keep-audio" ${state.keepAudio ? 'checked' : ''}><span>保留音频 wav</span></label>
         <label class="check-control"><input type="checkbox" id="nt-raw-subtitle" ${state.rawSubtitle ? 'checked' : ''}><span>文末附原始转写</span></label>
-        <label class="check-control"><input type="checkbox" id="nt-t2s" ${state.t2s ? 'checked' : ''}><span>繁体转简体</span></label>
+        <label class="check-control" title="只转换字幕 / ASR 转写文本；已经是简体时不会变化"><input type="checkbox" id="nt-t2s" ${state.t2s ? 'checked' : ''}><span>繁转简（只处理转写稿）</span></label>
       </div>
       <div class="row" style="margin-top:14px"><button class="btn small subtle" id="nt-adv-reset">恢复默认</button></div>
     </div>
