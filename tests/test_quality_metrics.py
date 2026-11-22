@@ -359,6 +359,17 @@ def test_evidence_present_in_visual_is_not_flagged():
     assert not any("找不到依据" in w for w in r.warnings)
 
 
+def test_computed_decimals_and_shortcut_names_are_not_evidence_claims():
+    """计算输出和编辑器快捷键不是“事实主张”，不应要求转写佐证。"""
+    note = (
+        "## 1. 📦 浮点格式\n\n"
+        "`275 / 3` 输出 91.66666666666667，保留一位小数得到 91.7。\n\n"
+        "按 Tab 缩进，Shift+Tab 顶格，Ctrl+D 复制当前行；f-string 写法见代码。\n"
+    )
+    r = analyze(note, segments=[_seg("t1", "我们用除法算平均分，然后格式化输出。", 0)])
+    assert r.unsupported_evidence == []
+
+
 def test_code_only_tokens_are_not_evidence_claims():
     note = (
         "## 1. 📦 示例\n\n"

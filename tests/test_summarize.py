@@ -786,6 +786,15 @@ def test_author_note_review_gets_plan_and_visual_context():
     assert "写作者依据画面做出的纠正，不要判为编造" in prompt
 
 
+def test_prompts_allow_author_supplements_but_forbid_false_attribution():
+    from transnote.summarize.author import REVIEW_PROMPT, WRITE_PROMPT
+
+    assert "学习建议" in WRITE_PROMPT
+    assert "不要写成“老师说" in WRITE_PROMPT
+    assert "错误归属" in REVIEW_PROMPT
+    assert "不要报「编造」" in REVIEW_PROMPT
+
+
 def test_review_prompt_orders_transcript_before_draft():
     """稳定内容（原始转写）在前、每轮变化的初稿在后，便于前缀缓存。"""
     draft = DRAFT + "\n\nDRAFT-ONLY-MARKER\n"

@@ -52,7 +52,7 @@ _ORDERED_PREFIX = re.compile(r"^\d+[.、]\s")
 _EVIDENCE_TOKEN = re.compile(
     r"(?P<price>[¥$€]\s?\d+(?:\.\d+)?)"
     r"|(?P<percent>\d+(?:\.\d+)?%)"
-    r"|(?P<version>\d+(?:\.\d+){1,3})"
+    r"|(?P<version>\d{1,4}(?:\.\d{1,3}){2,3})"
     r"|(?P<name>[A-Za-z][A-Za-z0-9+#._-]{2,})"
 )
 _EVIDENCE_STOP = {
@@ -60,6 +60,8 @@ _EVIDENCE_STOP = {
     "int", "str", "list", "dict", "true", "false", "none", "self", "print",
     "return", "import", "class", "def", "for", "while", "if", "else", "try",
     "except", "null", "undefined", "this", "new", "var", "let", "const", "void",
+    # 编辑器快捷键/格式名是操作说明，不是需要转写证实的事实主张
+    "tab", "shift", "ctrl", "f-string", "fstring",
 }
 _INLINE_CODE = re.compile(r"`[^`\n]*`")
 _MD_LINK = re.compile(r"!?\[[^\]]*\]\([^)]*\)|!?\[[^\]]*\]\[[^\]]*\]")
@@ -471,6 +473,14 @@ def _skip_evidence_number(token: str) -> bool:
 def _evidence_name_ok(token: str) -> bool:
     low = token.lower()
     if low in _EVIDENCE_STOP:
+        return False
+    # Shift+Tab / Ctrl+D 这类快捷键组合不是专名
+    parts = re.split(r"\+", low)
+    if len(parts) > 1 and all(
+        p in {"shift", "ctrl", "alt", "cmd", "meta", "tab", "enter", "esc", "delete", "backspace", "space"}
+        or len(p) == 1
+        for p in parts
+    ):
         return False
     if re.fullmatch(r"[a-z]+_?\d+", low):   # x_1 / sec_01：公式变量或锚点
         return False
