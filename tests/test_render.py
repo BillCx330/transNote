@@ -99,6 +99,17 @@ def test_read_course_index_supports_wiki_links_and_filters_current(tmp_path) -> 
     assert "当前讲" not in out
 
 
+def test_inline_frame_is_not_duplicated_in_appendix() -> None:
+    course, ep, doc, segs, secs, cfg, summary = _build(timestamps=False)
+    summary.markdown += "\n\n![画面 00:05](frames/frame_05.jpg)\n"
+    frames = [
+        {"at_ms": 5_000, "section_title": "概念", "image": "x/frames/frame_05.jpg", "text": "图"},
+    ]
+    md = render_note(course, ep, doc, segs, secs, cfg, summary=summary, frames=frames)
+    assert md.count("frame_05.jpg") == 1
+    assert "画面摘录" not in md
+
+
 def test_render_timeline_on() -> None:
     course, ep, doc, segs, secs, cfg, summary = _build(timestamps=True)
     md = render_note(course, ep, doc, segs, secs, cfg, summary=summary)

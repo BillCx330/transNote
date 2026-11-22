@@ -1,15 +1,15 @@
-import { api } from './api.js?v=20261122-rc62';
-import { route, startRouter, navigate } from './router.js?v=20261122-rc62';
-import { cycleTheme, applyTheme, getTheme, cycleAccent, accentLabel, applyAccent, setTheme } from './theme.js?v=20261122-rc62';
-import { toast, esc } from './ui.js?v=20261122-rc62';
-import overview from './pages/overview.js?v=20261122-rc62';
-import newTask from './pages/new-task.js?v=20261122-rc62';
-import runs from './pages/runs.js?v=20261122-rc62';
-import courses from './pages/courses.js?v=20261122-rc62';
-import courseDetail from './pages/course.js?v=20261122-rc62';
-import reader from './pages/reader.js?v=20261122-rc62';
-import settings from './pages/settings.js?v=20261122-rc62';
-import about from './pages/about.js?v=20261122-rc62';
+import { api } from './api.js?v=20261122-rc63';
+import { route, startRouter, navigate } from './router.js?v=20261122-rc63';
+import { cycleTheme, applyTheme, getTheme, cycleAccent, accentLabel, applyAccent, setTheme } from './theme.js?v=20261122-rc63';
+import { toast, esc } from './ui.js?v=20261122-rc63';
+import overview from './pages/overview.js?v=20261122-rc63';
+import newTask from './pages/new-task.js?v=20261122-rc63';
+import runs from './pages/runs.js?v=20261122-rc63';
+import courses from './pages/courses.js?v=20261122-rc63';
+import courseDetail from './pages/course.js?v=20261122-rc63';
+import reader from './pages/reader.js?v=20261122-rc63';
+import settings from './pages/settings.js?v=20261122-rc63';
+import about from './pages/about.js?v=20261122-rc63';
 
 route('/', overview);
 route('/new', newTask);

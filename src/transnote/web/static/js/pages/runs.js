@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261122-rc62';
-import { esc, safeHref, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText, confirmDialog, openDeleteScope } from '../ui.js?v=20261122-rc62';
+import { api } from '../api.js?v=20261122-rc63';
+import { esc, safeHref, fmtDuration, fmtWhen, statusBadge, toast, thumb, copyText, confirmDialog, openDeleteScope } from '../ui.js?v=20261122-rc63';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',

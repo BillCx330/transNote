@@ -33,7 +33,9 @@ WRITE_TOOLS_NOTE = """
 补充信息工具（只在上面这段文字确实不够时用；够就直接写，不要为了用工具而用）：
 - read_transcript(from_ms, to_ms)：回看整讲转写，毫秒时间戳；处理跨段引用、
   前面给过的定义时有用
-- grab_frame(at_ms, reason)：看某一时刻的画面（公式、代码、界面），返回画面文字
+- grab_frame(at_ms, reason)：看某一时刻的画面（公式、代码、关系图、界面）。
+  返回画面文字；如果图示/关系图/代码界面比文字更清楚，返回值里还会带一行
+  Markdown 图片 `![画面 mm:ss](frames/...)`，把这一行原样放在相关正文里，不要只堆到文末
 工具用完，最终回复只给 Markdown 正文，不要再解释过程。
 """
 
@@ -48,9 +50,16 @@ class WriteTools:
 
     grab: Callable[..., Any] | None = None
     segments: list[Segment] | None = None
-    max_steps: int = 4
-    max_tool_calls: int = 3
+    max_steps: int = 6
+    max_tool_calls: int = 5
     used: list[str] = field(default_factory=list)
+
+    def _grab_handler(self, at_ms: int, reason: str = "") -> str:
+        """兼容旧的 grab 回调：优先请求内联图片，旧签名则退回纯文字。"""
+        try:
+            return self.grab(int(at_ms), str(reason), include_image=True)
+        except TypeError:
+            return self.grab(int(at_ms), str(reason))
 
     def enabled(self) -> bool:
         return bool(self.grab or self.segments)
@@ -78,7 +87,10 @@ class WriteTools:
             tools.append(
                 Tool(
                     name="grab_frame",
-                    description="截取某一时刻的画面并返回画面上的文字（公式/代码/表格/界面）。",
+                    description=(
+                        "截取某一时刻的画面，返回画面文字；图示/关系图/代码界面/表格"
+                        "会附带一行可放进正文的 Markdown 图片。"
+                    ),
                     parameters={
                         "type": "object",
                         "properties": {
@@ -87,7 +99,7 @@ class WriteTools:
                         },
                         "required": ["at_ms"],
                     },
-                    handler=lambda at_ms, reason="": self.grab(int(at_ms), str(reason)),
+                    handler=self._grab_handler,
                 )
             )
         return tools
@@ -467,7 +479,7 @@ def _visual_block(visual: str) -> str:
     return (
         "\n画面信息（从视频截图提取，用来纠正转写里听错的产品名/公式/代码；"
         "与转写冲突时以画面为准，但只在相关小节引用，不要整段照抄）：\n"
-        + text[:4800]
+        + text[:6000]
         + "\n"
     )
 
@@ -516,7 +528,7 @@ def _review_visual_block(visual: str) -> str:
         return ""
     return (
         "\n画面信息（从视频截图提取，用于核对专名/公式/代码）：\n"
-        + text[:2400]
+        + text[:3200]
         + "\n转写与画面冲突时以画面为准；写作者依据画面做出的纠正，不要判为编造。\n"
     )
 

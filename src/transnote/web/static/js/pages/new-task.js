@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261122-rc62';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261122-rc62';
-import { navigate } from '../router.js?v=20261122-rc62';
+import { api } from '../api.js?v=20261122-rc63';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261122-rc63';
+import { navigate } from '../router.js?v=20261122-rc63';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -412,7 +412,7 @@ function advancedOptions() {
           <span class="hint">上游阶段仍走缓存，只重算起点之后</span>
         </label>
         <label class="field"><span>截图上限 / 取帧轮数</span>
-          <div class="row"><input class="input" id="nt-frames-max" type="number" min="1" max="30" placeholder="${esc(d.frames_max ?? 12)}" value="${esc(state.framesMax)}" aria-label="截图上限"><input class="input" id="nt-frames-steps" type="number" min="1" max="20" placeholder="${esc(d.frames_steps ?? 8)}" value="${esc(state.framesSteps)}" aria-label="取帧轮数"></div>
+          <div class="row"><input class="input" id="nt-frames-max" type="number" min="1" max="30" placeholder="${esc(d.frames_max ?? 20)}" value="${esc(state.framesMax)}" aria-label="截图上限"><input class="input" id="nt-frames-steps" type="number" min="1" max="20" placeholder="${esc(d.frames_steps ?? 8)}" value="${esc(state.framesSteps)}" aria-label="取帧轮数"></div>
         </label>
         <label class="field full"><span>手动术语表</span>
           <input class="input" id="nt-manual-glossary" placeholder="Copilot, GPT-4 Turbo, DALL·E 3, pandas" value="${esc(state.glossary)}">

@@ -1,7 +1,7 @@
-import { api } from '../api.js?v=20261122-rc62';
-import { esc, safeHref, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261122-rc62';
-import { navigate } from '../router.js?v=20261122-rc62';
-import DOMPurify from '../../vendor/purify.es.js?v=20261122-rc62';
+import { api } from '../api.js?v=20261122-rc63';
+import { esc, safeHref, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261122-rc63';
+import { navigate } from '../router.js?v=20261122-rc63';
+import DOMPurify from '../../vendor/purify.es.js?v=20261122-rc63';
 
 // Notes are authored by an LLM from Bilibili titles/subtitles, so the body is
 // untrusted. DOMPurify is the primary filter; the config below narrows it to

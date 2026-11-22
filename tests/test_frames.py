@@ -71,7 +71,7 @@ def test_visual_brief_gives_every_frame_a_share() -> None:
     ]
     brief = _visual_brief(frames)
     assert all(f"[{i:02d}:00]" in brief for i in range(12))
-    assert len(brief) <= 4800
+    assert len(brief) <= 6000
 
 
 def test_render_includes_frame_section() -> None:

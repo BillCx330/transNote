@@ -211,8 +211,8 @@ class FramesConfig(_Section):
     # agent：模型自己决定看哪一帧（工具循环）；keywords：旧的固定词表。
     # 模型不支持 tool calling 或调用失败时，agent 会自动退回 keywords。
     mode: Literal["agent", "keywords"] = "agent"
-    max_per_episode: int = Field(default=6, ge=1, le=60)   # 同时是 agent 的取帧预算
-    agent_max_steps: int = Field(default=8, ge=1, le=24)  # 循环轮数上限
+    max_per_episode: int = Field(default=20, ge=1, le=60)  # 同时是 agent 的取帧预算
+    agent_max_steps: int = Field(default=12, ge=1, le=24)  # 循环轮数上限
     vision_max_tokens: int = 5000  # 思考型模型会先烧推理 token，给小了正文为空
     min_gap_ms: int = 2500
     width: int = 800

@@ -313,7 +313,13 @@ def render_note(
         ts=ms_to_ts,
         ts_link=lambda ms: make_ts_link(episode.page_url, ms),
     )
-    # 画面摘录：只放截图 + 视觉转文字；没有截图时完全不出现
+    # 画面摘录：只放截图 + 视觉转文字；已在正文内联引用的帧不重复出现。
+    if structured and frames and summary is not None:
+        inline = set(re.findall(r"!\[[^\]]*\]\(frames/([^)\s]+)\)", summary.markdown or ""))
+        frames = [
+            f for f in frames
+            if Path(str(f.get("image") or "")).name not in inline
+        ]
     if structured and frames:
         head = "## 🖼 画面摘录" if cfg.render.emoji_headings else "## 画面摘录"
         fl = ["", head, ""]

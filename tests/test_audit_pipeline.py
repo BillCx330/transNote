@@ -85,10 +85,11 @@ def test_frame_filename_uses_timestamp_and_does_not_overwrite_existing(
     ]
     grabber = FrameGrabber(ctx, existing=existing)
     try:
-        grabber.capture(7_000, "补一帧")
+        result = grabber.capture(7_000, "补一帧", include_image=True)
     finally:
         grabber.close()
 
+    assert "![画面 00:07](frames/frame_000007000.jpg)" in result
     assert grabber.frames[-1]["image"].endswith("/frame_000007000.jpg")
     assert (frames_dir / "frame_000007000.jpg").read_bytes() == b"new"
     assert old_first.read_bytes() == b"old-1"

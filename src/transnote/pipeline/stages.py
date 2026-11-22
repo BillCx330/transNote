@@ -758,10 +758,10 @@ def _no_visual_info(text: str) -> bool:
     return any(text.startswith(p) for p in _NO_VISUAL_INFO)
 
 
-def _visual_brief(frames: list[dict], total_limit: int = 4800, each_limit: int = 400) -> str:
+def _visual_brief(frames: list[dict], total_limit: int = 6000, each_limit: int = 320) -> str:
     """把截图文字压成一段能塞进写作提示词的摘要。
 
-    按帧数均分预算，而不是“前面的帧吃完、后面的帧全丢”：12 帧时每帧约 400 字，
+    按帧数均分预算，而不是“前面的帧吃完、后面的帧全丢”：20 帧时每帧约 300 字，
     至少保证后半节课的画面也能露脸。超长时只截断最后一帧，不直接 break。
     """
     if not frames:
@@ -825,8 +825,12 @@ class FrameGrabber:
                 return f
         return None
 
-    def capture(self, at_ms: int, reason: str = "") -> str:
-        """取帧。时间带内已有帧时抛 FrameSkipped（不是错误，是"不用重复取"）。"""
+    def capture(self, at_ms: int, reason: str = "", *, include_image: bool = False) -> str:
+        """取帧。时间带内已有帧时抛 FrameSkipped（不是错误，是"不用重复取"）。
+
+        `include_image=True` 只给写作阶段：返回画面文字 + 一行可直接放进正文的
+        Markdown 图片；取帧规划阶段只要文字，不需要图片标记。
+        """
         at_ms = max(0, int(at_ms))
         cfg = self.ctx.cfg
         # 上限是"这一集总共几张"，写作阶段补取也算数——否则界面填的 2 帧会被突破
@@ -891,7 +895,12 @@ class FrameGrabber:
             }
         )
         self.ctx.log(f"  取帧 {len(self.frames)}：{ms_to_ts(at_ms)}（{reason or '—'}）")
-        return text or "（画面里没有可读信息）"
+        body = text or "（画面里没有可读信息）"
+        if include_image:
+            # 写作阶段把这一行原样放进相关段落；render_note 会跳过已在正文
+            # 引用的帧，避免“正文一张 + 文末画面摘录又一张”的重复。
+            body += f"\n\n![画面 {ms_to_ts(at_ms)}](frames/{out.name})"
+        return body
 
 
 VISION_SYSTEM = (

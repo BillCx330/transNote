@@ -102,9 +102,9 @@ llm:
 frames:
   enabled: false
   mode: agent              # agent：模型自己决定看哪帧；keywords：固定词表（词表模式已不推荐）
-  agent_max_steps: 8       # 工具循环上限；每轮一次模型调用
+  agent_max_steps: 12      # 工具循环上限；每轮一次模型调用
   vision_max_tokens: 5000
-  max_per_episode: 12      # 同时是 agent 的取帧预算
+  max_per_episode: 20      # 同时是 agent 的取帧预算
   min_gap_ms: 2500         # 只挡连续重取，内容重复由画面文字判定
   width: 800
   jpeg_quality: 3

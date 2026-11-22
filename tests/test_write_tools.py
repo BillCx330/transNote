@@ -69,6 +69,24 @@ def test_writer_can_grab_a_frame_midway():
     assert "画面：pandas 示例" in client.seen[1][-1]["content"]
 
 
+def test_writer_can_embed_a_grabbed_frame_inline():
+    grabbed: list[tuple[int, str, bool]] = []
+
+    def grab(at, reason="", include_image=False):
+        grabbed.append((at, reason, include_image))
+        return "画面里是一个关系图。\n\n![画面 00:25](frames/frame_000025000.jpg)"
+
+    client = AgentFake([
+        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 25_000, "reason": "关系图"})]},
+        {"content": "## 1. 关系图\n\n下图展示依赖关系。\n\n![画面 00:25](frames/frame_000025000.jpg)\n"},
+    ])
+    md = write_note(client, "c", "e", PLAN, _segs(), tools=WriteTools(grab=grab))
+
+    assert "frames/frame_000025000.jpg" in md
+    assert grabbed == [(25_000, "关系图", True)]
+    assert "Markdown 图片" in client.seen[0][1]["content"]
+
+
 def test_writer_can_read_full_transcript():
     client = AgentFake([
         {"content": "", "tool_calls": [_call("read_transcript", {"from_ms": 0, "to_ms": 20_000})]},
