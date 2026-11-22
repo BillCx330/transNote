@@ -40,6 +40,8 @@ from ..errors import TransNoteError
 from ..pipeline.progress import stage_priors
 from ..pipeline.runner import STAGES, run_course, status as course_status
 from ..quality import delete_custom_tier, list_tiers, resolve_profile, save_custom_tier
+from ..summarize.author import STRICT_REVIEW_TYPES
+from ..summarize.quality import filter_evidence_tokens
 from ..util.pages import EpisodeSpecError, parse_episode_spec
 from .maintenance import (
     data_usage,
@@ -2007,14 +2009,16 @@ def note_audit(course_id: str, idx: int) -> dict:
         if not detail:
             continue
         final.append({"type": kind, "detail": detail[:1200], "round": item.get("round") or 0})
-    fabrication = [x for x in final if x["type"] == "编造"]
+    fabrication = [x for x in final if x["type"] in STRICT_REVIEW_TYPES]
     return {
         "ok": True,
         "exists": True,
         "fabrication": fabrication,
         "fabrication_count": max(front_count, len(fabrication)),
         "issues": final,
-        "unsupported_evidence": list(quality.get("unsupported_evidence") or [])[:8],
+        "unsupported_evidence": filter_evidence_tokens(
+            list(quality.get("unsupported_evidence") or [])
+        )[:8],
         "hard_warnings": list(quality.get("hard_warnings") or [])[:8],
         "score": score,
         "rounds": rounds,

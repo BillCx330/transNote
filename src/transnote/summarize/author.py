@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -318,12 +319,16 @@ REVIEW_PROMPT = """你在审校一份课程笔记。请对照原始转写逐项�
 {plan_block}{visual_block}{mechanical}{carry}
 四个维度各 25 分，合计 100：
 
-1. **准确性**：有没有事实性错误——错的 API、错的行为、错的数字、错的前提？
-   有没有把老师的推测写成定论？
-   注意：为了让知识点完整而补充的说明**不算编造**，只要它准确、和原文不冲突。
-   **「编造」只指两类**：
-   - 事实性错误：与事实不符、与原文明确矛盾，或把推测写成定论；
-   - 错误归属：写了“老师说 / 老师强调 / 原话 / 课上提到”，但转写里没有对应依据。
+1. **准确性**：有没有事实性错误——错的 API、快捷键、行为、数字、前提？
+   请按严重程度分级，不要把口径问题都报成「编造」：
+   - **事实错误**：与事实或原文明确矛盾（错的 API、快捷键、行为、数字、前提）。
+   - **编造**：原文和画面都没有的具体信息，却被写成确定内容（虚构的文件名、行号、
+     引用、价格、版本号）。
+   - **归属（错误归属）**：写了“老师说 / 老师强调 / 原话 / 课上提到”，但转写里
+     没有对应依据。
+   - **准确性**：把推测或不确定写成定论，或去掉“应该 / 可能 / 我觉得”等限定，
+     把作者观点说得更绝对。这类问题标「准确性」，不要标成「编造」。
+   注意：为了让知识点完整而补充的正确说明**不算编造**，只要它准确、和原文不冲突。
    学习建议、记忆口诀、类比、总结性评论不是事实主张：只要没有冒充老师原话、
    也不与原文冲突，就保留，不要报「编造」，更不要为了消掉提示而删掉。
 2. **覆盖度**：老师反复强调、明确下结论、或用较长时间展开的地方，是否都写进去了？
@@ -346,20 +351,26 @@ REVIEW_PROMPT = """你在审校一份课程笔记。请对照原始转写逐项�
 输出 JSON：
 {{
   "score": 0,
-  "issues": [{{"type": "编造|遗漏|压缩|结构|重复|废话", "detail": "具体位置和问题"}}],
+  "issues": [{{"type": "事实错误|编造|归属|准确性|遗漏|压缩|结构|重复|废话", "detail": "具体位置和问题"}}],
   "verdict": "pass 或 revise",
   "revised": "修改后的完整 Markdown，从 ## 开始；verdict=pass 时给空字符串"
 }}
 
 判定规则：
-- 80 分以上、且没有任何「编造」类问题，才能给 pass
+- 80 分以上、且没有任何「事实错误 / 编造 / 归属」类问题，才能给 pass
 - 只要给了 revise，revised 就必须是**完整全文**，不是片段或修改说明
 - 修改时优先补足被压缩的延伸讲解，其次删重复和废话
-- 如果存在「编造」问题，revised 必须优先修正这些句子；改完逐条对照原文复核，避免引入新的数字、API 或行为错误
+- 如果存在「事实错误 / 编造 / 归属」问题，revised 必须优先修正这些句子；
+  改完逐条对照原文复核，避免引入新的数字、API 或行为错误
+- 「准确性」只改过度确定的措辞，不要为了消掉它重写整段或删掉作者观点
 
 初稿：
 {draft}
 """
+
+# 这三类才是真正的"事实/归属"风险；「准确性」是措辞口径问题，
+# 只提示，不为了它反复重写整篇。
+STRICT_REVIEW_TYPES = frozenset({"事实错误", "编造", "归属"})
 
 
 def _fmt(segs: list[Segment]) -> str:
@@ -753,10 +764,18 @@ def _norm_score(value) -> int:
     return max(0, min(100, num))
 
 
+_ISSUE_TYPE_ALIASES = {
+    "事实性错误": "事实错误",
+    "错误归属": "归属",
+    "归属错误": "归属",
+    "准确度": "准确性",
+}
+
+
 def _norm_issues(value) -> list[dict[str, str]]:
     """issues 统一成 [{"type": str, "detail": str}]。
 
-    note.md.j2 用 selectattr('type', ...) 统计编造问题；条目缺 type 时
+    note.md.j2 用 selectattr('type', ...) 统计事实/归属问题；条目缺 type 时
     StrictUndefined 会让整集渲染失败，所以必须在 review 出口补齐。
     """
     if not isinstance(value, (list, tuple)):
@@ -770,6 +789,7 @@ def _norm_issues(value) -> list[dict[str, str]]:
             kind, detail = "", str(item or "").strip()
         if not kind and not detail:
             continue
+        kind = _ISSUE_TYPE_ALIASES.get(kind, kind)
         out.append({"type": kind or "问题", "detail": detail})
     return out
 
@@ -779,7 +799,7 @@ def review_once(
     hints: list[str] | None = None, carry: list[dict] | None = None,
     plan_lines: str = "", visual: str = "",
     emoji_check: str = EMOJI_ON_CHECK,
-    math_check: str = "",
+    math_check: str = "", revise: bool = True,
 ) -> dict:
     """审校一轮：返回 {score, issues, verdict, revised}。
 
@@ -805,24 +825,32 @@ def review_once(
                 "\n上一轮已经指出的问题（先逐条确认是否真的改掉了；没改就继续改，"
                 "不要换个说法蒙过去；已经改掉的就不要再报）：\n" + "\n".join(lines) + "\n"
             )
-    # 审校要返回完整修改稿，输出预算必须跟着草稿长度走。
-    # 10k 字的长稿给 16k 很容易在思考+正文上被截断，导致整轮审校白做。
+    prompt = REVIEW_PROMPT.format(
+        draft=draft, lines=_fmt(segs), mechanical=mechanical,
+        carry=carry_block,
+        plan_block=_review_plan_block(plan_lines),
+        visual_block=_review_visual_block(visual),
+        emoji_check=emoji_check, math_check=math_check,
+    )
+    if not revise:
+        # 最后一轮只复核上一稿，不再生成一整篇会被丢弃的正文。
+        prompt += (
+            "\n\n本轮是最后一轮复核：忽略上面关于 revised 的要求，只评估当前稿并列出问题，"
+            "不要改写正文。revised 必须为空字符串。\n"
+        )
+    # 要重写时，输出预算跟着草稿长度走；只复核时只需要一小段 JSON。
     data = client.chat_json(
         SYSTEM,
-        REVIEW_PROMPT.format(
-            draft=draft, lines=_fmt(segs), mechanical=mechanical,
-            carry=carry_block,
-            plan_block=_review_plan_block(plan_lines),
-            visual_block=_review_visual_block(visual),
-            emoji_check=emoji_check, math_check=math_check,
-        ),
-        max_tokens=min(32000, max(16000, len(draft) * 2)),
+        prompt,
+        max_tokens=6000 if not revise else min(32000, max(16000, len(draft) * 2)),
+        # 复核只判断问题是否修掉，不需要完整审校那么深的推理。
+        **({"reasoning_effort": "low"} if not revise else {}),
     )
     out = {
         "score": _norm_score(data.get("score")),
         "issues": _norm_issues(data.get("issues")),
         "verdict": str(data.get("verdict") or "").strip().lower(),
-        "revised": _strip_h1(str(data.get("revised") or "")),
+        "revised": _strip_h1(str(data.get("revised") or "")) if revise else "",
     }
     return out
 
@@ -860,8 +888,10 @@ def refine(
     `issues_out`：把每轮的结构化问题收集起来（上限 20 条/轮）。以前只打印第一条，
     其余全丢——想统计"这类课最常犯什么错"就没有数据。
 
-    收敛条件：没有编造、没有机械硬告警、没有遗漏/压缩/结构问题，并且
-    （分数达标 **或** 审校 verdict=pass）；或轮数用完，或修改稿不可用。
+    收敛条件：没有事实错误/编造/错误归属、没有机械硬告警、没有遗漏/压缩/结构问题，
+    并且（分数达标 **或** 审校 verdict=pass）；或轮数用完，或修改稿不可用。
+    「准确性」只提示措辞过于确定，不作为重写整篇的阻塞项。
+    最后一轮只复核、不生成新正文，避免写一篇随后被丢弃的稿；审校轮数就是硬上限。
     不再用“问题数是否下降”这类机械指标决定是否继续，也不因 2 分波动回滚。
     """
     def _say(msg: str) -> None:
@@ -872,7 +902,7 @@ def refine(
     # 否则拒掉一轮修改后，报出来的分数会和实际内容对不上。
     score = 0
     best_draft, best_score = draft, -1
-    # (是否有编造, 硬告警数, 实质问题数, 是否非 pass, -分数)：
+    # (是否有事实/归属问题, 硬告警数, 实质问题数, 是否非 pass, -分数)：
     # 先保留“没有硬问题”的稿，再看审校 verdict，最后才看分数。
     best_rank: tuple[int, int, int, int, int] = (2, 99, 99, 1, 0)
     best_issues: list[dict] = []
@@ -914,6 +944,10 @@ def refine(
             round_hints.extend(mechanical_warnings)
         round_hints = list(dict.fromkeys(h for h in round_hints if h))
 
+        # 最后一轮只复核，不生成新的完整稿：它的修改没有下一轮验证，
+        # 按现有策略本来也不会被采用，生成整篇只是浪费几分钟。
+        final_review = i >= limit
+        started = time.monotonic()
         try:
             res = review_once(
                 client, draft, segs,
@@ -924,10 +958,13 @@ def refine(
                 visual=visual,
                 emoji_check=emoji_check,
                 math_check=math_check,
+                revise=not final_review,
             )
         except Exception as e:
-            _say(f"  审校第 {i} 轮失败（{type(e).__name__}: {e}），保留当前稿")
+            label = "复核" if final_review else "审校"
+            _say(f"  {label}第 {i} 轮失败（{type(e).__name__}: {e}），保留当前稿")
             break
+        elapsed = time.monotonic() - started
 
         cur = res["score"]
         issues = res["issues"]
@@ -938,7 +975,9 @@ def refine(
                 [{**x, "round": i} for x in issues if isinstance(x, dict)][:20]
             )
         kinds = {str(x.get("type") or "") for x in issues if isinstance(x, dict)}
-        fabricated = "编造" in kinds
+        # 只有事实错误、编造、错误归属才算"必须修正"的准确性问题；
+        # 把推测写得过于确定属于「准确性」，提示即可，不反复重写整篇。
+        strict = bool(kinds & STRICT_REVIEW_TYPES)
         # 「重复/废话」是风格问题，机械重复度已单独兜底；遗漏/压缩/结构
         # 说明内容或骨架还不完整，即使自评过线也值得再用一轮。
         substantive = kinds & {"遗漏", "压缩", "结构"}
@@ -946,10 +985,12 @@ def refine(
         detail = str(first.get("detail") or "").strip()
         if len(detail) > 500:
             detail = detail[:500] + "…"
+        label = "复核" if final_review else "审校"
         _say(
-            f"  审校第 {i} 轮：{cur} 分，{len(issues)} 条问题"
+            f"  {label}第 {i} 轮：{cur} 分，{len(issues)} 条问题"
             + (f"（{'/'.join(sorted(kinds))}）" if kinds else "")
             + (f"；首要：{detail}" if detail else "")
+            + f" · 用时 {elapsed:.0f}s"
         )
         if mechanical_warnings:
             _say(f"  机械告警仍在：{'；'.join(mechanical_warnings[:3])}")
@@ -958,7 +999,7 @@ def refine(
         # 最后才用分数打破平局。
         passed = str(res.get("verdict") or "").lower() == "pass"
         rank = (
-            0 if not fabricated else 1,
+            0 if not strict else 1,
             len(hard_warnings),
             len(substantive),
             0 if passed else 1,
@@ -969,7 +1010,7 @@ def refine(
             best_rank, best_score, best_draft = rank, cur, draft
             best_issues, best_round = current_issues, i
 
-        blocking = bool(fabricated or hard_warnings or substantive)
+        blocking = bool(strict or hard_warnings or substantive)
         if not blocking and (cur >= threshold or passed):
             if passed and cur < threshold:
                 _say(
@@ -981,19 +1022,17 @@ def refine(
             _say("  没有硬问题但审校仍给 revise，继续改一轮")
         elif blocking and cur >= threshold:
             reasons = []
-            if fabricated:
-                reasons.append("编造")
+            if strict:
+                reasons.append("事实/归属")
             if hard_warnings:
                 reasons.append("机械：" + "；".join(hard_warnings[:2]))
             if substantive:
                 reasons.append("审校：" + "/".join(sorted(substantive)))
             _say("  分数达标但仍有实质问题（" + "；".join(reasons) + "），继续修改")
 
-        # 有编造时额外给一轮定向修复；最多比档位多一轮，封顶 4 轮。
-        if fabricated and limit < min(4, max_rounds + 1):
-            limit = min(4, max_rounds + 1)
-            _say(f"  发现编造，追加一轮定向修复（{i}/{limit}）")
-
+        # 复核轮本来就不该有 revised；先于"截断"检查退出。
+        if final_review:
+            break
         if not res["revised"] or not _usable_revision(draft, res["revised"]):
             _say("  修改稿不可用（疑似截断），保留当前稿")
             break
@@ -1003,17 +1042,13 @@ def refine(
             _say("  修改稿与当前稿相同，停止迭代")
             break
 
-        # 最后一轮不再采纳未经复审的修改稿：否则落库分数描述的是上一稿。
-        if i >= limit:
+        # 当前稿有事实/归属问题、而手里已有干净的稿：不要用有问题的稿覆盖它。
+        if strict and best_rank[0] == 0:
+            _say("  当前稿存在事实/归属问题，回滚到干净的最高分稿")
             break
 
-        # 当前稿出现编造、而手里已有无编造的稿：不要用有编造的稿覆盖它。
-        if fabricated and best_rank[0] == 0:
-            _say("  当前稿存在编造，回滚到无编造的最高分稿")
-            break
-
-        if fabricated and i < limit:
-            _say("仍有编造，继续定向修复")
+        if strict:
+            _say("仍有事实/归属问题，继续定向修复")
         carry = issues
         draft = res["revised"]
 
@@ -1067,20 +1102,26 @@ def author_note(
         if on_progress:
             on_progress(0.15, "规划结构")
         plan_segments = usable
+        plan_started = time.monotonic()
         plan = plan_note(
             client, course, episode, usable, profile_hint=course_profile,
             glossary=glossary, course_map=course_map,
         )
-        _say(f"  规划：{TYPE_LABEL.get(plan.content_type, plan.content_type)}，{len(plan.sections)} 个知识点")
+        _say(
+            f"  规划：{TYPE_LABEL.get(plan.content_type, plan.content_type)}，"
+            f"{len(plan.sections)} 个知识点（{time.monotonic() - plan_started:.0f}s）"
+        )
 
         if on_progress:
             on_progress(0.45, "撰写正文")
         # 短讲稿已经把全文给了模型，只可能缺"画面"这一路信息
         tools = WriteTools(grab=grab, inline_frames=inline_frames) if (grab and write_tools) else None
+        draft_started = time.monotonic()
         draft = write_note(
             client, course, episode, plan, usable,
             visual=visual, glossary=glossary, tools=tools, emoji_rule=emoji_rule,
         )
+        _say(f"  初稿：{len(draft)} 字（{time.monotonic() - draft_started:.0f}s）")
         if tools is not None and tools.used:
             _say(f"  写作时用了工具：{'、'.join(tools.used)}")
     else:

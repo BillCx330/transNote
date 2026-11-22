@@ -134,7 +134,8 @@ class LlmClient:
         self.close()
 
     def _post(self, payload: dict) -> dict:
-        if self.reasoning_effort:
+        # 允许单次调用覆盖思考强度（视觉转文字用 low），默认仍跟随配置。
+        if self.reasoning_effort and "reasoning_effort" not in payload:
             payload = {**payload, "reasoning_effort": self.reasoning_effort}
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -226,6 +227,7 @@ class LlmClient:
         *,
         max_tokens: int = 3000,
         model: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> dict:
         """返回解析后的 JSON。解析失败会自动请求模型"只输出 JSON"。"""
         payload = {
@@ -238,6 +240,8 @@ class LlmClient:
             "max_tokens": max_tokens,
             "response_format": {"type": "json_object"},
         }
+        if reasoning_effort:
+            payload["reasoning_effort"] = reasoning_effort
 
         data = self._post(payload)
         self._charge(data)
@@ -355,6 +359,10 @@ class LlmClient:
             "temperature": self.temperature,
             "max_tokens": max_tokens,
         }
+        if self.reasoning_effort:
+            # 读截图主要是 OCR/看图，不需要 medium/high 的深推理；
+            # 保持 low 能明显缩短每帧等待，也不影响正文质量。
+            payload["reasoning_effort"] = "low"
         data = self._post(payload)
         self._charge(data)
         msg = (data.get("choices") or [{}])[0].get("message", {}) or {}

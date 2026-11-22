@@ -1,7 +1,7 @@
-import { api } from '../api.js?v=20261122-rc66';
-import { esc, safeHref, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261122-rc66';
-import { navigate } from '../router.js?v=20261122-rc66';
-import DOMPurify from '../../vendor/purify.es.js?v=20261122-rc66';
+import { api } from '../api.js?v=20261122-rc68';
+import { esc, safeHref, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261122-rc68';
+import { navigate } from '../router.js?v=20261122-rc68';
+import DOMPurify from '../../vendor/purify.es.js?v=20261122-rc68';
 
 // Notes are authored by an LLM from Bilibili titles/subtitles, so the body is
 // untrusted. DOMPurify is the primary filter; the config below narrows it to
@@ -54,7 +54,8 @@ function auditHtml(audit, fm) {
   const fab = audit?.fabrication || [];
   const count = Number(audit?.fabrication_count ?? fm.fabrication_issues ?? 0);
   const unsupported = audit?.unsupported_evidence || [];
-  const others = (audit?.issues || []).filter((x) => x.type !== '编造');
+  const strictTypes = ['事实错误', '编造', '归属'];
+  const others = (audit?.issues || []).filter((x) => !strictTypes.includes(x.type));
   const blocks = [];
   if (count > 0) {
     const items = fab.map((x) => `<li><span class="badge danger">${esc(x.type || '编造')}</span> ${esc(x.detail || '')}</li>`).join('');
@@ -65,7 +66,7 @@ function auditHtml(audit, fm) {
   }
   if (unsupported.length) {
     blocks.push(`<div class="audit-box warn">
-      <div class="audit-head"><b>以下内容在原文 / 画面中找不到依据</b><span class="mini">可能是作者补充或转写听错，建议核对</span></div>
+      <div class="audit-head"><b>以下专名 / 数字未在原文出现</b><span class="mini">通用背景词可忽略；具体数字、API、引用建议核对</span></div>
       <div class="audit-tokens">${unsupported.map((t) => `<code>${esc(t)}</code>`).join('')}</div>
     </div>`);
   }
@@ -202,7 +203,7 @@ export default async function reader({ params, query }) {
           <div class="meta-row"><span>时长</span><b>${esc(fm.duration || '—')}</b></div>
           <div class="meta-row"><span>模型</span><b>${esc(fm.summary_model || '—')}</b></div>
           ${Number(fm.quality_score || 0) ? `<div class="meta-row"><span>自评</span><b>${esc(fm.quality_score)} 分 / ${esc(fm.review_rounds || 0)} 轮</b></div>` : ''}
-          ${Number(fm.fabrication_issues || 0) > 0 ? `<div class="meta-row"><span>编造风险</span><b><span class="badge danger">${esc(fm.fabrication_issues)} 条</span></b></div>` : ''}
+          ${Number(fm.fabrication_issues || 0) > 0 ? `<div class="meta-row"><span>事实 / 归属风险</span><b><span class="badge danger">${esc(fm.fabrication_issues)} 条</span></b></div>` : ''}
           <div class="meta-row"><span>生成于</span><b>${esc((fm.generated_at || '').slice(0, 16).replace('T', ' '))}</b></div>
         </div>
         <div class="meta-card"><h4>搜索</h4>

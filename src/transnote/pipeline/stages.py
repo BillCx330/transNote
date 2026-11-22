@@ -849,11 +849,13 @@ class FrameGrabber:
         # agent 可能取了又丢弃，列表长度会回退；用序号命名会让写作阶段补取
         # 的帧覆盖同名旧图，而 frames.json 里两条记录指向同一张图。
         out = self._dir / f"frame_{at_ms:09d}.jpg"
+        grab_started = time.monotonic()
         grab_frame(
             streams.video_url, at_ms, out,
             width=cfg.frames.width, quality=cfg.frames.jpeg_quality,
             proxy=cfg.source.proxy, timeout_s=60,
         )
+        grab_s = time.monotonic() - grab_started
         sections_data = self.ctx.store.read_json(
             self.ctx.course.id, self.ctx.episode.idx, FILE_OF_STAGE["segment"]
         ) or {}
@@ -861,7 +863,9 @@ class FrameGrabber:
         sec = section_at(sections, at_ms)
 
         text = ""
+        vision_s = 0.0
         if self._client is not None and cfg.llm.vision_model:
+            vision_started = time.monotonic()
             try:
                 raw = self._client.chat_vision(
                     VISION_SYSTEM,
@@ -882,6 +886,8 @@ class FrameGrabber:
                 self.ctx.log(
                     f"  画面转文字失败（{type(e).__name__}: {str(e)[:100]}），只保留图片"
                 )
+            finally:
+                vision_s = time.monotonic() - vision_started
 
         self.frames.append(
             {
@@ -894,7 +900,10 @@ class FrameGrabber:
                 "text": text,
             }
         )
-        self.ctx.log(f"  取帧 {len(self.frames)}：{ms_to_ts(at_ms)}（{reason or '—'}）")
+        self.ctx.log(
+            f"  取帧 {len(self.frames)}：{ms_to_ts(at_ms)}"
+            f"（抓图 {grab_s:.0f}s + 转文字 {vision_s:.0f}s；{reason or '—'}）"
+        )
         body = text or "（画面里没有可读信息）"
         if include_image:
             # 写作阶段把这一行原样放进相关段落；render_note 会跳过已在正文

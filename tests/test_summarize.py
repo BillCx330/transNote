@@ -63,7 +63,7 @@ class FakeClient:
         self.md_users: list[str] = []
         self.md_tokens: list[int] = []
 
-    def chat_json(self, system: str, user: str, *, max_tokens: int = 3000) -> dict:
+    def chat_json(self, system: str, user: str, *, max_tokens: int = 3000, reasoning_effort: str | None = None) -> dict:
         self.usage.calls += 1
         self.json_calls += 1
         if PLAN_PROMPT_MARK in user:
@@ -589,22 +589,59 @@ def test_profile_hint_is_passed_to_plan_prompt():
     assert "课程级类型预设" in client.plan_user
     assert "数学" in client.plan_user
 
-def test_fabrication_gets_extra_repair_round_instead_of_rollback():
-    revised_one = DRAFT + "\n\n## 2. 修正后\n\n这是第一轮修正。\n"
-    revised_two = DRAFT + "\n\n## 2. 修正后\n\n这是第二轮修正，已对照原文。\n"
+def test_strict_issue_revision_is_reviewed_in_last_round():
+    """事实/归属问题仍会阻塞；但最后一轮只复核上一版，不再多写一版。"""
+    revised = DRAFT + "\n\n## 2. 修正后\n\n这是第一轮修正，已对照原文。\n"
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 84, "issues": [{"type": "编造", "detail": "第二个需求写错"}], "verdict": "revise", "revised": revised_one},
-            {"score": 71, "issues": [{"type": "编造", "detail": "报错信息写反"}], "verdict": "revise", "revised": revised_two},
+            {"score": 84, "issues": [{"type": "编造", "detail": "第二个需求写错"}], "verdict": "revise", "revised": revised},
             {"score": 90, "issues": [], "verdict": "pass", "revised": ""},
         ],
     )
     summary = author_note(client, "Python 课", "49. 元组案例", _segs(), max_review_rounds=2)
     assert "已对照原文" in summary.markdown
-    assert summary.usage["review_rounds"] == 3
+    assert summary.usage["review_rounds"] == 2
     assert summary.usage["quality_score"] == 90
-    assert not [x for x in summary.usage["review"]["final_issues"] if x.get("type") == "编造"]
+    assert not [x for x in summary.usage["review"]["final_issues"] if x.get("type") in {"事实错误", "编造", "归属"}]
+
+
+def test_accuracy_wording_issue_does_not_trigger_rewrite():
+    """「把推测写成定论」是口径问题，不应为它反复重写整篇。"""
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[
+            {
+                "score": 87,
+                "issues": [{"type": "准确性", "detail": "把作者推测写成了定论"}],
+                "verdict": "revise",
+                "revised": REVISED,
+            },
+            {"score": 95, "issues": [], "verdict": "pass", "revised": ""},
+        ],
+    )
+    summary = author_note(client, "c", "e", _segs(), max_review_rounds=2)
+    assert summary.usage["review_rounds"] == 1
+    assert summary.markdown == DRAFT.strip()
+    assert [x["type"] for x in summary.usage["review"]["final_issues"]] == ["准确性"]
+
+
+def test_last_review_round_is_verify_only():
+    """最后一轮只复核：即使模型返回了正文，也不能覆盖已经审过的稿。"""
+    revised = DRAFT + "\n\n## 2. 修正后\n\n第一轮修正。\n"
+    client = FakeClient(
+        draft=DRAFT,
+        reviews=[
+            {"score": 84, "issues": [{"type": "事实错误", "detail": "API 写错"}], "verdict": "revise", "revised": revised},
+            {"score": 96, "issues": [], "verdict": "pass", "revised": "## 2. 复核时偷写的正文\n\nFINAL-EXTRA"},
+        ],
+    )
+    summary = author_note(client, "c", "e", _segs(), max_review_rounds=2)
+    assert summary.usage["review_rounds"] == 2
+    assert summary.usage["quality_score"] == 96
+    assert "第一轮修正" in summary.markdown
+    assert "FINAL-EXTRA" not in summary.markdown
+    assert "本轮是最后一轮复核" in client.review_users[-1]
 
 
 def test_last_unreviewed_revision_is_not_returned():

@@ -71,12 +71,14 @@ def test_note_audit_returns_issue_details_and_evidence(tmp_path, monkeypatch):
                     "quality_score": 87,
                     "review_rounds": 2,
                     "quality": {
-                        "unsupported_evidence": ["GPT-4"],
+                        "unsupported_evidence": ["JetBrains", "Windows", "GPT-4"],
                         "hard_warnings": [],
                     },
                     "review": {
                         "final_issues": [
-                            {"type": "编造", "detail": "P12 把老师的推测写成了结论", "round": 2},
+                            {"type": "编造", "detail": "虚构了原文没有的 API", "round": 2},
+                            {"type": "事实错误", "detail": "快捷键行为写错", "round": 2},
+                            {"type": "准确性", "detail": "把推测写成定论", "round": 2},
                             {"type": "压缩", "detail": "延伸讲解被压缩", "round": 1},
                         ]
                     },
@@ -89,10 +91,10 @@ def test_note_audit_returns_issue_details_and_evidence(tmp_path, monkeypatch):
 
     with TestClient(web_app.app) as client:
         out = client.get("/api/note/audit", params={"course_id": "BVaudit", "idx": 1}).json()
-    assert out["fabrication_count"] == 1
-    assert out["fabrication"][0]["detail"].startswith("P12")
-    assert out["unsupported_evidence"] == ["GPT-4"]
-    assert {x["type"] for x in out["issues"]} == {"编造", "压缩"}
+    assert out["fabrication_count"] == 2
+    assert {x["type"] for x in out["fabrication"]} == {"编造", "事实错误"}
+    assert out["unsupported_evidence"] == ["GPT-4"]       # 通用平台名按新口径过滤
+    assert {x["type"] for x in out["issues"]} == {"编造", "事实错误", "准确性", "压缩"}
 
 
 def test_note_audit_unknown_note_is_404(tmp_path, monkeypatch):

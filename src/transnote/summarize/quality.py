@@ -62,6 +62,16 @@ _EVIDENCE_STOP = {
     "except", "null", "undefined", "this", "new", "var", "let", "const", "void",
     # 编辑器快捷键/格式名是操作说明，不是需要转写证实的事实主张
     "tab", "shift", "ctrl", "f-string", "fstring",
+    # 平台、IDE、通用开发术语属于背景知识，不该要求老师在课上逐字念出来
+    "ide", "jetbrains", "pycharm", "intellij", "webstorm", "vscode",
+    "visual", "studio", "code", "vim", "neovim", "emacs", "sublime", "notepad",
+    "windows", "linux", "macos", "mac", "osx", "unix", "ubuntu", "android", "ios",
+    "command", "cmd", "option", "alt", "meta", "keymap", "hotkey", "shortcut", "fn",
+    "api", "sdk", "cli", "gui", "ui", "ux", "sql", "git", "github", "docker",
+    "pep", "append", "extend", "insert", "optimize", "imports", "fixme", "todo",
+    "open", "explorer", "live", "template", "breakpoint", "debug", "debugger",
+    "step", "run", "build", "terminal", "console", "tool", "window", "panel",
+    "settings", "preferences",
 }
 _INLINE_CODE = re.compile(r"`[^`\n]*`")
 _MD_LINK = re.compile(r"!?\[[^\]]*\]\([^)]*\)|!?\[[^\]]*\]\[[^\]]*\]")
@@ -530,6 +540,8 @@ def _evidence_name_ok(token: str) -> bool:
         return False
     if re.fullmatch(r"[a-z]+_?\d+", low):   # x_1 / sec_01：公式变量或锚点
         return False
+    if re.fullmatch(r"[a-z]-\d+", low):     # n-1 / i-2：公式里的相对下标
+        return False
     if low in {
         "begin", "end", "pmatrix", "bmatrix", "vmatrix", "frac", "sqrt",
         "left", "right", "cdot", "times", "sum", "int", "lim", "infty",
@@ -559,6 +571,21 @@ def _evidence_tokens(text: str) -> list[str]:
             continue
         seen.add(token)
         out.append(token)
+    return out
+
+
+def filter_evidence_tokens(tokens: list[str]) -> list[str]:
+    """按当前降噪口径过滤旧 summary 里已经存下的待核实 token。
+
+    旧笔记的 `unsupported_evidence` 是当时算出来的；后来加了平台/IDE/键名
+    等通用背景词，读旧笔记时也要按新口径再筛一遍，不能继续显示旧误报。
+    """
+    out: list[str] = []
+    for token in tokens or []:
+        if not isinstance(token, str):
+            continue
+        if _evidence_tokens(token):
+            out.append(token)
     return out
 
 

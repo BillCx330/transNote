@@ -140,6 +140,20 @@ def test_both_frame_displays_can_be_disabled() -> None:
     assert "frame_05.jpg" not in md
 
 
+def test_frontmatter_counts_strict_review_types_only() -> None:
+    course, ep, doc, segs, secs, cfg, summary = _build(timestamps=False)
+    summary.usage["review"] = {
+        "final_issues": [
+            {"type": "编造", "detail": "虚构 API"},
+            {"type": "事实错误", "detail": "快捷键写错"},
+            {"type": "归属", "detail": "冒充老师原话"},
+            {"type": "准确性", "detail": "把推测写成定论"},
+        ]
+    }
+    md = render_note(course, ep, doc, segs, secs, cfg, summary=summary)
+    assert "fabrication_issues: 3" in md
+
+
 def test_render_timeline_on() -> None:
     course, ep, doc, segs, secs, cfg, summary = _build(timestamps=True)
     md = render_note(course, ep, doc, segs, secs, cfg, summary=summary)

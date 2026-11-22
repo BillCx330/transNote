@@ -102,6 +102,27 @@ def test_export_note_copies_frame_assets(tmp_path: Path) -> None:
     assert f"assets/{ep.id}/frame_01.jpg" in out.read_text(encoding="utf-8")
 
 
+def test_chat_vision_uses_low_reasoning(tmp_path: Path) -> None:
+    """看图主要是 OCR；即使主配置是高思考，视觉调用也用 low 省时间。"""
+    img = tmp_path / "x.jpg"
+    img.write_bytes(b"\xff\xd8\xff\xd9")
+    client = LlmClient(
+        "https://example.com/v1", "deepseek-flash", "sk-test", reasoning_effort="high"
+    )
+    seen: dict = {}
+
+    def fake_post(payload: dict) -> dict:
+        seen.update(payload)
+        return {
+            "choices": [{"message": {"content": "42"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 2},
+        }
+
+    client._post = fake_post  # type: ignore[method-assign]
+    assert client.chat_vision("sys", "图里是什么", [img]) == "42"
+    assert seen["reasoning_effort"] == "low"
+
+
 def test_chat_vision_payload(tmp_path: Path) -> None:
     img = tmp_path / "x.jpg"
     img.write_bytes(b"\xff\xd8\xff\xd9")

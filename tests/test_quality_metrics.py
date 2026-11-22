@@ -459,6 +459,25 @@ def test_raw_transcript_math_and_anchors_are_not_evidence_claims():
     assert r.unsupported_evidence == []
 
 
+def test_common_platform_and_editor_terms_are_not_evidence_gaps():
+    """平台名、IDE 名和键名是通用背景，不该要求老师在转写里逐字念过。"""
+    note = (
+        "## 1. 📦 编辑器\n\n"
+        "在 Windows、Linux、macOS 上使用 JetBrains IDE；VSCode、Vim 也能完成。\n"
+        "macOS 上的 Command / Option 键与 Windows 的 Ctrl / Alt 对应。\n"
+    )
+    r = analyze(note, segments=[_seg("t1", "这里只讲 PyCharm 的补全", 0)])
+    assert r.unsupported_evidence == []
+
+
+def test_old_evidence_tokens_are_filtered_by_current_allowlist():
+    from transnote.summarize.quality import filter_evidence_tokens
+
+    assert filter_evidence_tokens(
+        ["JetBrains", "IDE", "Windows", "Linux", "macOS", "Command", "VSCode", "Vim", "GPT-4"]
+    ) == ["GPT-4"]
+
+
 def test_over_expansion_is_soft_not_a_convergence_blocker():
     """歌词解读/视觉拆解天然比稀疏转写长，不能把它当成必须打回的硬告警。"""
     segs = [_seg("a1", "微软发布了新功能" * 30, 0)]
