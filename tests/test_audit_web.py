@@ -70,7 +70,7 @@ def _wait_idle(timeout: float = 5.0) -> None:
     deadline = time.time() + timeout
     while time.time() < deadline:
         with web_app._lock:
-            if not web_app._state["running"]:
+            if not web_app._state.running:
                 return
         time.sleep(0.02)
     raise AssertionError("后台任务没有在超时内结束")
@@ -93,12 +93,12 @@ def _course() -> Course:
 def _clean_runtime_state():
     def reset() -> None:
         with web_app._lock:
-            web_app._state["running"] = False
-            web_app._state["maintenance"] = None
-            web_app._state["run_cfg"] = None
-            web_app._state["run_id"] = None
-            web_app._state["run_log_path"] = None
-            web_app._state["course_id"] = ""
+            web_app._state.running = False
+            web_app._state.maintenance = None
+            web_app._state.run_cfg = None
+            web_app._state.run_id = None
+            web_app._state.run_log_path = None
+            web_app._state.course_id = ""
             web_app._cancel.clear()
 
     reset()
@@ -260,7 +260,7 @@ def test_start_resets_stale_course_id(tmp_path):
     cfg = Config(app={"data_dir": tmp_path / "data"}, base_dir=tmp_path)
     release = threading.Event()
     with web_app._lock:
-        web_app._state["course_id"] = "BVstale"
+        web_app._state.course_id = "BVstale"
 
     def job():
         release.wait(5)
@@ -268,7 +268,7 @@ def test_start_resets_stale_course_id(tmp_path):
     run_id = web_app._start("grab", job, cfg, run_meta={"kind": "grab", "source_url": "u"})
     try:
         with web_app._lock:
-            assert web_app._state["course_id"] == ""
+            assert web_app._state.course_id == ""
     finally:
         release.set()
         _wait_idle()
@@ -289,7 +289,7 @@ def test_start_and_maintenance_are_mutually_exclusive(tmp_path):
             web_app._start("grab", lambda: None, cfg)
 
     with web_app._lock:
-        web_app._state["running"] = True
+        web_app._state.running = True
     try:
         with pytest.raises(HTTPException) as exc:
             with web_app._maintenance_guard("测试维护"):
@@ -297,13 +297,13 @@ def test_start_and_maintenance_are_mutually_exclusive(tmp_path):
         assert exc.value.status_code == 409
     finally:
         with web_app._lock:
-            web_app._state["running"] = False
+            web_app._state.running = False
 
     # finally 必须释放令牌，否则后续任务永远启动不了。
     with web_app._maintenance_guard("第二次"):
         pass
     with web_app._lock:
-        assert web_app._state["maintenance"] is None
+        assert web_app._state.maintenance is None
 
 
 # ------------------------------------------------------------------ 回收站
@@ -407,13 +407,13 @@ def test_delete_trash_is_blocked_while_task_runs(tmp_path, monkeypatch):
         db.close()
     with _client(monkeypatch, cfg) as client:
         with web_app._lock:
-            web_app._state["running"] = True
+            web_app._state.running = True
         try:
             r = client.delete(f"/api/trash/{trash_id}")
             assert r.status_code == 409
         finally:
             with web_app._lock:
-                web_app._state["running"] = False
+                web_app._state.running = False
 
 
 # ------------------------------------------------------------------ 笔记 / 搜索 / 导出

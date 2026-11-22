@@ -137,13 +137,13 @@ def test_delete_is_blocked_while_course_is_running(tmp_path, monkeypatch):
     cfg, *_ = _setup(tmp_path)
     client, web_app = _client(monkeypatch, cfg)
     with web_app._lock:
-        web_app._state["running"] = True
-        web_app._state["course_id"] = "BVtest"
+        web_app._state.running = True
+        web_app._state.course_id = "BVtest"
     try:
         with client:
             r = client.request("DELETE", "/api/courses/BVtest", json={})
             assert r.status_code == 409
     finally:
         with web_app._lock:
-            web_app._state["running"] = False
-            web_app._state["course_id"] = ""
+            web_app._state.running = False
+            web_app._state.course_id = ""

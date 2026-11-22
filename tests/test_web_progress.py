@@ -19,40 +19,38 @@ def fresh(monkeypatch):
     # 固定先验，避免测试依赖真实配置/实测 metrics
     monkeypatch.setattr(web_app, "_priors_for", lambda _ms: {s: 10.0 for s in web_app.STAGES})
     with web_app._lock:
-        web_app._state.update(
-            {
-                "running": True,
-                "job": "test",
-                "course_title": "",
-                "episode": None,
-                "stages": {s: "pending" for s in web_app.STAGES},
-                "stage_times": {},
-                "tracker": None,
-                "progress": {},
-                "last_error": None,
-                "run_total": 0,
-                "run_index": 0,
-                "run_done": 0,
-                "run_failed": 0,
-                "ep_times": [],
-            }
-        )
-        web_app._state["logs"].clear()
+        st = web_app._state
+        st.running = True
+        st.job = "test"
+        st.course_title = ""
+        st.episode = None
+        st.stages = {s: "pending" for s in web_app.STAGES}
+        st.stage_times = {}
+        st.tracker = None
+        st.progress = {}
+        st.last_error = None
+        st.run_total = 0
+        st.run_index = 0
+        st.run_done = 0
+        st.run_failed = 0
+        st.ep_times = []
+        st.profile_asr_model = None
+        st.logs.clear()
         web_app._cancel.clear()
     yield web_app
     with web_app._lock:
-        web_app._state["running"] = False
-        web_app._state["tracker"] = None
+        web_app._state.running = False
+        web_app._state.tracker = None
         web_app._cancel.clear()
 
 
 def test_profile_event_updates_asr_model_for_priors(fresh):
     web_app._event("course", {"title": "编程课", "total": 2, "course_id": "BVx"})
     web_app._event("profile", {"key": "programming", "asr_model": "medium"})
-    assert web_app._state["profile_asr_model"] == "medium"
+    assert web_app._state.profile_asr_model == "medium"
 
     web_app._event("course", {"title": "下一门", "total": 1, "course_id": "BVy"})
-    assert web_app._state["profile_asr_model"] is None
+    assert web_app._state.profile_asr_model is None
 
 
 def test_stage_progress_drives_episode_progress(fresh):
@@ -108,7 +106,7 @@ def test_failed_episode_does_not_rewind_course_progress(fresh):
         {"index": 2, "total": 3, "idx": 2, "title": "b", "duration_ms": 600_000},
     )
     with web_app._lock:
-        web_app._state["run_done"] = 1
+        web_app._state.run_done = 1
     web_app._event(
         "episode_end",
         {"idx": 2, "status": "failed", "error": "[NETWORK] x", "error_code": "NETWORK", "elapsed_s": 5},
@@ -155,16 +153,16 @@ def test_priors_follow_task_overrides(monkeypatch):
     monkeypatch.setattr(web_app, "_asr_speed", lambda _c, _model=None: 8.0)
 
     with web_app._lock:
-        web_app._state["run_cfg"] = None
+        web_app._state.run_cfg = None
     assert web_app._priors_for(60_000)["frames"] == 0.2
 
     with web_app._lock:
-        web_app._state["run_cfg"] = over
+        web_app._state.run_cfg = over
     try:
         assert web_app._priors_for(60_000)["frames"] == 25.0
     finally:
         with web_app._lock:
-            web_app._state["run_cfg"] = None
+            web_app._state.run_cfg = None
 
 
 def test_asr_speed_uses_current_device(tmp_path, monkeypatch):

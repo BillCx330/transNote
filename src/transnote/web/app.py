@@ -19,7 +19,6 @@ import sys
 import tempfile
 import threading
 import time
-from collections import deque
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
@@ -37,8 +36,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from ..config import Config
-from ..errors import HINTS, TransNoteError
-from ..pipeline.progress import EpisodeProgress, stage_priors
+from ..errors import TransNoteError
+from ..pipeline.progress import stage_priors
 from ..pipeline.runner import STAGES, run_course, status as course_status
 from ..quality import delete_custom_tier, list_tiers, resolve_profile, save_custom_tier
 from .maintenance import (
@@ -52,6 +51,7 @@ from .maintenance import (
     trash_payload,
     trash_root,
 )
+from .runtime import RunState, TaskBusy, TaskRuntime
 
 _STATIC = Path(__file__).parent / "static"
 
@@ -196,48 +196,12 @@ async def _check_host(request, call_next):
         return JSONResponse({"detail": "Host 不被允许"}, status_code=403)
     return await call_next(request)
 
-STAGE_LABELS = {
-    "acquire": "采集",
-    "transcribe": "转写",
-    "normalize": "清洗",
-    "segment": "分章",
-    "frames": "取帧",
-    "summarize": "整理",
-    "render": "渲染",
-}
-if list(STAGE_LABELS) != STAGES:
-    # 以前这里是 `STAGES = list(STAGE_LABELS)`，把 runner 的定义覆盖掉，
-    # 两处顺序只靠"巧合一致"。现在不一致就直接在导入时炸掉。
-    raise RuntimeError(f"STAGE_LABELS 与 runner.STAGES 不一致：{list(STAGE_LABELS)} vs {STAGES}")
-
-_lock = threading.Lock()
+_state = RunState()
+_lock = _state.lock
 # 同一时间只允许一个 docx 合并：写的是同一个目标文件，并发会互相写坏。
 _export_lock = threading.Lock()
 # 停止请求：只置标志，由 runner 在阶段/分集间隙收尾，避免硬杀线程留下半截文件
-_cancel = threading.Event()
-_state: dict[str, Any] = {
-    "running": False,
-    "job": "",
-    "course_title": "",
-    "course_id": "",
-    "episode": None,          # {idx, title, index, total, duration_ms}
-    "stages": {},             # stage -> pending | running | done
-    "stage_times": {},        # stage -> 实测秒数
-    "tracker": None,          # EpisodeProgress
-    "progress": {},           # 结束后保留的最后一帧快照
-    "last_error": None,       # {idx, code, message, hint}
-    "run_total": 0,
-    "run_index": 0,
-    "run_done": 0,
-    "run_failed": 0,
-    "ep_times": [],           # 已完成单集的墙钟耗时
-    "run_cfg": None,          # 本次任务生效的配置（含高级选项覆盖）
-    "profile_asr_model": None,  # 课程类型预设实际升级到的 ASR 模型（进度先验用）
-    "run_id": None,
-    "run_log_path": None,
-    "maintenance": None,      # 维护操作令牌；与 _start 互斥，防止删除/恢复期间启动任务
-    "logs": deque(maxlen=300),
-}
+_cancel = _state.cancel
 
 
 _cfg_lock = threading.Lock()
@@ -467,65 +431,6 @@ def verify_llm(base_url: str, key: str) -> dict:
     return {"ok": False, "detail": f"HTTP {r.status_code}: {r.text[:120]}"}
 
 
-_EPISODE_LINE = re.compile(r"^\[(\d+)/(\d+)\] P(\d+)\s+(.+)$")
-_COURSE_LINE = re.compile(r"^课程：(.+?)\s*｜")
-_STAGE_DONE = re.compile(r"^\s*\[([a-z]+)\] 完成")
-
-
-_log_io_lock = threading.Lock()
-
-
-def _apply_log_fallback(msg: str, line: str) -> None:
-    """从日志兜底更新界面状态；调用方必须持有 _lock。"""
-    clean = msg.strip()
-    if _state.get("tracker") is not None:
-        return  # 事件通道正常，日志只入队不解析
-
-    m = _COURSE_LINE.match(clean)
-    if m:
-        _state["course_title"] = m.group(1).strip()
-        return
-
-    m = _EPISODE_LINE.match(clean)
-    if m:
-        _state["episode"] = {
-            "index": int(m.group(1)),
-            "total": int(m.group(2)),
-            "idx": int(m.group(3)),
-            "title": m.group(4).strip(),
-        }
-        _state["stages"] = {s: "pending" for s in STAGES}
-        return
-
-    m = _STAGE_DONE.match(clean)
-    if m and m.group(1) in STAGE_LABELS:
-        _state["stages"][m.group(1)] = "done"
-
-
-def _log(msg: str) -> None:
-    """日志兜底通道。
-
-    正常进度走 `_event`；这里的正则只在"事件因故没到"时兜住最关键的
-    两个状态（换了哪一集、哪一阶段完成），不再承担百分比计算。
-
-    文件 I/O 放在 `_lock` 外：流水线每行日志都要 open/append，若占着状态锁，
-    前端 1.5 s 一次的 `/api/running` 会被磁盘卡住。单独一把 I/O 锁保证行不会交错。
-    """
-    with _lock:
-        line = f"{datetime.now().strftime('%H:%M:%S')}  {msg}"
-        _state["logs"].append(line)
-        run_log = _state.get("run_log_path")
-        _apply_log_fallback(msg, line)
-    if run_log:
-        with _log_io_lock:
-            try:
-                run_log.parent.mkdir(parents=True, exist_ok=True)
-                with run_log.open("a", encoding="utf-8") as fh:
-                    fh.write(line + "\n")
-            except OSError:
-                pass
-
-
 def _cuda_ok() -> bool:
     try:
         from ..asr.faster_whisper import cuda_status
@@ -577,10 +482,10 @@ def _priors_for(duration_ms: int) -> dict[str, float]:
     结果 frames 阶段一起跑就显示 97% 并停住 14 秒。
     """
     try:
-        cfg = _state.get("run_cfg") or _cfg()
+        cfg = _state.run_cfg or _cfg()
         return stage_priors(
             duration_ms,
-            asr_speed=_asr_speed(cfg, _state.get("profile_asr_model")),
+            asr_speed=_asr_speed(cfg, _state.profile_asr_model),
             frames=cfg.frames.enabled,
             llm=cfg.llm.enabled and bool(cfg.llm.api_key),
         )
@@ -588,231 +493,17 @@ def _priors_for(duration_ms: int) -> dict[str, float]:
         return stage_priors(duration_ms)
 
 
-def _event(kind: str, payload: dict) -> None:
-    """消费 runner 的结构化事件，驱动进度模型。
-
-    以前界面状态完全靠正则解析日志（"^\\[1/185\\] P3 标题"），runner 改一句
-    文案就静默失效。事件是主通道，_log 里的正则只作为兜底保留。
-    """
-    with _lock:
-        if kind == "course":
-            _state["course_title"] = str(payload.get("title") or "")
-            _state["course_id"] = str(payload.get("course_id") or "")
-            _state["run_total"] = int(payload.get("total") or 0)
-            _state["run_index"] = 0
-            _state["run_done"] = 0
-            _state["run_failed"] = 0
-            _state["ep_times"] = []
-            _state["profile_asr_model"] = None
-            run_id = _state.get("run_id")
-            run_cfg = _state.get("run_cfg")
-            if run_id and run_cfg is not None:
-                try:
-                    from ..store.db import Database
-
-                    db = Database(run_cfg.data_dir / "transnote.db")
-                    try:
-                        db.update_run(
-                            int(run_id),
-                            course_id=_state["course_id"],
-                            title=_state["course_title"],
-                            total=_state["run_total"],
-                        )
-                    finally:
-                        db.close()
-                except Exception:
-                    pass
-        elif kind == "profile":
-            _state["profile_asr_model"] = str(payload.get("asr_model") or "") or None
-        elif kind == "episode_start":
-            duration_ms = int(payload.get("duration_ms") or 0)
-            _state["episode"] = {
-                "index": int(payload.get("index") or 0),
-                "total": int(payload.get("total") or 0),
-                "idx": int(payload.get("idx") or 0),
-                "title": str(payload.get("title") or ""),
-                "duration_ms": duration_ms,
-            }
-            _state["run_index"] = int(payload.get("index") or 0)
-            _state["stages"] = {s: "pending" for s in STAGES}
-            _state["stage_times"] = {}
-            _state["last_error"] = None
-            _state["tracker"] = EpisodeProgress(
-                _priors_for(duration_ms), clock=time.monotonic
-            )
-            _state["tracker"].start()
-            _state["progress"] = {}
-        elif kind == "stage_start":
-            stage = str(payload.get("stage") or "")
-            if stage in STAGE_LABELS:
-                _state["stages"][stage] = "running"
-                tracker = _state.get("tracker")
-                if tracker is not None:
-                    tracker.enter(stage)
-        elif kind == "stage_done":
-            stage = str(payload.get("stage") or "")
-            if stage in STAGE_LABELS:
-                _state["stages"][stage] = "done"
-                _state["stage_times"][stage] = round(float(payload.get("elapsed_s") or 0), 1)
-                tracker = _state.get("tracker")
-                if tracker is not None:
-                    tracker.finish(stage, payload.get("elapsed_s"))
-                    if stage == "acquire":
-                        tracker.on_acquire(payload.get("mode"))
-        elif kind == "episode_end":
-            tracker = _state.get("tracker")
-            status = str(payload.get("status") or "")
-            elapsed = float(payload.get("elapsed_s") or 0)
-            if tracker is not None:
-                tracker.finish_episode()
-                _state["progress"] = tracker.snapshot()
-            # 本集已结算：清掉 tracker，避免下一集开始前把这一集的百分比
-            # 和 run_done 重复计入课程进度。
-            _state["tracker"] = None
-            if status in {"done", "failed"}:
-                _state["run_done"] = int(_state.get("run_done") or 0) + 1
-                if elapsed > 0:
-                    _state["ep_times"].append(elapsed)
-            if status == "failed":
-                _state["run_failed"] = int(_state.get("run_failed") or 0) + 1
-            if payload.get("error"):
-                code = str(payload.get("error_code") or "INTERNAL")
-                _state["last_error"] = {
-                    "idx": int(payload.get("idx") or 0),
-                    "code": code,
-                    "message": str(payload.get("error") or ""),
-                    "hint": HINTS.get(code, ""),
-                }
-
-
-def _progress(frac: float, msg: str) -> None:
-    """阶段内进度（0–1）。
-
-    课程级百分比不在这里算：那需要各阶段耗时权重，见 `EpisodeProgress`。
-    这里只把阶段内比例喂给进度模型，并把文案写进日志。
-    """
-    with _lock:
-        tracker = _state.get("tracker")
-        if tracker is not None:
-            tracker.tick(frac)
-        if msg:
-            _state["logs"].append(f"{datetime.now().strftime('%H:%M:%S')}  · {msg}")
-
-
-def _run_log_path(cfg: Config, run_id: int):
-    return cfg.data_dir / "runs" / f"{int(run_id):06d}.log"
-
-
-def _finalize_run(run_id: int | None, report=None, error: str | None = None) -> None:
-    """把本次任务的最终状态写进 runs；任何异常都不能影响主流程。"""
-    if not run_id:
-        return
-    from ..store.db import Database
-
-    cfg = _state.get("run_cfg") or _cfg()
-    results = list(getattr(report, "results", None) or [])
-    course = getattr(report, "course", None)
-    done = sum(1 for r in results if getattr(r, "status", "") == "done")
-    failed = sum(1 for r in results if getattr(r, "status", "") == "failed")
-    cancelled = sum(1 for r in results if getattr(r, "status", "") == "cancelled")
-    if error or failed:
-        status = "failed"
-    elif cancelled:
-        status = "cancelled"
-    elif _cancel.is_set() and not results:
-        # 第一集开始前就点了停止：runner 不会产出任何 EpisodeResult。
-        # 只看 results 会把这种情况误记成 done，历史页像是"什么都没做但成功"。
-        status = "cancelled"
-    else:
-        status = "done"
-    if not error and failed:
-        error = next((getattr(r, "error", None) for r in results if getattr(r, "status", "") == "failed"), None)
-    try:
-        db = Database(cfg.data_dir / "transnote.db")
-        try:
-            db.finish_run(
-                int(run_id),
-                status,
-                done=done if results else int(_state.get("run_done") or 0),
-                failed=failed if results else int(_state.get("run_failed") or 0),
-                total=int(_state.get("run_total") or 0) or (len(results) if results else 0),
-                error=error,
-                course_id=str(getattr(course, "id", "") or _state.get("course_id") or ""),
-                title=str(getattr(course, "title", "") or _state.get("course_title") or ""),
-            )
-        finally:
-            db.close()
-    except Exception:
-        pass
-
-
-def _start(job: str, fn, cfg: Config | None = None, run_meta: dict | None = None) -> int | None:
-    cfg = cfg or _cfg()
-    with _lock:
-        if _state["running"]:
-            raise RuntimeError("已有任务在跑")
-        if _state.get("maintenance"):
-            raise RuntimeError("正在执行数据维护，请稍后再启动任务")
-        run_id = None
-        log_path = None
-        if run_meta is not None:
-            try:
-                from ..store.db import Database
-
-                db = Database(cfg.data_dir / "transnote.db")
-                try:
-                    run_id = db.create_run(**run_meta)
-                    log_path = _run_log_path(cfg, run_id)
-                    db.update_run(int(run_id), log_path=str(log_path))
-                finally:
-                    db.close()
-            except Exception:
-                run_id = None
-                log_path = None
-        _cancel.clear()
-        _state["run_cfg"] = cfg
-        _state["running"] = True
-        _state["job"] = job
-        _state["run_id"] = run_id
-        _state["run_log_path"] = log_path
-        _state["course_title"] = ""
-        _state["course_id"] = ""
-        _state["episode"] = None
-        _state["stages"] = {s: "pending" for s in STAGES}
-        _state["stage_times"] = {}
-        _state["tracker"] = None
-        _state["progress"] = {}
-        _state["last_error"] = None
-        _state["run_total"] = 0
-        _state["run_index"] = 0
-        _state["run_done"] = 0
-        _state["run_failed"] = 0
-        _state["ep_times"] = []
-        _state["logs"].clear()
-
-    def runner() -> None:
-        result = None
-        error = None
-        try:
-            result = fn()
-            _log("任务结束")
-        except Exception as e:
-            error = f"{type(e).__name__}: {e}"
-            _log(f"✗ {error}")
-        finally:
-            _finalize_run(run_id, result, error)
-            with _lock:
-                _state["running"] = False
-                tracker = _state.get("tracker")
-                if tracker is not None:
-                    tracker.finish_episode()
-                    _state["progress"] = tracker.snapshot()
-                _cancel.clear()
-                _state["run_id"] = None
-                _state["run_log_path"] = None
-
-    threading.Thread(target=runner, daemon=True).start()
-    return run_id
+_runtime = TaskRuntime(
+    state=_state,
+    cfg_loader=_cfg,
+    # 用 lambda 而不是直接绑定函数：测试会 monkeypatch `_priors_for`，
+    # 取实时引用才能让测试固定先验真正生效。
+    priors_for=lambda ms: _priors_for(ms),
+)
+_log = _runtime.log
+_event = _runtime.event
+_progress = _runtime.progress
+_start = _runtime.start
 
 
 class GrabReq(BaseModel):
@@ -1539,32 +1230,21 @@ class DeleteEpisodeReq(BaseModel):
     notes: bool = False
 
 
-_maintenance_seq = 0
-
-
 @contextmanager
 def _maintenance_guard(label: str):
-    """维护操作与任务启动互斥。
+    """把运行时的 `TaskBusy` 翻译成路由层能返回的 409。
 
-    以前只做一次 `if running` 瞬时检查，长操作在锁外跑；检查通过后另一个
-    请求仍能启动任务，删除/恢复会和流水线同时改同一批文件。现在「检查 + 置位」
-    在同一把锁里完成，`_start` 看到维护令牌直接拒绝。
+    互斥本身在 `TaskRuntime` 里完成；这个包装只负责 HTTP 语义。
     """
-    global _maintenance_seq
-    with _lock:
-        if _state.get("maintenance"):
-            raise HTTPException(409, "另一个数据维护操作正在进行，请稍后再试")
-        if _state["running"]:
-            raise HTTPException(409, "任务运行中，请先停止任务再做维护操作")
-        _maintenance_seq += 1
-        token = f"{label}#{_maintenance_seq}"
-        _state["maintenance"] = token
+    cm = _runtime.maintenance_guard(label)
+    try:
+        cm.__enter__()
+    except TaskBusy as e:
+        raise HTTPException(409, str(e)) from e
     try:
         yield
     finally:
-        with _lock:
-            if _state.get("maintenance") == token:
-                _state["maintenance"] = None
+        cm.__exit__(None, None, None)
 
 
 def _make_trash_entry(
@@ -1879,69 +1559,8 @@ def cleanup_data(req: CleanupReq) -> dict:
 
 @app.get("/api/running")
 def running() -> dict:
-    """运行状态 + 进度快照。
-
-    进度在这里**按读取时刻现算**（而不是只在事件里更新），所以即使某个阶段
-    长时间没有回调，"已用 xx 秒"和基于耗时的渐近进度也会持续变化。
-    """
-    with _lock:
-        tracker = _state.get("tracker")
-        live = bool(_state["running"]) and tracker is not None
-        snap = tracker.snapshot() if live else dict(_state.get("progress") or {})
-        total = int(_state.get("run_total") or 0)
-        index = int(_state.get("run_index") or 0)
-        done = int(_state.get("run_done") or 0)
-        failed = int(_state.get("run_failed") or 0)
-        ep_pct = float(snap.get("episode_percent") or 0.0)
-
-        if total:
-            done_units = done + (ep_pct / 100 if live else 0.0)
-            course_pct = min(100.0, done_units / total * 100)
-        else:
-            course_pct = 0.0
-
-        # 当前集之后还剩几集：跑着时按 index 算，集间空档按已结算数算
-        remaining_eps = max(0, (total - index) if live else (total - done)) if total else 0
-        times = [t for t in (_state.get("ep_times") or []) if t > 0]
-        eta_s: float | None = None
-        if _state["running"] and total:
-            remaining = float(snap.get("remaining_s") or 0.0)
-            # 首集还没跑完时用"当前集预计总时长"当平均值，跑完第一集后改用实测
-            avg = (sum(times) / len(times)) if times else (
-                float(snap.get("elapsed_s") or 0.0) + remaining
-            )
-            eta_s = remaining + remaining_eps * max(0.0, avg)
-
-        progress = {
-            "stage": snap.get("stage"),
-            "stage_index": snap.get("stage_index") or 0,
-            "stage_total": snap.get("stage_total") or len(STAGES),
-            "stage_percent": snap.get("stage_percent"),
-            "stage_elapsed_s": snap.get("stage_elapsed_s") or 0,
-            "stage_expected_s": snap.get("stage_expected_s") or 0,
-            "episode_percent": round(ep_pct, 1),
-            "elapsed_s": snap.get("elapsed_s") or 0,
-            "remaining_s": snap.get("remaining_s") or 0,
-            "course_percent": round(course_pct, 1),
-            "episodes_done": done,
-            "episodes_failed": failed,
-            "episodes_total": total,
-            "remaining_episodes": remaining_eps,
-            "eta_s": round(eta_s, 1) if eta_s is not None else None,
-        }
-        return {
-            "running": _state["running"],
-            "cancelling": _cancel.is_set(),
-            "job": _state["job"],
-            "course_title": _state["course_title"],
-            "episode": _state["episode"],
-            "stages": dict(_state["stages"]),
-            "stage_times": dict(_state["stage_times"]),
-            "stage_labels": STAGE_LABELS,
-            "progress": progress,
-            "last_error": dict(_state["last_error"]) if _state.get("last_error") else None,
-            "logs": list(_state["logs"])[-80:],
-        }
+    """运行状态 + 进度快照（口径见 `TaskRuntime.running_payload`）。"""
+    return _runtime.running_payload()
 
 
 @app.post("/api/grab")
@@ -2025,7 +1644,7 @@ def grab(req: GrabReq) -> dict:
 def cancel() -> dict:
     """请求停止：当前阶段/单集收尾后不再继续，已完成的产物保留。"""
     with _lock:
-        if not _state["running"]:
+        if not _state.running:
             return {"ok": False, "detail": "没有在跑的任务"}
         _cancel.set()
     _log("已请求停止：当前单集收尾后不再继续（产物保留，可续跑）")

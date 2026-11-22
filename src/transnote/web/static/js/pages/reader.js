@@ -1,44 +1,52 @@
-import { api } from '../api.js?v=20261122-rc54';
-import { esc, safeHref, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261122-rc54';
-import { navigate } from '../router.js?v=20261122-rc54';
+import { api } from '../api.js?v=20261122-rc55';
+import { esc, safeHref, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261122-rc55';
+import { navigate } from '../router.js?v=20261122-rc55';
+import DOMPurify from '../../vendor/purify.es.js?v=20261122-rc55';
 
-const DROP_TAGS = [
-  'script', 'iframe', 'object', 'embed', 'link', 'meta', 'form', 'base', 'style',
-  'noscript', 'template', 'svg', 'math', 'frame', 'frameset', 'applet', 'marquee',
-  'audio', 'video', 'source', 'track', 'input', 'button', 'textarea', 'select',
-  'option', 'canvas',
-].join(',');
-
-// These attributes either execute script, load attacker-controlled resources, or
-// are common mutation-XSS vectors. Keep the list conservative: markdown and KaTeX
-// only need plain tags, links, images and classes.
-const DROP_ATTRS = new Set([
-  'srcset', 'style', 'formaction', 'action', 'form', 'ping', 'srcdoc',
-  'background', 'dynsrc', 'lowsrc', 'xmlns', 'xmlns:xlink',
-]);
-const URL_ATTRS = new Set(['href', 'src', 'xlink:href', 'poster', 'data']);
+// Notes are authored by an LLM from Bilibili titles/subtitles, so the body is
+// untrusted. DOMPurify is the primary filter; the config below narrows it to
+// plain HTML (no SVG/MathML/forms/media) and a conservative data: policy.
 const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,/i;
+const PURIFY_CONFIG = {
+  USE_PROFILES: { html: true },
+  FORBID_TAGS: [
+    'style', 'form', 'input', 'button', 'textarea', 'select', 'option',
+    'audio', 'video', 'source', 'track', 'canvas', 'iframe', 'object',
+    'embed', 'link', 'meta', 'base', 'template', 'svg', 'math',
+    'frame', 'frameset', 'applet', 'marquee', 'noscript',
+  ],
+  FORBID_ATTR: [
+    'style', 'srcset', 'formaction', 'action', 'form', 'ping', 'srcdoc',
+    'background', 'dynsrc', 'lowsrc', 'xmlns', 'xmlns:xlink',
+  ],
+  ALLOW_DATA_ATTR: false,
+};
+
+let purifyHooksInstalled = false;
+function installPurifyHooks() {
+  if (purifyHooksInstalled) return;
+  DOMPurify.addHook('uponSanitizeAttribute', (_node, data) => {
+    const name = String(data.attrName || '').toLowerCase();
+    if (!['href', 'src', 'poster', 'data'].includes(name)) return;
+    const compact = String(data.attrValue || '').replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+    if (compact.startsWith('data:') && !SAFE_DATA_IMAGE.test(compact)) {
+      data.keepAttr = false;
+    }
+  });
+  purifyHooksInstalled = true;
+}
 
 function sanitizeHtml(html) {
-  const t = document.createElement('template');
-  t.innerHTML = html;
-  t.content.querySelectorAll(DROP_TAGS).forEach((n) => n.remove());
-  t.content.querySelectorAll('*').forEach((n) => {
-    [...n.attributes].forEach((a) => {
-      const name = a.name.toLowerCase();
-      if (name.startsWith('on') || DROP_ATTRS.has(name)) {
-        n.removeAttribute(a.name);
-        return;
-      }
-      if (!URL_ATTRS.has(name)) return;
-      const compact = a.value.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
-      if (/^(?:javascript|vbscript):/.test(compact)) {
-        n.removeAttribute(a.name);
-      } else if (compact.startsWith('data:') && !SAFE_DATA_IMAGE.test(compact)) {
-        n.removeAttribute(a.name);
-      }
-    });
+  installPurifyHooks();
+  const clean = DOMPurify.sanitize(String(html ?? ''), {
+    ...PURIFY_CONFIG,
+    RETURN_DOM_FRAGMENT: true,
   });
+  if (clean instanceof DocumentFragment) return clean;
+  // Defensive fallback: if a future DOMPurify build ignores RETURN_DOM_FRAGMENT,
+  // parse the already-sanitized string rather than returning it as HTML.
+  const t = document.createElement('template');
+  t.innerHTML = String(clean);
   return t.content;
 }
 
