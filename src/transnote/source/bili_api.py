@@ -70,6 +70,7 @@ class BiliClient:
     def __post_init__(self) -> None:
         self.rate = self.rate or RateLimiter()
         self._cookie_header = ""
+        self._login_state: bool | None = None
         if self.cookie_file and self.cookie_file.is_file():
             mtime = self.cookie_file.stat().st_mtime
             cookies = _cached_cookies(str(self.cookie_file), mtime)
@@ -79,11 +80,31 @@ class BiliClient:
     def has_cookie(self) -> bool:
         return bool(self._cookie_header)
 
+    def login_state(self) -> bool | None:
+        """True=已登录，False=无 Cookie 或已失效，None=暂时无法判断。"""
+        if not self.has_cookie:
+            return False
+        if self._login_state is not None:
+            return self._login_state
+        try:
+            payload = self.get_json("https://api.bilibili.com/x/web-interface/nav")
+        except TransNoteError as e:
+            text = f"{e.message} {e}"
+            if "-101" in text or "未登录" in text:
+                self._login_state = False
+                return False
+            return None
+        data = payload.get("data") or {}
+        self._login_state = bool(data.get("isLogin"))
+        return self._login_state
+
     def _headers(self) -> dict[str, str]:
         h = {
             "User-Agent": UA,
             "Referer": "https://www.bilibili.com/",
             "Accept": "application/json, text/plain, */*",
+            # AI 字幕接口会根据语言头返回 ai-zh 或 ai-en；默认要中文。
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
         }
         if self._cookie_header:
             h["Cookie"] = self._cookie_header
@@ -119,11 +140,60 @@ class BiliClient:
         """稿件详情：aid / pages(含 cid) / ugc_season / 标题作者封面。"""
         return self.get_json("https://api.bilibili.com/x/web-interface/view", {"bvid": bvid})["data"]
 
-    def player(self, bvid: str, cid: int) -> dict[str, Any]:
-        """播放器信息：字幕列表 + 官方章节(view_points)。未登录时字幕为空。"""
-        return self.get_json(
-            "https://api.bilibili.com/x/player/wbi/v2", {"bvid": bvid, "cid": cid}
-        )["data"]
+    def player(
+        self,
+        bvid: str,
+        cid: int,
+        prefer_lang: list[str] | tuple[str, ...] | None = None,
+    ) -> dict[str, Any]:
+        """播放器信息：字幕列表 + 官方章节。
+
+        两个播放器接口返回的 AI 字幕语言可能不一样（实测同一个视频，
+        `player/v2` 给 ai-zh，而 `player/wbi/v2` 只给 ai-en）。先请求 v2；
+        已有偏好语言字幕就直接用，否则再合并 wbi 的结果，避免多打一次接口。
+        """
+        params = {"bvid": bvid, "cid": cid}
+        first: dict[str, Any] | None = None
+        last_error: TransNoteError | None = None
+        try:
+            first = self.get_json("https://api.bilibili.com/x/player/v2", params).get("data") or {}
+        except TransNoteError as e:
+            last_error = e
+        if first is not None:
+            subs = (first.get("subtitle") or {}).get("subtitles") or []
+            if prefer_lang and any(s.get("lan") in prefer_lang for s in subs):
+                return first
+
+        try:
+            second = self.get_json(
+                "https://api.bilibili.com/x/player/wbi/v2", params
+            ).get("data") or {}
+        except TransNoteError as e:
+            if first is not None:
+                return first
+            raise e from last_error
+
+        if first is None:
+            return second
+
+        merged = dict(first)
+        subtitles: list[dict] = []
+        seen: set[tuple[str, str]] = set()
+        for sub in (
+            (first.get("subtitle") or {}).get("subtitles") or []
+        ) + ((second.get("subtitle") or {}).get("subtitles") or []):
+            key = (
+                str(sub.get("lan") or ""),
+                str(sub.get("id_str") or sub.get("subtitle_url") or ""),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            subtitles.append(sub)
+        merged["subtitle"] = {**(merged.get("subtitle") or {}), "subtitles": subtitles}
+        if not merged.get("view_points") and second.get("view_points"):
+            merged["view_points"] = second["view_points"]
+        return merged
 
     def subtitle_body(self, subtitle_url: str) -> dict[str, Any]:
         """字幕正文。URL 里的 auth_key 约 7 分钟过期，拿到后必须立刻下载。"""

@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc45';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc45';
-import { navigate } from '../router.js?v=20261121-rc45';
+import { api } from '../api.js?v=20261121-rc47';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261121-rc47';
+import { navigate } from '../router.js?v=20261121-rc47';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -189,6 +189,20 @@ function asrCacheSuffix(name) {
 
 function cudaInfo() {
   return meta?.asr?.cuda || { ok: false, detail: '尚未检测' };
+}
+
+function cookieWarningHtml() {
+  const c = meta?.cookie;
+  if (!c?.configured) {
+    return '<div class="hint" style="margin-bottom:14px">未配置 Cookie：拿不到 B 站 AI 字幕，任务会使用音频转写。</div>';
+  }
+  if (c.verify && c.verify.ok === false) {
+    return `<div class="error-banner" style="margin-bottom:16px"><b>Cookie 登录已失效</b> · AI 字幕和观看历史定位不可用，任务会自动走音频转写。请到 <a href="/settings?tab=credentials" data-link>设置 → 凭据</a> 重新粘贴 Cookie。</div>`;
+  }
+  if (!c.verify) {
+    return '<div class="hint" style="margin-bottom:14px">Cookie 未验证，正在检查登录态…</div>';
+  }
+  return '';
 }
 
 function asrSourceLabel() {
@@ -553,9 +567,31 @@ export default async function newTask() {
     if (badge) badge.textContent = advancedBadge();
   }
 
+  let cookieSeq = 0;
+  async function ensureCookieVerified() {
+    const c = meta?.cookie;
+    if (!c?.configured || c.verify) return;
+    const seq = ++cookieSeq;
+    try {
+      const r = await api.post('/api/settings/cookie/verify');
+      if (seq !== cookieSeq || !page.isConnected) return;
+      meta.cookie = { ...c, verify: r.verify || null };
+    } catch (e) {
+      if (seq !== cookieSeq || !page.isConnected) return;
+      meta.cookie = { ...c, verify: { ok: false, detail: `验证失败：${e.message}` } };
+    }
+    updateCookieWarning();
+  }
+
+  function updateCookieWarning() {
+    const box = page.querySelector('#cookie-warning');
+    if (box) box.innerHTML = cookieWarningHtml();
+  }
+
   function paint() {
     const step = state.step;
     page.innerHTML = `<div class="page-head"><div><h1>新建任务</h1><div class="sub">粘贴链接，确认范围，然后交给流水线。</div></div></div>
+      <div id="cookie-warning">${cookieWarningHtml()}</div>
       ${stepBar()}
       <div class="newtask-layout">
         <div class="card card-pad">
@@ -770,6 +806,7 @@ export default async function newTask() {
   }
 
   paint();
+  ensureCookieVerified();
   loadModels().then(() => {
     if (!page.isConnected) return;
     refreshModelOptions();

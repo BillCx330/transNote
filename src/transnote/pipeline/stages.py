@@ -107,7 +107,7 @@ def stage_acquire(ctx: Ctx) -> None:
             cues, ep.duration_ms, source="manual", lan="manual", is_machine=False
         )
     else:
-        player = ctx.client.player(ep.bvid, ep.cid)
+        player = ctx.client.player(ep.bvid, ep.cid, ctx.cfg.source.prefer_lang)
         chapters = player.get("view_points") or []
         subs = (player.get("subtitle") or {}).get("subtitles") or []
         picked = pick_subtitle(subs, ctx.cfg.source.prefer_lang)
@@ -132,7 +132,14 @@ def stage_acquire(ctx: Ctx) -> None:
             ctx.log("  未取到字幕：未配置 Cookie，B 站的 AI 字幕接口需要登录态")
             ctx.log("  → 将走音频转写；配 secrets/cookies.txt 后可直接取 AI 字幕（快很多、准确得多）")
         else:
-            ctx.log("  未取到字幕：接口返回为空（该视频可能没有字幕），将走音频转写")
+            login = ctx.client.login_state()
+            if login is False:
+                ctx.log("  未取到字幕：Cookie 未登录或已失效，B 站的 AI 字幕接口需要有效登录态")
+                ctx.log("  → 将走音频转写；请在设置 → 凭据里重新粘贴 Cookie 后再试")
+            elif login is None:
+                ctx.log("  未取到字幕：Cookie 验证暂时失败（网络/接口异常），将走音频转写")
+            else:
+                ctx.log("  未取到字幕：接口返回为空（该视频没有当前语言的字幕），将走音频转写")
 
     usable = bool(doc and is_usable(doc))
     if usable and doc is not None and doc.coverage >= 0.90:

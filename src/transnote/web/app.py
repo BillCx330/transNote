@@ -271,7 +271,14 @@ def cookie_status(cfg: Config) -> dict:
 
     path = cfg.source.cookie.file
     if not path.is_file():
-        return {"configured": False, "path": str(path), "names": [], "preview": "", "updated_at": None}
+        return {
+            "configured": False,
+            "path": str(path),
+            "names": [],
+            "preview": "",
+            "updated_at": None,
+            "verify": None,
+        }
     cookies = parse_netscape_cookies(path)
     mtime = path.stat().st_mtime
     cached = _COOKIE_VERIFY_CACHE.get("result") if abs(_COOKIE_VERIFY_CACHE.get("mtime", 0) - mtime) < 0.01 else None
@@ -856,6 +863,7 @@ def meta() -> dict:
         "llm_presets": presets,
         "course_profiles": course_profiles,
         "asr": _asr_meta(),
+        "cookie": cookie_status(cfg),
         "host": cfg.app.host,
         "port": cfg.app.port,
         # 高级选项的默认值：前端用它初始化 + 「恢复默认」
