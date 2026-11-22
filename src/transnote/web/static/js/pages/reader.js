@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc31';
-import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc31';
-import { navigate } from '../router.js?v=20261121-rc31';
+import { api } from '../api.js?v=20261121-rc32';
+import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc32';
+import { navigate } from '../router.js?v=20261121-rc32';
 
 const DROP_TAGS = 'script,iframe,object,embed,link,meta,form,base,style,noscript';
 
@@ -126,10 +126,6 @@ export default async function reader({ params, query }) {
       </aside>
       <article class="note-paper" id="note-paper">${withIds.html}</article>
       <aside class="reader-meta">
-        <div class="meta-card"><h4>搜索</h4>
-          <div class="reader-search side-search"><span class="mini">⌕</span><input id="note-search-side" class="note-search-input" placeholder="在笔记中查找" aria-label="在笔记中查找"></div>
-          <div class="match-row"><span class="mini" id="match-side-count">—</span><span class="spacer"></span><button class="btn small" id="match-side-prev" title="上一个匹配" aria-label="上一个匹配">↑</button><button class="btn small" id="match-side-next" title="下一个匹配" aria-label="下一个匹配">↓</button></div>
-        </div>
         <div class="meta-card"><h4>本集信息</h4>
           <div class="meta-row"><span>类型</span><b>${esc(typeMap[fm.content_type] || fm.content_type || '—')}</b></div>
           <div class="meta-row"><span>字幕来源</span><b>${esc(fm.subtitle_source || ep?.subtitle_source || '—')}</b></div>
@@ -139,6 +135,10 @@ export default async function reader({ params, query }) {
           ${Number(fm.quality_score || 0) ? `<div class="meta-row"><span>自评</span><b>${esc(fm.quality_score)} 分 / ${esc(fm.review_rounds || 0)} 轮</b></div>` : ''}
           ${Number(fm.fabrication_issues || 0) > 0 ? `<div class="meta-row"><span>编造风险</span><b><span class="badge danger">${esc(fm.fabrication_issues)} 条</span></b></div>` : ''}
           <div class="meta-row"><span>生成于</span><b>${esc((fm.generated_at || '').slice(0, 16).replace('T', ' '))}</b></div>
+        </div>
+        <div class="meta-card"><h4>搜索</h4>
+          <div class="reader-search side-search"><span class="mini">⌕</span><input id="note-search-side" class="note-search-input" placeholder="在笔记中查找" aria-label="在笔记中查找"></div>
+          <div class="match-row"><span class="mini" id="match-side-count">—</span><span class="spacer"></span><button class="btn small" id="match-side-prev" title="上一个匹配" aria-label="上一个匹配">↑</button><button class="btn small" id="match-side-next" title="下一个匹配" aria-label="下一个匹配">↓</button></div>
         </div>
         <div class="meta-card"><h4>阅读</h4>
           <div class="reader-actions">
