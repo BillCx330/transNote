@@ -254,8 +254,10 @@ export function enhanceSelects(root = document) {
     wrap.appendChild(menu);
 
     const valueEl = trigger.querySelector('.select-value');
+    const ownerLabel = select.closest('label');
     let docPointer = null;
     let menuKey = null;
+    let labelCloseAt = 0;
 
     const sync = () => {
       const current = select.options[select.selectedIndex];
@@ -344,7 +346,12 @@ export function enhanceSelects(root = document) {
       const menuHeight = menu.offsetHeight;
       wrap.classList.toggle('drop-up', below < menuHeight + 12 && rect.top > menuHeight + 12);
       focusActive(direction);
-      docPointer = (e) => { if (!wrap.contains(e.target)) close(false); };
+      docPointer = (e) => {
+        if (wrap.contains(e.target)) return;
+        // A click on the field label above the trigger would otherwise close and immediately reopen.
+        if (ownerLabel?.contains(e.target)) labelCloseAt = performance.now();
+        close(false);
+      };
       menuKey = (e) => {
         const buttons = optionButtons();
         const index = buttons.indexOf(document.activeElement);
@@ -390,13 +397,20 @@ export function enhanceSelects(root = document) {
         close(true);
       }
     });
-    const label = select.closest('label');
-    if (label) {
-      label.addEventListener('click', (e) => {
+    if (ownerLabel) {
+      ownerLabel.addEventListener('click', (e) => {
         if (e.target.closest('.select-wrap')) return;
         e.preventDefault();
         trigger.focus({ preventScroll: true });
-        if (menu.hidden) open();
+        if (!menu.hidden) {
+          close(true);
+          return;
+        }
+        if (performance.now() - labelCloseAt < 400) {
+          labelCloseAt = 0;
+          return;
+        }
+        open();
       });
     }
     const observer = new MutationObserver(() => {
