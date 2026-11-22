@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261121-rc24';
-import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc24';
-import { navigate } from '../router.js?v=20261121-rc24';
+import { api } from '../api.js?v=20261121-rc26';
+import { esc, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261121-rc26';
+import { navigate } from '../router.js?v=20261121-rc26';
 
 const DROP_TAGS = 'script,iframe,object,embed,link,meta,form,base,style,noscript';
 
@@ -66,7 +66,7 @@ function addHeadingIds(html) {
   return { html: t.innerHTML, toc };
 }
 
-export default async function reader({ params }) {
+export default async function reader({ params, query }) {
   const courseId = params.id;
   const idx = Number(params.idx);
   const page = document.getElementById('page');
@@ -110,7 +110,7 @@ export default async function reader({ params }) {
     <div class="reader-topbar">
       <a class="btn small subtle" href="/courses/${encodeURIComponent(courseId)}" data-link>← 返回合集</a>
       <div class="title"><b>${esc(displayTitle)}</b><span>${esc(course.up_name || '')} · P${idx}${fm.duration ? ` · ${esc(fm.duration)}` : ''}</span></div>
-      <div class="reader-search"><span class="mini">⌕</span><input id="note-search" placeholder="在笔记中查找" aria-label="在笔记中查找"></div>
+      <div class="reader-search"><span class="mini">⌕</span><input id="note-search" placeholder="在笔记中查找" aria-label="在笔记中查找"><span class="search-count" id="note-search-count"></span><button class="search-nav" id="note-search-prev" title="上一个匹配" aria-label="上一个匹配">↑</button><button class="search-nav" id="note-search-next" title="下一个匹配" aria-label="下一个匹配">↓</button></div>
       <button class="btn small subtle" id="font-dec" title="减小字号" aria-label="减小字号">A−</button>
       <button class="btn small subtle" id="font-inc" title="增大字号" aria-label="增大字号">A+</button>
       <a class="btn small" href="/api/note?course_id=${encodeURIComponent(courseId)}&idx=${idx}&download=1" download="p${String(idx).padStart(3, '0')}.md">下载 .md</a>
@@ -236,14 +236,130 @@ export default async function reader({ params }) {
     tocLinks.forEach((x) => x.classList.toggle('active', x === a));
   }));
   const search = page.querySelector('#note-search');
+  const searchCount = page.querySelector('#note-search-count');
+  const searchPrev = page.querySelector('#note-search-prev');
+  const searchNext = page.querySelector('#note-search-next');
+  let searchHits = [];
+  let searchIndex = -1;
+  let searchNeedle = '';
+
+  function clearSearchMarks() {
+    const marks = [...paper.querySelectorAll('mark.search-hit')];
+    marks.forEach((mark) => {
+      const parent = mark.parentNode;
+      if (!parent) return;
+      parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
+      parent.normalize();
+    });
+  }
+
+  function markMatches(needle) {
+    const lower = needle.toLocaleLowerCase();
+    const walker = document.createTreeWalker(paper, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const text = node.nodeValue || '';
+        if (!text || !text.toLocaleLowerCase().includes(lower)) return NodeFilter.FILTER_REJECT;
+        const parent = node.parentElement;
+        if (!parent || parent.closest('script,style,textarea,mark.search-hit,.katex')) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    const hits = [];
+    for (const node of nodes) {
+      const text = node.nodeValue || '';
+      const lowerText = text.toLocaleLowerCase();
+      let start = 0;
+      let idx = lowerText.indexOf(lower);
+      if (idx < 0) continue;
+      const frag = document.createDocumentFragment();
+      while (idx >= 0) {
+        if (idx > start) frag.appendChild(document.createTextNode(text.slice(start, idx)));
+        const mark = document.createElement('mark');
+        mark.className = 'search-hit';
+        mark.textContent = text.slice(idx, idx + needle.length);
+        frag.appendChild(mark);
+        hits.push(mark);
+        start = idx + needle.length;
+        idx = lowerText.indexOf(lower, start);
+      }
+      if (start < text.length) frag.appendChild(document.createTextNode(text.slice(start)));
+      node.parentNode?.replaceChild(frag, node);
+    }
+    return hits;
+  }
+
+  function focusSearchHit(index, { scroll = true } = {}) {
+    if (!searchHits.length) {
+      if (searchCount) searchCount.textContent = '0';
+      if (searchPrev) searchPrev.disabled = true;
+      if (searchNext) searchNext.disabled = true;
+      return;
+    }
+    searchIndex = (index + searchHits.length) % searchHits.length;
+    searchHits.forEach((mark, i) => mark.classList.toggle('current', i === searchIndex));
+    if (searchCount) searchCount.textContent = `${searchIndex + 1}/${searchHits.length}`;
+    if (searchPrev) searchPrev.disabled = false;
+    if (searchNext) searchNext.disabled = false;
+    if (scroll) {
+      searchHits[searchIndex].scrollIntoView({
+        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        block: 'center',
+      });
+    }
+  }
+
+  function runSearch(raw, { scroll = true, toastEmpty = false } = {}) {
+    clearSearchMarks();
+    searchHits = [];
+    searchIndex = -1;
+    const needle = String(raw || '').trim();
+    searchNeedle = needle;
+    if (!needle) {
+      if (searchCount) searchCount.textContent = '';
+      if (searchPrev) searchPrev.disabled = true;
+      if (searchNext) searchNext.disabled = true;
+      return;
+    }
+    searchHits = markMatches(needle);
+    if (!searchHits.length) {
+      if (searchCount) searchCount.textContent = '0';
+      if (searchPrev) searchPrev.disabled = true;
+      if (searchNext) searchNext.disabled = true;
+      if (toastEmpty) toast('没有找到', 'error');
+      return;
+    }
+    focusSearchHit(0, { scroll });
+  }
+
   search?.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
-    const needle = search.value.trim();
-    if (!needle) return;
-    const found = [...paper.querySelectorAll('h2,h3,p,li')].find((n) => n.textContent.includes(needle));
-    if (found) found.scrollIntoView({ behavior: smooth, block: 'center' });
-    else toast('没有找到', 'error');
+    e.preventDefault();
+    runSearch(search.value, { toastEmpty: true });
   });
+  searchPrev?.addEventListener('click', () => {
+    const q = search.value.trim();
+    if (q !== searchNeedle) runSearch(q, { toastEmpty: true });
+    else if (!searchHits.length) runSearch(q);
+    else focusSearchHit(searchIndex - 1);
+  });
+  searchNext?.addEventListener('click', () => {
+    const q = search.value.trim();
+    if (q !== searchNeedle) runSearch(q, { toastEmpty: true });
+    else if (!searchHits.length) runSearch(q);
+    else focusSearchHit(searchIndex + 1);
+  });
+  if (searchPrev) searchPrev.disabled = true;
+  if (searchNext) searchNext.disabled = true;
+
+  const initialQuery = (query?.get('q') || '').trim();
+  if (initialQuery && search) {
+    search.value = initialQuery;
+    requestAnimationFrame(() => requestAnimationFrame(() => runSearch(initialQuery)));
+  }
   return {
     title: displayTitle,
     crumb: [{ label: '课程库', href: '/courses' }, { label: course.title, href: `/courses/${courseId}` }],

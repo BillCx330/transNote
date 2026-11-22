@@ -285,6 +285,7 @@ def test_search_finds_course_and_note_text(tmp_path, monkeypatch):
         by_note = client.get("/api/search", params={"q": "小括号"}).json()["items"]
         assert any(x["type"] == "episode" and x["idx"] == 1 for x in by_note)
         assert by_note[0]["snippet"]
+        assert "?q=" in by_note[0]["href"]
 
 def test_search_links_pending_episode_to_course_not_reader(tmp_path, monkeypatch):
     from transnote.domain.models import Episode
@@ -311,4 +312,4 @@ def test_search_links_pending_episode_to_course_not_reader(tmp_path, monkeypatch
         after = client.get("/api/search", params={"q": "第二讲"}).json()["items"]
         ready = next(x for x in after if x["idx"] == 2)
         assert ready["has_note"] is True
-        assert ready["href"] == "/courses/BVtest/episodes/2"
+        assert ready["href"] == "/courses/BVtest/episodes/2?q=%E7%AC%AC%E4%BA%8C%E8%AE%B2"

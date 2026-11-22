@@ -20,6 +20,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import base64
 import mimetypes
@@ -1272,7 +1273,7 @@ def search(q: str = "", limit: int = 20) -> dict:
                         "title": title, "subtitle": str(c.get("title") or ""),
                         "snippet": snippet,
                         "has_note": has_note,
-                        "href": f"/courses/{cid}/episodes/{ep['idx']}" if has_note else f"/courses/{cid}?tab=episodes",
+                        "href": f"/courses/{cid}/episodes/{ep['idx']}?q={quote(text, safe='')}" if has_note else f"/courses/{cid}?tab=episodes",
                         "score": (4 if title_hit else 1) if has_note else 0,
                     })
     finally:
