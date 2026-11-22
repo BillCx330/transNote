@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261122-rc55';
-import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261122-rc55';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261122-rc55';
+import { api } from '../api.js?v=20261122-rc58';
+import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261122-rc58';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261122-rc58';
 
 function fmtBytes(n) {
   const value = Number(n || 0);
@@ -46,6 +46,13 @@ export default async function settings({ query }) {
   let activePreset = cfg.llm?.preset || meta.llm_preset || '';
   const events = new AbortController();
   const notifyMetaChanged = () => document.dispatchEvent(new CustomEvent('tn:meta-changed'));
+  let qrTimer = null;
+  let qrToken = 0;
+  function stopQr() {
+    if (qrTimer) clearInterval(qrTimer);
+    qrTimer = null;
+    qrToken += 1;
+  }
 
   function layout(body) {
     return `<div class="page-head"><div><h1>设置</h1><div class="sub">凭据、模型、外观与数据维护。</div></div></div>
@@ -55,6 +62,7 @@ export default async function settings({ query }) {
       </div>`;
   }
   function render({ animate = false } = {}) {
+    stopQr();
     page.innerHTML = layout(sectionHtml());
     page.querySelectorAll('[data-section]').forEach((b) => b.onclick = () => {
       section = b.dataset.section;
@@ -100,10 +108,31 @@ export default async function settings({ query }) {
   function credentialsHtml() {
     const cookie = cfg.cookie || {};
     const badge = cookieBadge(cookie);
-    return `<div class="card settings-card"><div class="card-head"><h3>B 站 Cookie</h3><div class="right"><span class="badge ${badge.cls}" id="cookie-badge">${badge.text}</span></div></div><div class="card-body stack">
+    return `<div class="card settings-card"><div class="card-head"><h3>B 站登录</h3><div class="right"><span class="badge brand">推荐扫码</span><span class="badge ${badge.cls}" id="cookie-badge">${badge.text}</span></div></div><div class="card-body stack">
       <div class="mini" id="cookie-meta">${esc(cookieMeta(cookie))}</div>
-      <label class="field"><span>粘贴 Cookie（请求头 / cookies.txt / JSON）</span><textarea class="input" id="cookie-input" placeholder="SESSDATA=xxxx; bili_jct=yyyy; buvid3=zzzz"></textarea></label>
-      <div class="row"><button class="btn primary" id="cookie-save">保存并验证</button><button class="btn" id="cookie-verify">验证当前</button><button class="btn danger" id="cookie-clear">清除</button></div>
+      <div class="cookie-login-grid">
+        <div class="stack">
+          <div class="hint">用 B 站手机 App 扫描二维码，确认后自动保存登录 Cookie；不需要复制、粘贴任何内容。</div>
+          <div class="row"><button class="btn primary" id="cookie-qr-start">生成登录二维码</button><button class="btn" id="cookie-qr-refresh" hidden>换一张</button></div>
+          <div id="cookie-qr-box" class="cookie-qr-box" hidden>
+            <div id="cookie-qr-code" class="cookie-qr-code" aria-label="B 站登录二维码"></div>
+            <div class="cookie-qr-side"><div id="cookie-qr-status" class="mini" aria-live="polite">等待扫码…</div><div class="hint">二维码约 3 分钟有效；扫码后请在手机上点确认。</div></div>
+          </div>
+          <div id="cookie-qr-result" class="mini" aria-live="polite"></div>
+        </div>
+      </div>
+      <details class="cookie-help">
+        <summary>手动粘贴（备用）</summary>
+        <ol class="cookie-steps mini">
+          <li>在浏览器登录 <a href="https://www.bilibili.com" target="_blank" rel="noreferrer">bilibili.com</a>。</li>
+          <li>按 <kbd>F12</kbd>，打开 <b>Application</b>（中文版：应用 / 存储）→ <b>Cookies</b> → <b>https://www.bilibili.com</b>。</li>
+          <li>找到 <code>SESSDATA</code> 并复制它的值；建议同时复制 <code>bili_jct</code> 和 <code>DedeUserID</code>。</li>
+          <li>按 <code>SESSDATA=...; bili_jct=...; DedeUserID=...</code> 粘贴到下面；也支持插件导出的 cookies.txt 或 JSON。</li>
+        </ol>
+        <div class="hint">SESSDATA 等同于登录凭证，不要发给别人。Cookie 只保存在本机 <code>secrets/cookies.txt</code>，不会上传。</div>
+      </details>
+      <label class="field"><span>粘贴 Cookie（请求头 / cookies.txt / JSON）</span><textarea class="input" id="cookie-input" placeholder="SESSDATA=xxxx; bili_jct=yyyy; DedeUserID=123"></textarea></label>
+      <div class="row"><button class="btn" id="cookie-save">保存并验证</button><button class="btn" id="cookie-verify">验证当前</button><button class="btn danger" id="cookie-clear">清除</button></div>
       <div id="cookie-result" class="mini"></div>
     </div></div>
     <div class="card settings-card"><div class="card-head"><h3>大模型 API Key</h3><div class="right"><span class="badge ${cfg.llm?.configured ? 'success' : 'warn'}">${cfg.llm?.configured ? '已配置' : '未配置'}</span></div></div><div class="card-body stack">
@@ -361,6 +390,98 @@ export default async function settings({ query }) {
 
   function wireCredentials() {
     const result = (id, ok, msg) => { const el = page.querySelector(id); if (el) { el.textContent = msg; el.style.color = ok ? 'var(--success)' : 'var(--danger)'; } };
+    const syncCookieUi = () => {
+      const badge = cookieBadge(cfg.cookie || {});
+      const el = page.querySelector('#cookie-badge');
+      if (el) { el.className = `badge ${badge.cls}`; el.textContent = badge.text; }
+      const meta = page.querySelector('#cookie-meta');
+      if (meta) meta.textContent = cookieMeta(cfg.cookie || {});
+    };
+    // 有 Cookie 但没有缓存校验结果时，进设置页自动验一次：过期就立刻显示红色，
+    // 而不是让用户点「验证当前」才发现。
+    if (cfg.cookie?.configured && !cfg.cookie?.verify) {
+      api.post('/api/settings/cookie/verify', undefined, { timeout: 45_000 })
+        .then((r) => {
+          if (r.status) { cfg.cookie = r.status; syncCookieUi(); }
+        })
+        .catch(() => {});
+    }
+    const qrBox = page.querySelector('#cookie-qr-box');
+    const qrCode = page.querySelector('#cookie-qr-code');
+    const qrStatus = page.querySelector('#cookie-qr-status');
+    const qrRefresh = page.querySelector('#cookie-qr-refresh');
+    const setQrStatus = (msg, ok = null) => {
+      if (!qrStatus) return;
+      qrStatus.textContent = msg;
+      qrStatus.style.color = ok === true ? 'var(--success)' : ok === false ? 'var(--danger)' : '';
+    };
+
+    async function startQr() {
+      stopQr();
+      const token = qrToken;
+      if (!qrBox || !qrCode) return;
+      qrBox.hidden = false;
+      qrRefresh.hidden = true;
+      qrCode.innerHTML = '';
+      setQrStatus('正在生成二维码…');
+      try {
+        const r = await api.post('/api/settings/cookie/qr', undefined, { timeout: 30_000 });
+        if (token !== qrToken) return;
+        if (!window.qrcode) throw new Error('二维码组件未加载，请刷新页面');
+        const qr = window.qrcode(0, 'M');
+        qr.addData(r.url);
+        qr.make();
+        qrCode.innerHTML = qr.createSvgTag(4, 2);
+        qrRefresh.hidden = false;
+        setQrStatus('等待扫码…');
+        let attempts = 0;
+        qrTimer = setInterval(async () => {
+          if (token !== qrToken) return;
+          attempts += 1;
+          if (attempts > 100) {
+            stopQr();
+            qrRefresh.hidden = false;
+            setQrStatus('二维码已过期，请换一张', false);
+            return;
+          }
+          try {
+            const p = await api.post('/api/settings/cookie/qr/poll', { qrcode_key: r.qrcode_key }, { timeout: 20_000 });
+            if (token !== qrToken) return;
+            if (p.state === 'waiting') return setQrStatus('等待扫码…');
+            if (p.state === 'scanned') return setQrStatus('已扫码，请在手机上确认');
+            if (p.state === 'expired') {
+              stopQr();
+              qrRefresh.hidden = false;
+              return setQrStatus('二维码已过期，请换一张', false);
+            }
+            if (p.state === 'success') {
+              stopQr();
+              const name = p.verify?.uname;
+              setQrStatus(name ? `登录成功：${name}` : '登录成功', true);
+              qrBox.hidden = true;
+              qrRefresh.hidden = true;
+              toast('B 站登录成功');
+              const s = await api.get('/api/settings');
+              if (!page.isConnected) return;
+              Object.assign(cfg, s);
+              notifyMetaChanged();
+              render();
+              return;
+            }
+            stopQr();
+            qrRefresh.hidden = false;
+            setQrStatus(p.detail || '登录失败', false);
+          } catch (e) {
+            if (token === qrToken) setQrStatus(e.message, false);
+          }
+        }, 2000);
+      } catch (e) {
+        if (token === qrToken) setQrStatus(e.message, false);
+      }
+    }
+
+    page.querySelector('#cookie-qr-start')?.addEventListener('click', startQr);
+    qrRefresh?.addEventListener('click', startQr);
     page.querySelector('#cookie-save')?.addEventListener('click', async () => {
       const cookie = page.querySelector('#cookie-input').value.trim();
       if (!cookie) return result('#cookie-result', false, '请先粘贴 Cookie');
@@ -428,5 +549,9 @@ export default async function settings({ query }) {
   }
 
   render();
-  return { title: '设置', crumb: [], unmount: () => events.abort() };
+  return {
+    title: '设置',
+    crumb: [],
+    unmount: () => { stopQr(); events.abort(); },
+  };
 }

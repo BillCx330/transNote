@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261122-rc55';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261122-rc55';
-import { navigate } from '../router.js?v=20261122-rc55';
+import { api } from '../api.js?v=20261122-rc58';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261122-rc58';
+import { navigate } from '../router.js?v=20261122-rc58';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -208,7 +208,7 @@ function cookieWarningHtml() {
     const body = loginIssue
       ? 'AI 字幕和观看历史定位不可用，任务会自动走音频转写。'
       : `${esc(detail)}。任务会自动走音频转写。`;
-    return `<div class="error-banner" style="margin-bottom:16px"><b>${head}</b> · ${body}请到 <a href="/settings?tab=credentials" data-link>设置 → 凭据</a> 重新粘贴 Cookie。</div>`;
+    return `<div class="error-banner" style="margin-bottom:16px"><b>${head}</b> · ${body}请到 <a href="/settings?tab=credentials" data-link>设置 → 凭据</a> 扫码或重新粘贴 Cookie。</div>`;
   }
   if (!c.verify) {
     return '<div class="hint" style="margin-bottom:14px">Cookie 未验证，正在检查登录态…</div>';

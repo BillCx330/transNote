@@ -343,14 +343,14 @@ def verify_cookie(cfg: Config) -> dict:
     except TransNoteError as e:
         text = f"{e.message} {e}"
         if "-101" in text or "未登录" in text:
-            return {"ok": False, "detail": "Cookie 未登录或已失效（请重新复制 SESSDATA）"}
+            return {"ok": False, "detail": "Cookie 未登录或已失效（推荐在设置页扫码重新登录）"}
         return {"ok": False, "detail": e.message}
     except Exception as e:  # 网络问题不该伪装成"Cookie 失效"
         return {"ok": False, "detail": f"{type(e).__name__}: {e}"}
     data = payload.get("data") or {}
     if data.get("isLogin"):
         return {"ok": True, "uname": data.get("uname") or "", "mid": data.get("mid")}
-    return {"ok": False, "detail": "Cookie 未登录或已失效（请重新复制 SESSDATA）"}
+    return {"ok": False, "detail": "Cookie 未登录或已失效（推荐在设置页扫码重新登录）"}
 
 
 def cookie_status(cfg: Config) -> dict:
@@ -745,6 +745,51 @@ def get_settings() -> dict:
 
 class CookieReq(BaseModel):
     cookie: str
+
+
+class QrPollReq(BaseModel):
+    qrcode_key: str
+
+
+@app.post("/api/settings/cookie/qr")
+def start_cookie_qr() -> dict:
+    """生成 B 站扫码登录二维码；前端只拿 url/key，不接触任何 Cookie。"""
+    from .bili_login import generate
+
+    result = generate()
+    if not result.get("ok"):
+        raise HTTPException(502, result.get("detail") or "生成登录二维码失败")
+    return result
+
+
+@app.post("/api/settings/cookie/qr/poll")
+def poll_cookie_qr(req: QrPollReq) -> dict:
+    """轮询扫码结果；确认后把 Cookie 写入本机 secrets，绝不回显明文。"""
+    from .bili_login import poll
+
+    result = poll(req.qrcode_key)
+    if result.get("state") != "success":
+        return result
+
+    cookies = result.get("cookies") or {}
+    sessdata = str(cookies.get(_COOKIE_REQUIRED) or "")
+    if len(sessdata) < 8:
+        return {"ok": False, "state": "error", "detail": "登录成功但 SESSDATA 不完整，请刷新二维码重试"}
+
+    cfg = _cfg()
+    write_secret(cfg.source.cookie.file, to_netscape(cookies))
+    verify = verify_cookie(cfg)
+    path = cfg.source.cookie.file
+    if path.is_file():
+        _COOKIE_VERIFY_CACHE.update({"mtime": path.stat().st_mtime, "result": verify})
+    # result 里的 cookies 只给后端落盘，不进入响应体。
+    return {
+        "ok": True,
+        "state": "success",
+        "saved": len(cookies),
+        "verify": verify,
+        "status": cookie_status(cfg),
+    }
 
 
 @app.post("/api/settings/cookie")

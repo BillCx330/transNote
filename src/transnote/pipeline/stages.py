@@ -142,7 +142,7 @@ def stage_acquire(ctx: Ctx) -> None:
             login = ctx.client.login_state()
             if login is False:
                 ctx.log("  未取到字幕：Cookie 未登录或已失效，B 站的 AI 字幕接口需要有效登录态")
-                ctx.log("  → 将走音频转写；请在设置 → 凭据里重新粘贴 Cookie 后再试")
+                ctx.log("  → 将走音频转写；请在设置 → 凭据里扫码或重新粘贴 Cookie 后再试")
             elif login is None:
                 ctx.log("  未取到字幕：Cookie 验证暂时失败（网络/接口异常），将走音频转写")
             else:

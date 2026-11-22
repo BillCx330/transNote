@@ -8,6 +8,7 @@ strict CSP in `index.html` (`script-src 'self'`). Do not load them from a CDN.
 | `marked.min.js` | see file header | MIT | https://github.com/markedjs/marked |
 | `katex.min.js`, `katex.min.css`, `auto-render.min.js`, `fonts/` | see file header | MIT | https://github.com/KaTeX/KaTeX |
 | `purify.es.js` | 3.4.18 | MPL-2.0 OR Apache-2.0 | https://github.com/cure53/DOMPurify |
+| `qrcode.js` | 1.4.4 | MIT | https://github.com/kazuhikoarase/qrcode-generator |
 
 ## Updating DOMPurify
 
@@ -22,3 +23,10 @@ strict CSP in `index.html` (`script-src 'self'`). Do not load them from a CDN.
 `purify.es.js` is intentionally the ESM build: it is imported by `reader.js`,
 so the browser evaluates it before the reader code and no `window.DOMPurify`
 global is needed.
+
+## Updating qrcode-generator
+
+1. Download `https://unpkg.com/qrcode-generator@<version>/qrcode.js`.
+2. Save it as `qrcode.js` (keep the MIT header).
+3. Bump the `<script src="/static/vendor/qrcode.js?v=...">` query in
+   `index.html`; it exposes the global `qrcode` used by the settings page.
