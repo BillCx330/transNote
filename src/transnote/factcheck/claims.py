@@ -34,6 +34,10 @@ _VIDEO_CONTEXT = re.compile(
     r"(视频|画面|老师|演示|运行|输出|结果|屏幕|界面|第\s*\d+\s*行|代码|设置|面板)"
 )
 _LIST_PREFIX = re.compile(r"^\s*(?:\d+[.、)]|[-*+])\s*")
+_HOTKEY = re.compile(
+    r"(?:\b(?:Ctrl|Alt|Shift|Cmd|Command|Meta)\s*\+[^\s，。；、）)]+"
+    r"|\bF(?:[1-9]|1[0-2])\b)"
+)
 
 
 _STRONG_SPECIFIC = re.compile(
@@ -76,12 +80,17 @@ def _claims_from_note(note: str) -> list[Claim]:
             correction = bool(_CORRECTION_START.match(base))
             author = bool(_AUTHOR_START.match(base)) or author_section
             specific = bool(_SPECIFIC.search(base))
+            hotkey = bool(_HOTKEY.search(base))
             if not (attr or correction or author or specific):
                 continue
             if correction:
                 relation, kind, scope = "author_correction", "fact", "general"
             elif attr:
                 relation, kind, scope = "source_attribution", "attribution", "video"
+            elif author and hotkey:
+                # 小结/学习建议里的快捷键抄表仍然是“工具行为”，不能整体
+                # 当作者观点跳过；按普通事实核查：原文矛盾才阻塞，没提不阻塞。
+                relation, kind, scope = "general_fact", "api", "general"
             elif author:
                 relation, kind, scope = "author_supplement", "fact", "general"
             elif specific and (_STRONG_SPECIFIC.search(base) or _VIDEO_CONTEXT.search(base)):

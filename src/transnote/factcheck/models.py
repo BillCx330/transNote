@@ -151,6 +151,10 @@ class FactReport:
             # 支持的声明和允许的作者补充不是“问题”，不要塞进审计列表。
             if not check.blocking and check.status in {"supported", "author_correction_allowed"}:
                 continue
+            # 普通事实的 uncertain 只表示“原文没提到”，不代表笔记写错；
+            # 这类提示不该出现在阅读页。真正矛盾会以 contradicted 阻塞。
+            if not check.blocking and check.status == "uncertain" and claim.relation == "general_fact":
+                continue
             # 低置信度的 uncertain 极易变成表头/段首的噪声；但“模型没给出结论/
             # 引文无法验证”属于核查失败，必须露出来。
             if not check.blocking and check.status == "uncertain" and check.confidence == "low":

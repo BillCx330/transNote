@@ -72,6 +72,22 @@ def test_code_blocks_and_inline_images_are_not_claims():
     assert [c.quote for c in claims] == ["老师说这里要按 Ctrl+R。"]
 
 
+def test_summary_hotkey_facts_are_checked_but_advice_is_exempt():
+    """小结里的快捷键抄表是工具事实，不能整体当作者补充跳过。"""
+    note = (
+        "## 15. 小结\n\n"
+        "- `Ctrl+F` 搜当前文件，`Ctrl+Shift+F` 搜整个项目。\n"
+        "- 一次只加一个快捷键。\n"
+        "- 这周只把 `Ctrl+Alt+L` 和 `Shift+F6` 用顺手。\n"
+    )
+    claims = {c.quote: c for c in _claims_from_note(note)}
+    fact = claims["- `Ctrl+F` 搜当前文件，`Ctrl+Shift+F` 搜整个项目。"]
+    assert fact.relation == "general_fact"
+    assert fact.kind == "api"
+    assert claims["- 一次只加一个快捷键。"].relation == "author_supplement"
+    assert claims["- 这周只把 `Ctrl+Alt+L` 和 `Shift+F6` 用顺手。"].kind == "api"
+
+
 def test_misattribution_without_evidence_blocks():
     claim = Claim("c1", "老师说 Ctrl+R 是打开替换栏", kind="attribution", scope="video", relation="source_attribution")
     client = FakeFactClient(checks=[{"claim_id": "c1", "status": "misattributed", "confidence": "high", "detail": "原文没有"}])
@@ -195,6 +211,20 @@ def test_supported_claims_are_not_surfaced_as_audit_noise():
     report = FactReport(claims=claims, checks=checks)
     assert report.blocking == []
     assert report.audit_issues() == []
+
+
+def test_general_fact_uncertain_is_not_audit_noise_but_video_specific_is():
+    claims = [
+        Claim("c1", "Ctrl+F 是文件内搜索", kind="api", relation="general_fact"),
+        Claim("c2", "第 12 行有 dataclass", kind="file", scope="video", relation="video_specific"),
+    ]
+    checks = [
+        ClaimCheck("c1", "uncertain", confidence="high", detail="证据未覆盖，但未与原文矛盾"),
+        ClaimCheck("c2", "unsupported_video_specific", confidence="high", detail="原文/画面没有这条具体信息"),
+    ]
+    report = FactReport(claims=claims, checks=checks)
+    issues = report.audit_issues()
+    assert [i["claim"]["id"] for i in issues] == ["c2"]
 
 
 def test_repair_can_ask_model_for_minimal_patch():
