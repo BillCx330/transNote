@@ -24,6 +24,7 @@ from typing import Any, Callable
 from ..domain.models import Segment
 from ..enrich.frames import _transcript_lines
 from ..errors import AUTH_ERRORS, ErrorCode, TransNoteError
+from ..factcheck import audit_note
 from ..llm.agent import Tool, ToolsUnsupported, run_agent
 from ..llm.client import _unwrap_outer_fence
 from .quality import analyze
@@ -115,13 +116,10 @@ PLAN_MAX_CHARS = 40_000
 PLAN_SAMPLE_CHARS = 120_000
 
 EMOJI_ON = (
-    "- **每个 `##` 标题前加一个与内容相关的 emoji**；标题有几个就配几个，不另设总数上限；"
-    "正文句子里不要插 emoji。例：`## 📦 元组的概念与特点`"
+    "- 标题可以带一个与内容相关的 emoji，也可以不带；不强制每个标题都有，"
+    "正文句子里不要插 emoji。"
 )
-EMOJI_ON_CHECK = (
-    "检查 emoji：**每个二级标题前应有一个**，缺失或与节数明显不符才算问题；"
-    "正文句子中间不应出现 emoji。"
-)
+EMOJI_ON_CHECK = "不要检查 emoji 数量；缺 emoji 不是质量问题。"
 EMOJI_OFF = "- 不要使用 emoji（标题和正文都不要）。"
 EMOJI_OFF_CHECK = "不要因为缺少 emoji 扣分，也不要在修改稿里加 emoji。"
 
@@ -154,23 +152,17 @@ TYPE_LABEL = {
 
 TYPE_GUIDE = {
     "programming": (
-        "语法点必须配可运行的代码，代码用 ``` 标注语言；"
-        "常见报错写成易错点；区分「语法怎么写」和「为什么这么设计」。"
+        "代码要能运行，代码块标注语言；常见报错可以写成易错点，"
+        "按理解需要解释设计原因。"
     ),
     "math": (
-        "符号第一次出现要说明含义；定理先给条件再给结论；"
-        "推导不能跳步；例题给完整解法而不只是答案。例题按理解需要给，可以多个，"
-        "不受“一个知识点一个例子”的限制。"
-        "**每一个数学记号都必须放进 `$...$`**：包括单字母 A、上下标 a_{ij}、"
-        "转置 A^{T}、行列式 |A|、逆矩阵 A^{-1}、求和 \\sum、分块矩阵。"
-        "禁止裸写 A^T、a_ij、|A|、A^{-1} 这种纯文本公式。"
+        "符号第一次出现时说明含义；定理先条件后结论；推导按理解需要展开。"
+        "数学记号用 `$...$` 或 `$$...$$`，只要读者能正常渲染即可。"
     ),
-    "language": "每个语言点给 2-3 个例句并标注使用场景；区分书面语和口语；标出易混点。"
-                "例句数量按语言学习需要，不受“一个知识点一个例子”的限制。",
-    "tool": "按步骤写，每一步写清「操作」和「预期结果」；标注版本差异和替代做法。"
-            "关键步骤可以配截图说明或多组命令示例，不要为了“少举例”省掉操作细节。",
-    "general": "先给结论和框架，再给论据；需要例子帮助理解时就举，"
-               "优先用老师原例，不要为了凑数重复同一个例子。",
+    "language": "语言点按需要给例句和使用场景，区分书面语、口语和易混点。",
+    "tool": "按步骤写清操作和预期结果；关键步骤可以配截图、命令或替代做法。",
+    "general": "先给结论和框架，再给论据；需要例子、类比或背景时就用，"
+               "老师原例优先。",
 }
 
 PLAN_PROMPT = """你在为一段课堂录像设计笔记结构。
@@ -203,16 +195,15 @@ programming / math / language / tool / general
 }}
 
 要求：
-- sections 2-8 个，按**知识依赖**排序（先基础后进阶），不要按讲课时间顺序流水账；
-  一讲特别长、知识点明显更多时可以到 12 个，但不要为了凑数拆细
-- **结构要匹配信息量**：转写只有一两分钟、信息点就一两个时，sections 取 2-3 个即可；
-  不要为了"看起来完整"把一句话拆成好几节，也不要给没展开的内容单列一节
-- from/to 是这段内容覆盖的句子编号范围，必须落在上面出现的编号里
-- hint 要具体，写"讲清 a、b、c"，不要写"介绍 xxx"
-- **特别注意**：老师脱离课本、PPT 之外自己补充的内容（举的例子、类比、个人经验、
-  踩坑经历、面试题、行业现状），单独列一条，role 写「延伸」。这类内容往往比
-  课本知识更有价值，不要并进别的知识点里被稀释
-- 如果内容本身不适合分节（例如一段访谈），按话题分，不要硬凑
+- 按**知识依赖**排序（先基础后进阶），不要按讲课时间顺序流水账
+- 节数由内容决定：信息少就少分节，内容多可以多分节；不要为了“看起来完整”硬拆
+- 标题写清知识点即可，不限制字数；不要写“举个例子”“XX 类比”这种空标题
+- from/to 是这段内容覆盖的句子编号范围，尽量写准确；它只是定位提示，不是硬边界
+- hint 要具体，写“讲清 a、b、c”，不要写“介绍 xxx”
+- **特别注意**：老师脱离课本、PPT 之外自己补充的内容（例子、类比、个人经验、
+  踩坑、面试题、行业现状），可以单独列一条，role 写「延伸」，也可以自然并入相关知识点；
+  以读者理解效果为准，不要为了结构完整而稀释它
+- 如果内容本身不适合分节（例如一段访谈），按话题分；不需要为了满足节数模板硬切
 """
 
 WRITE_PROMPT = """按下面的结构，把这一讲写成一份可以独立阅读的笔记。
@@ -235,12 +226,13 @@ WRITE_PROMPT = """按下面的结构，把这一讲写成一份可以独立阅�
 - **不要写一级标题**（# ），从 ## 开始
 - 不要写时间戳，不要写"本节讲了""视频中提到""我们来看"这类话
 - 老师强调的结论用 **加粗**
-- 你可以写自己的学习建议、记忆口诀、类比或总结，但**不要写成“老师说 / 老师强调 / 原话”**；
-  必要时标成「补充」或放在节末的「学习建议」里。这些是笔记作者的补充，不是事实主张，
+- 你可以写自己的学习建议、记忆口诀、类比、背景补充或总结，但**不要写成“老师说 / 老师强调 / 原话”**；
+  必要时标成「补充」或放在节末的「学习建议」里。这些是笔记作者的补充，不要求出现在原文，
   不要为了“有原文依据”把有价值的学习建议删掉
-- **篇幅跟着讲稿走，不跟着"完整感"走**：讲稿里有的内容要讲透，不要为了简洁省掉
-  前提、推导和例子；也不为了“完整感”堆无关内容。一集只有三四个信息点，把这三四点
-  写清就够了
+- 如果老师讲错了：保留老师原说法或原意，再补充正确说法（例如“老师这里说的是 X；
+  更准确地说，X 不准确，实际是 Y”）。不要静默把纠正写成老师原话
+- **篇幅跟着内容走**：讲稿里有的内容要讲透，可以补充理解所需的前提、推导和例子；
+  不设节数、字数、例子数量上限，也不要为了“完整感”堆无关内容
 {emoji_rule}
 
 关于「延伸」内容：
@@ -256,9 +248,9 @@ WRITE_PROMPT = """按下面的结构，把这一讲写成一份可以独立阅�
   记忆口诀可以放在小结或单独小节，保留，但不要冒充老师原话。
 
 **例子、案例与延伸**：
-- 例子按上面的**类型指南**来：老师原例优先；数学例题、语言例句、代码、操作步骤按需要给足，
-  不受"一个知识点一个例子"的机械限制。
-- 作者补充的例子/类比只在帮助理解时用；不要复制同一个例子，也不要为了显得完整堆例子。
+- 老师原例优先；数学例题、语言例句、代码、操作步骤、作者补充的例子/类比，
+  都按理解需要给足，不设数量配额。
+- 可以扩展解释、补充背景或增加练习；读者能看懂比“严格贴合转写”更重要。
 - 例子/案例可以单独成 `##` 节，标题写清案例名（如"成绩统计实战"）；不要写
   "举个例子""XX 类比"这种空标题。
 
@@ -1082,6 +1074,9 @@ def author_note(
     glossary: str = "",
     course_map: str = "",
     inline_frames: bool = True,
+    factcheck: bool = False,
+    factcheck_max_claims: int = 40,
+    visual_getter: Callable[[], str] | None = None,
     log=None,
     on_progress=None,
 ) -> NoteSummary:
@@ -1197,34 +1192,78 @@ def author_note(
             draft = merged
 
     math_check = MATH_CHECK if plan.content_type == "math" else ""
-    # 初稿先做一次机械质检：疑似漏写的小节直接进审校提示词，比等用户发现靠谱
-    quality = analyze(
-        draft, sections=sections or [], segments=usable,
-        plan=plan, plan_segments=plan_segments,
-        plan_sections=len(plan.sections), require_emoji=emoji,
-        content_type=plan.content_type, visual=visual,
-    )
-    if quality.missing_sections:
-        _say(f"  初稿疑似漏写：{'、'.join(quality.missing_sections[:3])}")
-    if quality.hard_warnings:
-        _say(f"  初稿机械硬告警：{'；'.join(quality.hard_warnings[:3])}")
-
     score, rounds = 0, 0
     review_issues: list[dict] = []
     final_review_issues: list[dict] = []
-    if max_review_rounds > 0 and draft.strip():
+    fact_usage: dict | None = None
+
+    if factcheck and draft.strip():
         if on_progress:
-            on_progress(0.86, "审校")
-        draft, score, rounds = refine(
-            client, draft, usable,
-            max_rounds=max_review_rounds, threshold=quality_threshold,
-            hints=quality.warnings, log=log, issues_out=review_issues,
-            final_issues_out=final_review_issues,
-            sections=sections or [], plan=plan, plan_segments=plan_segments,
+            on_progress(0.86, "事实核查")
+        fact_started = time.monotonic()
+        try:
+            report, fixed = audit_note(
+                client,
+                draft,
+                usable,
+                visual=(visual_getter() if visual_getter else visual),
+                course=course,
+                episode=episode,
+                max_claims=max(1, int(factcheck_max_claims)),
+            )
+            if fixed.strip():
+                draft = fixed
+            fact_usage = report.to_dict()
+            elapsed = time.monotonic() - fact_started
+            visible_advisory = len(report.audit_issues()) - len(report.blocking)
+            if report.blocking:
+                _say(
+                    f"  事实核查：{len(report.blocking)} 条阻塞问题"
+                    f"（{visible_advisory} 条提示）· {elapsed:.0f}s"
+                )
+            else:
+                _say(f"  事实核查：通过（{visible_advisory} 条提示）· {elapsed:.0f}s")
+        except Exception as e:
+            # 认证/配置错误要继续上抛，让队列熔断；其他核查失败保留正文。
+            if isinstance(e, TransNoteError) and (
+                e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID
+            ):
+                raise
+            _say(f"  事实核查失败（{type(e).__name__}: {e}），保留当前稿")
+            fact_usage = {
+                "status": "error",
+                "error": f"{type(e).__name__}: {e}",
+                "blocking": [],
+                "advisory": [],
+                "blocking_count": 0,
+                "advisory_count": 0,
+                "audit_issues": [],
+            }
+    else:
+        # 旧审校路径：仅在明确关闭 factcheck 时使用，保留给兼容测试/实验。
+        quality = analyze(
+            draft, sections=sections or [], segments=usable,
+            plan=plan, plan_segments=plan_segments,
             plan_sections=len(plan.sections), require_emoji=emoji,
             content_type=plan.content_type, visual=visual,
-            emoji_check=emoji_check, math_check=math_check,
         )
+        if quality.missing_sections:
+            _say(f"  初稿疑似漏写：{'、'.join(quality.missing_sections[:3])}")
+        if quality.hard_warnings:
+            _say(f"  初稿机械硬告警：{'；'.join(quality.hard_warnings[:3])}")
+        if max_review_rounds > 0 and draft.strip():
+            if on_progress:
+                on_progress(0.86, "审校")
+            draft, score, rounds = refine(
+                client, draft, usable,
+                max_rounds=max_review_rounds, threshold=quality_threshold,
+                hints=quality.warnings, log=log, issues_out=review_issues,
+                final_issues_out=final_review_issues,
+                sections=sections or [], plan=plan, plan_segments=plan_segments,
+                plan_sections=len(plan.sections), require_emoji=emoji,
+                content_type=plan.content_type, visual=visual,
+                emoji_check=emoji_check, math_check=math_check,
+            )
 
     # 最终稿再算一次：这才是要落盘、要跨版本比较的那份
     quality = analyze(
@@ -1238,6 +1277,18 @@ def author_note(
     if on_progress:
         on_progress(1.0, "完成")
 
+    usage = {
+        **client.usage.to_dict(),
+        "quality_score": score,
+        "review_rounds": rounds,
+        "part_failures": part_failures,
+        "merge_fallback": merge_fallback,
+        "quality": quality.to_dict(),
+        "review": {"issues": review_issues[:40], "final_issues": final_review_issues[:20]},
+        "write_tools": sorted(set(tools.used)) if tools else [],
+    }
+    if fact_usage is not None:
+        usage["factcheck"] = fact_usage
     return NoteSummary(
         mode="llm" if draft.strip() else "none",
         model=client.model,
@@ -1246,14 +1297,5 @@ def author_note(
         learner_goal=plan.learner_goal,
         markdown=draft.strip(),
         plan=plan,
-        usage={
-            **client.usage.to_dict(),
-            "quality_score": score,
-            "review_rounds": rounds,
-            "part_failures": part_failures,
-            "merge_fallback": merge_fallback,
-            "quality": quality.to_dict(),
-            "review": {"issues": review_issues[:40], "final_issues": final_review_issues[:20]},
-            "write_tools": sorted(set(tools.used)) if tools else [],
-        },
+        usage=usage,
     )

@@ -143,18 +143,21 @@ def export_note(
 
     text = md
     if frames and frames_root is not None:
-        assets = target.parent / "assets" / episode.id
-        assets.mkdir(parents=True, exist_ok=True)
-        for f in frames:
-            rel = str(f.get("image") or "")
-            if not rel:
-                continue
-            src = Path(frames_root) / rel
-            if not src.is_file():
-                continue
-            name = src.name
-            (assets / name).write_bytes(src.read_bytes())
-            text = text.replace(f"](frames/{name})", f"](assets/{episode.id}/{name})")
+        # 只复制正文实际引用的图：关掉内联和附录时不要留下孤儿 assets。
+        referenced = set(re.findall(r"!\[[^\]]*\]\(frames/([^)\s]+)\)", text))
+        if referenced:
+            assets = target.parent / "assets" / episode.id
+            assets.mkdir(parents=True, exist_ok=True)
+            for f in frames:
+                rel = str(f.get("image") or "")
+                if not rel:
+                    continue
+                src = Path(frames_root) / rel
+                if not src.is_file() or src.name not in referenced:
+                    continue
+                name = src.name
+                (assets / name).write_bytes(src.read_bytes())
+                text = text.replace(f"](frames/{name})", f"](assets/{episode.id}/{name})")
 
     tmp = target.with_name(target.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")

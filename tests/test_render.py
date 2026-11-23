@@ -154,6 +154,17 @@ def test_frontmatter_counts_strict_review_types_only() -> None:
     assert "fabrication_issues: 3" in md
 
 
+def test_frontmatter_uses_factcheck_blocking_count_when_present() -> None:
+    course, ep, doc, segs, secs, cfg, summary = _build(timestamps=False)
+    summary.usage["factcheck"] = {
+        "blocking_count": 2,
+        "advisory_count": 4,
+        "audit_issues": [],
+    }
+    md = render_note(course, ep, doc, segs, secs, cfg, summary=summary)
+    assert "fabrication_issues: 2" in md
+
+
 def test_render_timeline_on() -> None:
     course, ep, doc, segs, secs, cfg, summary = _build(timestamps=True)
     md = render_note(course, ep, doc, segs, secs, cfg, summary=summary)

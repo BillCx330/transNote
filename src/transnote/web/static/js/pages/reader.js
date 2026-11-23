@@ -1,7 +1,7 @@
-import { api } from '../api.js?v=20261122-rc68';
-import { esc, safeHref, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261122-rc68';
-import { navigate } from '../router.js?v=20261122-rc68';
-import DOMPurify from '../../vendor/purify.es.js?v=20261122-rc68';
+import { api } from '../api.js?v=20261122-rc71';
+import { esc, safeHref, fmtWhen, fmtMs, toast, confirmDialog } from '../ui.js?v=20261122-rc71';
+import { navigate } from '../router.js?v=20261122-rc71';
+import DOMPurify from '../../vendor/purify.es.js?v=20261122-rc71';
 
 // Notes are authored by an LLM from Bilibili titles/subtitles, so the body is
 // untrusted. DOMPurify is the primary filter; the config below narrows it to
@@ -53,21 +53,20 @@ function sanitizeHtml(html) {
 function auditHtml(audit, fm) {
   const fab = audit?.fabrication || [];
   const count = Number(audit?.fabrication_count ?? fm.fabrication_issues ?? 0);
-  const unsupported = audit?.unsupported_evidence || [];
   const strictTypes = ['事实错误', '编造', '归属'];
   const others = (audit?.issues || []).filter((x) => !strictTypes.includes(x.type));
   const blocks = [];
+  if (audit?.factcheck_error) {
+    blocks.push(`<div class="audit-box warn">
+      <div class="audit-head"><b>事实核查未完成</b><span class="mini">${esc(audit.factcheck_error)}</span></div>
+      <div class="mini">这份笔记仍然可用，但事实/归属风险没有被系统核对。</div>
+    </div>`);
+  }
   if (count > 0) {
     const items = fab.map((x) => `<li><span class="badge danger">${esc(x.type || '编造')}</span> ${esc(x.detail || '')}</li>`).join('');
     blocks.push(`<div class="audit-box danger">
       <div class="audit-head"><b>审校指出 ${esc(count)} 条事实 / 归属风险</b><span class="mini">建议对照原视频核对关键数字、API 和行为描述</span></div>
       ${items ? `<details class="audit-details" open><summary>查看具体位置</summary><ol class="audit-list">${items}</ol></details>` : `<div class="mini">这份旧笔记只记录了数量；重新生成后可查看具体问题位置。</div>`}
-    </div>`);
-  }
-  if (unsupported.length) {
-    blocks.push(`<div class="audit-box warn">
-      <div class="audit-head"><b>以下专名 / 数字未在原文出现</b><span class="mini">通用背景词可忽略；具体数字、API、引用建议核对</span></div>
-      <div class="audit-tokens">${unsupported.map((t) => `<code>${esc(t)}</code>`).join('')}</div>
     </div>`);
   }
   if (others.length) {

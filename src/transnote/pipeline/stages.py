@@ -45,19 +45,10 @@ from ..summarize import NoteSummary, summarize
 from ..util.timefmt import ms_to_ts
 from ..store.artifacts import ArtifactStore
 from ..store.db import Database
+from .spec import FILE_OF_STAGE, STAGES, STAGE_SPECS  # noqa: F401  (re-export for callers/tests)
 
 # 取帧排在整理之前：模型看过的画面信息要参与正文写作，而不是只进附录。
-STAGES = ["acquire", "transcribe", "normalize", "segment", "frames", "summarize", "render"]
-
-FILE_OF_STAGE = {
-    "acquire": "acquire.json",
-    "transcribe": "segments.raw.jsonl",
-    "normalize": "segments.jsonl",
-    "segment": "sections.json",
-    "summarize": "summary.json",
-    "frames": "frames.json",
-    "render": "note.md",
-}
+# 阶段声明集中在 pipeline/spec.py。
 
 GAP_THRESHOLD_MS = 90_000
 MAX_GAPS = 40
@@ -690,6 +681,7 @@ def stage_summarize(ctx: Ctx) -> None:
             force_extractive=ctx.force_extractive,
             visual=visual,
             grab=grab,
+            visual_getter=(lambda: _visual_brief(grabber.frames)) if grabber else None,
         )
     finally:
         if grabber is not None:
@@ -1058,3 +1050,7 @@ HANDLERS = {
     "frames": stage_frames,
     "render": stage_render,
 }
+
+# 启动时校验声明与处理器一致，避免新增 stage 只改一处。
+assert set(HANDLERS) == set(STAGES)
+assert {s.name for s in STAGE_SPECS} == set(STAGES)

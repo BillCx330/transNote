@@ -160,9 +160,12 @@ class LlmClient:
                     raise httpx.HTTPStatusError(f"HTTP {r.status_code}", request=r.request, response=r)
                 if r.status_code >= 400:
                     body = r.text[:300]
-                    # 有的供应商不认 response_format，去掉再试一次
+                    # 有的供应商不认 response_format / reasoning_effort，去掉再试一次
                     if r.status_code == 400 and "response_format" in payload:
                         payload = {k: v for k, v in payload.items() if k != "response_format"}
+                        continue
+                    if r.status_code == 400 and "reasoning_effort" in payload:
+                        payload = {k: v for k, v in payload.items() if k != "reasoning_effort"}
                         continue
                     raise FatalError(
                         ErrorCode.LLM_FAILED, f"HTTP {r.status_code}: {body}"

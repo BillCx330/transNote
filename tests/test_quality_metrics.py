@@ -63,15 +63,15 @@ def test_clean_note_scores_full_coverage():
     assert r.warnings == []
 
 
-def test_missing_section_is_detected():
+def test_missing_section_is_still_measured_but_not_warned():
     secs, segs = _sections()
     r = analyze(PARTIAL_NOTE, sections=secs, segments=segs, plan_sections=2)
     assert "特征值与对角化" in r.missing_sections
     assert r.coverage == 0.5
-    assert any("漏写" in w for w in r.warnings)
+    assert not any("漏写" in w for w in r.warnings)
 
 
-def test_duplicate_paragraphs_are_flagged():
+def test_duplicate_paragraphs_are_measured_but_not_blocking():
     para = (
         "矩阵可对角化当且仅当有足够多的线性无关特征向量，相似变换不改变迹与行列式，"
         "这一点在计算高次幂时非常有用。"
@@ -80,11 +80,11 @@ def test_duplicate_paragraphs_are_flagged():
     secs, segs = _sections()
     r = analyze(note, sections=secs, segments=segs)
     assert r.duplicate_ratio >= 0.5
-    assert any("复述" in w for w in r.warnings)
+    assert not any("复述" in w for w in r.warnings)
+    assert not r.hard_warnings
 
 
-def test_moderate_duplicate_is_soft_not_blocking():
-    """15–30% 的复述先让审校判断；只有严重复述才硬拦。"""
+def test_moderate_duplicate_is_only_a_metric():
     p1 = "第一段讲行列式按行展开，用代数余子式逐项计算，并说明每一项的符号是怎么确定的，这一步很关键。"
     p2 = "第二段讲矩阵可对角化的条件，要求有足够多的线性无关特征向量，并说明重根怎么处理。"
     p3 = "第三段讲相似变换不改变迹与行列式，举例说明计算高次幂时如何先对角化再化简，可以减少很多计算。"
@@ -93,26 +93,22 @@ def test_moderate_duplicate_is_soft_not_blocking():
     note = "## 1. 复习\n\n" + "\n\n".join([p1, p2, p3, p4, p5])
     r = analyze(note)
     assert 0.15 <= r.duplicate_ratio < 0.30
-    assert any("复述" in w for w in r.warnings)
-    assert not any("复述" in w for w in r.hard_warnings)
+    assert not any("复述" in w for w in r.warnings)
 
 
-def test_emoji_and_length_ratio_warnings():
+def test_emoji_and_length_ratio_are_metrics_only():
     secs, segs = _sections()
     note = "## 1. 行列式\n\n短。\n\n## 2. 特征值\n\n短。\n"
     r = analyze(note, sections=secs, segments=segs)
     assert r.emoji_headings == 0
-    assert any("emoji" in w for w in r.warnings)
     assert r.char_ratio < 0.12
-    assert any("篇幅" in w for w in r.warnings)
+    assert not any("emoji" in w or "篇幅" in w for w in r.warnings)
 
 
-def test_fewer_sections_than_plan_is_soft_warning():
-    """相邻知识点可以合法合并；小节数少不等于漏写，不能硬拦。"""
+def test_fewer_sections_than_plan_is_not_warned():
     secs, segs = _sections()
     r = analyze(GOOD_NOTE, sections=secs, segments=segs, plan_sections=5)
-    assert any("小节数" in w for w in r.warnings)
-    assert not any("小节数" in w for w in r.hard_warnings)
+    assert not any("小节数" in w for w in r.warnings)
 
 
 def test_coverage_accepts_matching_heading_even_with_noisy_terms():
@@ -177,13 +173,13 @@ def test_single_section_has_no_coverage_verdict():
     assert r.missing_sections == []
 
 
-def test_over_expansion_is_flagged():
-    """1 分钟新闻的转写 300 字、笔记 3000 字：多出来的是模型自己的知识。"""
+def test_over_expansion_is_only_a_metric():
+    """作者补充可以明显多于稀疏转写；不再按字数比例报警或打回。"""
     segs = [_seg("a1", "微软发布了新功能" * 30, 0)]
     note = "## 1. 背景\n\n" + ("这是模型补充的行业背景知识，原文并没有讲。" * 200)
     r = analyze(note, segments=segs)
     assert r.char_ratio > 3
-    assert any("补写过多" in w for w in r.warnings)
+    assert not any("补写过多" in w for w in r.warnings)
 
 
 def test_moderate_expansion_on_short_transcript_is_not_flagged():
@@ -246,24 +242,23 @@ def test_unclosed_code_fence_is_flagged():
     assert any("代码围栏未闭合" in w for w in r.warnings)
 
 
-def test_low_conf_ratio_is_warned():
-
+def test_low_conf_ratio_is_not_a_content_warning():
     segs = [
         _seg(f"a{i}", "这是一句转写内容 " * 4, i * 1000, ["low_conf"] if i < 4 else [])
         for i in range(6)
     ]
     r = analyze("## 1. 内容\n\n正文。", segments=segs)
-    assert any("置信度" in w for w in r.warnings)
+    assert not any("置信度" in w for w in r.warnings)
 
 
-def test_list_heavy_note_flags_duplicate_metric_as_not_applicable():
+def test_list_heavy_note_is_not_a_duplicate_warning():
     md = "## 1. 📋 问答\n\n" + "\n".join(
         f"- 这是第 {i} 条回答，内容足够长，用于说明列表型笔记不适合用段落重复率判断。"
         for i in range(24)
     )
     r = analyze(md)
     assert r.paragraphs == 0
-    assert any("重复检测不适用" in w for w in r.warnings)
+    assert not any("重复检测不适用" in w for w in r.warnings)
 
 
 def _plan_fixture() -> tuple[NotePlan, list[Segment]]:
@@ -282,18 +277,17 @@ def _plan_fixture() -> tuple[NotePlan, list[Segment]]:
     return plan, segs
 
 
-def test_hard_and_soft_warnings_are_separated():
+def test_only_render_breaking_format_issues_are_hard():
     para = (
         "矩阵可对角化当且仅当有足够多的线性无关特征向量，相似变换不改变迹与行列式，"
         "这一点在计算高次幂时非常有用。"
     )
     note = f"## 1. 📦 对角化\n\n{para}\n\n## 2. 🧮 幂运算\n\n{para}\n\n## 3. 📝 小结\n\n{para}\n"
     dup = analyze(note)
-    assert any("复述" in w for w in dup.hard_warnings)
-    assert any("复述" in w for w in dup.warnings)
+    assert dup.duplicate_ratio >= 0.3
+    assert dup.hard_warnings == []
 
     soft = analyze("## 1. 标题\n\n" + "这是一段足够长的正文内容，用于触发段落统计。" * 3)
-    assert any("emoji" in w for w in soft.warnings)
     assert soft.hard_warnings == []
 
     broken = analyze("## 1. 代码\n\n```python\nprint(1)\n")
@@ -323,8 +317,8 @@ def test_plan_knowledge_point_coverage_flags_missing_point():
     )
     r = analyze(note, plan=plan, plan_segments=plan_segs)
     assert r.missing_plan_sections == ["特征值与对角化"]
-    assert any("疑似漏写知识点" in w and "特征值与对角化" in w for w in r.warnings)
-    assert any("疑似漏写知识点" in w for w in r.hard_warnings)
+    assert not any("漏写知识点" in w for w in r.warnings)
+    assert not r.hard_warnings
 
 
 def test_plan_coverage_accepts_title_match_when_asr_terms_are_noisy():
@@ -391,97 +385,22 @@ def test_plan_coverage_single_point_has_no_verdict():
     assert not any("知识点" in w for w in r.warnings)
 
 
-def test_evidence_missing_from_transcript_is_flagged():
-    note = "## 1. 📦 更新\n\nOpenAI 发布了 GPT-4 Turbo，准确率提升到 80%。\n"
-    segs = [_seg("t1", "今天我们讲模型更新和准确率提升。", 0)]
-    r = analyze(note, segments=segs)
-    assert "GPT-4" in r.unsupported_evidence
-    assert "Turbo" in r.unsupported_evidence
-    assert "80%" in r.unsupported_evidence
-    assert any("找不到依据" in w for w in r.warnings)
-    assert not any("找不到依据" in w for w in r.hard_warnings)
-
-
-def test_evidence_present_in_visual_is_not_flagged():
-    note = "## 1. 📦 更新\n\nGPT-4 Turbo 的准确率提升到 80%。\n"
-    r = analyze(
-        note,
-        segments=[_seg("t1", "今天我们讲模型更新。", 0)],
-        visual="画面文字：GPT-4 Turbo，准确率 80%",
-    )
-    assert r.unsupported_evidence == []
-    assert not any("找不到依据" in w for w in r.warnings)
-
-
-def test_computed_decimals_and_shortcut_names_are_not_evidence_claims():
-    """计算输出和编辑器快捷键不是“事实主张”，不应要求转写佐证。"""
-    note = (
-        "## 1. 📦 浮点格式\n\n"
-        "`275 / 3` 输出 91.66666666666667，保留一位小数得到 91.7。\n\n"
-        "按 Tab 缩进，Shift+Tab 顶格，Ctrl+D 复制当前行；f-string 写法见代码。\n"
-    )
-    r = analyze(note, segments=[_seg("t1", "我们用除法算平均分，然后格式化输出。", 0)])
-    assert r.unsupported_evidence == []
-
-
-def test_code_only_tokens_are_not_evidence_claims():
-    note = (
-        "## 1. 📦 示例\n\n"
-        "```text\nGPT-4 Turbo 80%\n```\n\n"
-        "正文把 `GPT-4` 写在行内代码里，只是举例。\n"
-    )
-    r = analyze(note)
-    assert r.unsupported_evidence == []
-
-
-def test_links_urls_and_visual_sections_are_not_evidence_claims():
-    note = (
-        "## 1. 📦 更新\n\n"
-        "[GPT-4 发布说明](https://example.com/GPT-4) 与 ![截图](https://example.com/x.png) 见原文。\n\n"
-        "## 🖼 画面摘录\n\nGPT-4 Turbo 80%\n\n"
-        "## ⏱ 时间轴\n\n0:00 开场\n"
-    )
-    r = analyze(note)
-    assert r.unsupported_evidence == []
-
-
-def test_raw_transcript_math_and_anchors_are_not_evidence_claims():
-    """模板附带的原始转写、公式变量和锚点不是"笔记里的事实主张"。"""
-    note = (
-        "## 1. 📦 矩阵\n\n"
-        '<a id="sec_01"></a>\n\n'
-        "未知数 $x_1,x_2$ 写成 $$\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}$$。\n\n"
-        "<details><summary>原始转写</summary>\n\n"
-        "ASR 把 Copilot 听成 CELINE，把 GPT-4 Turbo 听成 GB14top，准确率 80%。\n\n"
-        "</details>\n"
-    )
-    r = analyze(note, segments=[_seg("t1", "矩阵与行列式", 0)])
-    assert r.unsupported_evidence == []
-
-
-def test_common_platform_and_editor_terms_are_not_evidence_gaps():
-    """平台名、IDE 名和键名是通用背景，不该要求老师在转写里逐字念过。"""
+def test_common_platform_terms_do_not_create_quality_warnings():
+    """平台/IDE/键名是通用背景，不再进入任何旁证或质量告警。"""
     note = (
         "## 1. 📦 编辑器\n\n"
         "在 Windows、Linux、macOS 上使用 JetBrains IDE；VSCode、Vim 也能完成。\n"
         "macOS 上的 Command / Option 键与 Windows 的 Ctrl / Alt 对应。\n"
     )
     r = analyze(note, segments=[_seg("t1", "这里只讲 PyCharm 的补全", 0)])
-    assert r.unsupported_evidence == []
+    assert not any("依据" in w or "专名" in w for w in r.warnings)
+    assert not r.hard_warnings
 
 
-def test_old_evidence_tokens_are_filtered_by_current_allowlist():
-    from transnote.summarize.quality import filter_evidence_tokens
-
-    assert filter_evidence_tokens(
-        ["JetBrains", "IDE", "Windows", "Linux", "macOS", "Command", "VSCode", "Vim", "GPT-4"]
-    ) == ["GPT-4"]
-
-
-def test_over_expansion_is_soft_not_a_convergence_blocker():
-    """歌词解读/视觉拆解天然比稀疏转写长，不能把它当成必须打回的硬告警。"""
+def test_author_expansion_is_not_a_hard_warning():
+    """作者补充/视觉拆解可以比稀疏转写长，不再按字数比例打回。"""
     segs = [_seg("a1", "微软发布了新功能" * 30, 0)]
     note = "## 1. 背景\n\n" + ("这是模型补充的行业背景知识，原文并没有讲。" * 200)
     r = analyze(note, segments=segs)
-    assert any("补写过多" in w for w in r.warnings)
-    assert not any("补写过多" in w for w in r.hard_warnings)
+    assert not any("补写过多" in w for w in r.warnings)
+    assert not r.hard_warnings

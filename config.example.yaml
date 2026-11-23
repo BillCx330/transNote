@@ -97,7 +97,7 @@ llm:
   timeout_s: 120
   max_transcript_chars: 40000  # 转写超过这个长度才分段撰写（约 3 小时课程）
   write_tools: true          # 写作阶段允许模型回看转写/补看画面（关掉=单次调用）
-  prompt_version: 34           # 改提示词时递增，会自动重跑笔记
+  prompt_version: 35           # 改提示词时递增，会自动重跑笔记
 
 # 按需截图（P1）。默认开启；不需要时在网页取消勾选，或用 --no-frames 临时关闭。
 # max_per_episode 是单集上限；视觉模型是思考型，预算给小了会只返回空正文。
@@ -110,3 +110,9 @@ frames:
   min_gap_ms: 2500         # 只挡连续重取，内容重复由画面文字判定
   width: 800
   jpeg_quality: 3
+
+# 事实核查：只阻塞错误归属、虚构视频细节、原文可证伪的事实错误。
+# 作者补充/纠正不要求出现在原文，不会被当作“编造”。
+factcheck:
+  enabled: true
+  max_claims: 40

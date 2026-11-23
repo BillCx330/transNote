@@ -41,7 +41,6 @@ from ..pipeline.progress import stage_priors
 from ..pipeline.runner import STAGES, run_course, status as course_status
 from ..quality import delete_custom_tier, list_tiers, resolve_profile, save_custom_tier
 from ..summarize.author import STRICT_REVIEW_TYPES
-from ..summarize.quality import filter_evidence_tokens
 from ..util.pages import EpisodeSpecError, parse_episode_spec
 from .maintenance import (
     data_usage,
@@ -530,6 +529,7 @@ class GrabReq(BaseModel):
     subtitle_lang: str | None = None    # zh / en / ja
     keep_audio: bool | None = None      # 保留 wav
     frames: bool | None = None          # 按需截图 + 视觉转文字
+    factcheck: bool | None = None       # claim 级事实核查
     frames_max: int | None = None       # 单集最多取几帧
     frames_steps: int | None = None     # 取帧循环最多几轮
     frame_appendix: bool | None = None  # 文末是否附「画面摘录」
@@ -592,6 +592,8 @@ def _cfg_with_overrides(cfg: Config, req: GrabReq) -> Config:
         put("frames", max_per_episode=max(1, min(30, req.frames_max)))
     if req.frames_steps is not None:
         put("frames", agent_max_steps=max(1, min(20, req.frames_steps)))
+    if req.factcheck is not None:
+        put("factcheck", enabled=req.factcheck)
     if req.frame_appendix is not None:
         put("render", frame_appendix=req.frame_appendix)
     if req.inline_frames is not None:
@@ -719,6 +721,7 @@ def meta() -> dict:
             "subtitle_lang": "zh",
             "keep_audio": cfg.asr.keep_audio,
             "frames": cfg.frames.enabled,
+            "factcheck": cfg.factcheck.enabled,
             "frames_max": cfg.frames.max_per_episode,
             "frames_steps": cfg.frames.agent_max_steps,
             "frame_appendix": cfg.render.frame_appendix,
@@ -1936,7 +1939,7 @@ def _emoji_headings_disabled(text: str) -> bool:
 
 @app.get("/api/note/audit")
 def note_audit(course_id: str, idx: int) -> dict:
-    """阅读页的审校详情：具体是哪条问题、哪些词在原文/画面里找不到依据。"""
+    """阅读页的审校详情：具体是哪条事实/归属/结构问题。"""
     course_id = _safe_course_id(course_id)
     cfg = _cfg()
     ep_dir = cfg.data_dir / "courses" / course_id / "episodes" / f"p{idx:03d}"
@@ -1961,7 +1964,6 @@ def note_audit(course_id: str, idx: int) -> dict:
             "fabrication": [],
             "fabrication_count": front_count,
             "issues": [],
-            "unsupported_evidence": [],
             "hard_warnings": [],
             "score": 0,
             "rounds": 0,
@@ -1977,7 +1979,6 @@ def note_audit(course_id: str, idx: int) -> dict:
             "fabrication": [],
             "fabrication_count": front_count,
             "issues": [],
-            "unsupported_evidence": [],
             "hard_warnings": [],
             "score": 0,
             "rounds": 0,
@@ -2000,26 +2001,50 @@ def note_audit(course_id: str, idx: int) -> dict:
         rounds = int(float(usage.get("review_rounds") or 0))
     except (TypeError, ValueError):
         rounds = 0
-    final = []
-    for item in (review.get("final_issues") or [])[:12]:
-        if not isinstance(item, dict):
-            continue
-        kind = str(item.get("type") or "问题").strip()
-        detail = str(item.get("detail") or "").strip()
-        if not detail:
-            continue
-        final.append({"type": kind, "detail": detail[:1200], "round": item.get("round") or 0})
-    fabrication = [x for x in final if x["type"] in STRICT_REVIEW_TYPES]
+    fact = usage.get("factcheck")
+    final: list[dict] = []
+    if isinstance(fact, dict):
+        for item in (fact.get("audit_issues") or [])[:20]:
+            if not isinstance(item, dict):
+                continue
+            kind = str(item.get("type") or "问题").strip()
+            detail = str(item.get("detail") or "").strip()
+            if not detail:
+                continue
+            final.append(
+                {
+                    "type": kind,
+                    "detail": detail[:1200],
+                    "blocking": bool(item.get("blocking")),
+                    "source_quote": str(item.get("source_quote") or "")[:1200],
+                    "round": 0,
+                }
+            )
+    else:
+        # 旧笔记：继续读 review.final_issues，保证历史数据还能展示。
+        for item in (review.get("final_issues") or [])[:12]:
+            if not isinstance(item, dict):
+                continue
+            kind = str(item.get("type") or "问题").strip()
+            detail = str(item.get("detail") or "").strip()
+            if not detail:
+                continue
+            final.append({"type": kind, "detail": detail[:1200], "round": item.get("round") or 0})
+    fabrication = [x for x in final if x["type"] in STRICT_REVIEW_TYPES and x.get("blocking", True)]
+    blocking_count = len(fabrication)
+    if isinstance(fact, dict):
+        try:
+            blocking_count = max(blocking_count, int(fact.get("blocking_count") or 0))
+        except (TypeError, ValueError):
+            pass
     return {
         "ok": True,
         "exists": True,
         "fabrication": fabrication,
-        "fabrication_count": max(front_count, len(fabrication)),
+        "fabrication_count": max(front_count, blocking_count),
         "issues": final,
-        "unsupported_evidence": filter_evidence_tokens(
-            list(quality.get("unsupported_evidence") or [])
-        )[:8],
         "hard_warnings": list(quality.get("hard_warnings") or [])[:8],
+        "factcheck_error": str(fact.get("error") or "")[:300] if isinstance(fact, dict) else "",
         "score": score,
         "rounds": rounds,
     }

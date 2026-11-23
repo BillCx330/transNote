@@ -1,23 +1,13 @@
-"""笔记质检：机械可查的质量指标。
+"""笔记质检：机械可查的指标 + 少量格式硬告警。
 
 分工原则和 `render/sanitize.py` 一样：**确定性判断交给代码，语义判断交给模型**。
 
-- 覆盖率：某个章节讲的内容，词有没有出现在笔记里？→ 发现"整节漏写"
-- 重复度：有没有大段复述同一件事？→ 发现"分段落撰写后合并失败"
-- 结构：二级标题数量、emoji 是否按约定加上
-- 篇幅比：笔记字数 / 转写字数，过低=压缩，过高=注水
-- 知识点覆盖：规划里每一块对应的转写，在笔记里找不找得到
-- 证据可追溯：版本号/百分比/价格/英文专名是否在转写或画面里出现过
+- 覆盖率、重复度、篇幅比、知识点覆盖：只作为跨版本比较的指标
+- 结构/语法/未闭合代码围栏/公式定界符：确定性格式问题，才进入 `hard_warnings`
+- 节数、emoji、篇幅比例、复述率、关键词是否出现：不再阻塞收敛
 
-这些数字不评价"写得好不好"（那是审校轮的活），但它们**可跨版本比较**——
-改提示词、改分段策略之后，跑同几集对比 `summary.json` 里的 quality 块即可。
-
-指标同时会回灌给审校轮：疑似漏写的小节名会进 review prompt，让模型在
-下一轮优先补全，而不是靠人工发现。
-
-警告分两级：`hard_warnings` 是"必须再改一轮"的收敛阻塞项（结构、语法、
-漏写、复述、篇幅异常），`warnings` 里还包含纯提示性的软警告（emoji、
-转写置信度、证据待核实等）。
+事实层面的判断在 `transnote.factcheck`：claim 抽取、来源检索、证据验证。
+这里的指标不会再回灌成“必须重写”的机械提示。
 """
 
 from __future__ import annotations
@@ -47,46 +37,9 @@ _FUNC_CHARS = set("的了是在和就都也很与及或者我你他她它这那�
 _PARA_SKIP = ("#", "|", "```", ">", "-", "*", "!", "[")
 _ORDERED_PREFIX = re.compile(r"^\d+[.、]\s")
 
-# 证据抽查：只抽"具体到可以被转写证实/证伪"的 token。
-# 版本号（1.2 / 3.14.15）、百分比、价格、英文专名。
-_EVIDENCE_TOKEN = re.compile(
-    r"(?P<price>[¥$€]\s?\d+(?:\.\d+)?)"
-    r"|(?P<percent>\d+(?:\.\d+)?%)"
-    r"|(?P<version>\d{1,4}(?:\.\d{1,3}){2,3})"
-    r"|(?P<name>[A-Za-z][A-Za-z0-9+#._-]{2,})"
-)
-_EVIDENCE_STOP = {
-    "http", "https", "www", "com", "html", "css", "json", "yaml", "markdown",
-    "int", "str", "list", "dict", "true", "false", "none", "self", "print",
-    "return", "import", "class", "def", "for", "while", "if", "else", "try",
-    "except", "null", "undefined", "this", "new", "var", "let", "const", "void",
-    # 编辑器快捷键/格式名是操作说明，不是需要转写证实的事实主张
-    "tab", "shift", "ctrl", "f-string", "fstring",
-    # 平台、IDE、通用开发术语属于背景知识，不该要求老师在课上逐字念出来
-    "ide", "jetbrains", "pycharm", "intellij", "webstorm", "vscode",
-    "visual", "studio", "code", "vim", "neovim", "emacs", "sublime", "notepad",
-    "windows", "linux", "macos", "mac", "osx", "unix", "ubuntu", "android", "ios",
-    "command", "cmd", "option", "alt", "meta", "keymap", "hotkey", "shortcut", "fn",
-    "api", "sdk", "cli", "gui", "ui", "ux", "sql", "git", "github", "docker",
-    "pep", "append", "extend", "insert", "optimize", "imports", "fixme", "todo",
-    "open", "explorer", "live", "template", "breakpoint", "debug", "debugger",
-    "step", "run", "build", "terminal", "console", "tool", "window", "panel",
-    "settings", "preferences",
-}
-_INLINE_CODE = re.compile(r"`[^`\n]*`")
-_MD_LINK = re.compile(r"!?\[[^\]]*\]\([^)]*\)|!?\[[^\]]*\]\[[^\]]*\]")
-_RAW_URL = re.compile(r"(?:https?://|www\.)\S+")
-# 原始转写是渲染模板附在文末的 HTML，不属于"笔记正文"；数学公式里的 x_1、
-# pmatrix 也不是事实性专名。旁证抽查必须先去掉这三类，否则误报会淹没审校。
-_DETAILS_BLOCK = re.compile(r"<details\b[\s\S]*?</details>", re.I)
 _RAW_TRANSCRIPT_BLOCK = re.compile(
     r"<details\b[^>]*>\s*<summary>[^<]*原始转写[\s\S]*?</details>", re.I
 )
-_HTML_TAG = re.compile(r"<[^>]+>")
-_MATH_SPAN = re.compile(
-    r"\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)"
-)
-_LATEX_CMD = re.compile(r"\\[A-Za-z]+")
 
 
 def _strip_fences(md: str) -> str:
@@ -265,7 +218,6 @@ class QualityReport:
     char_ratio: float = 0.0
     missing_sections: list[str] = field(default_factory=list)
     missing_plan_sections: list[str] = field(default_factory=list)
-    unsupported_evidence: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     hard_warnings: list[str] = field(default_factory=list)
     structure: dict[str, int] = field(default_factory=dict)
@@ -288,7 +240,6 @@ class QualityReport:
             "char_ratio": round(self.char_ratio, 3),
             "missing_sections": self.missing_sections[:8],
             "missing_plan_sections": self.missing_plan_sections[:8],
-            "unsupported_evidence": self.unsupported_evidence[:8],
             "warnings": self.warnings[:6],
             "hard_warnings": self.hard_warnings[:6],
             "structure": self.structure,
@@ -488,127 +439,6 @@ def _plan_coverage(
     return missing
 
 
-def _strip_named_sections(md: str, names: tuple[str, ...]) -> str:
-    """去掉「画面摘录」「时间轴」这类小节（有无 emoji 都算）。"""
-    out: list[str] = []
-    skipping = False
-    for line in md.splitlines():
-        if line.startswith("## "):
-            skipping = any(name in _heading_text(line) for name in names)
-            if skipping:
-                continue
-        if not skipping:
-            out.append(line)
-    return "\n".join(out)
-
-
-def _evidence_text(md: str) -> str:
-    """证据抽查只看正文：frontmatter/代码/链接/URL/画面摘录/时间轴都不算。"""
-    text = _strip_frontmatter(md)
-    text = _DETAILS_BLOCK.sub(" ", text)  # 模板附带的原始转写
-    text = _strip_named_sections(text, ("画面摘录", "时间轴", "原始转写"))
-    text = _body(text)                    # 围栏代码块
-    text = _INLINE_CODE.sub(" ", text)    # 行内代码
-    text = _MD_LINK.sub(" ", text)        # Markdown 链接/图片
-    text = _RAW_URL.sub(" ", text)        # 裸 URL
-    text = _HTML_TAG.sub(" ", text)       # 锚点/表格等内联 HTML
-    text = _MATH_SPAN.sub(" ", text)      # $x_1$ / $$...$$ / \(...\)
-    text = _LATEX_CMD.sub(" ", text)      # \begin \pmatrix ...
-    return text
-
-
-def _skip_evidence_number(token: str) -> bool:
-    """裸的 1-2 位整数和 1900-2099 的年份信息量太低，不作为证据要求。"""
-    if not token.isdigit():
-        return False
-    if len(token) <= 2:
-        return True
-    return len(token) == 4 and 1900 <= int(token) <= 2099
-
-
-def _evidence_name_ok(token: str) -> bool:
-    low = token.lower()
-    if low in _EVIDENCE_STOP:
-        return False
-    # Shift+Tab / Ctrl+D 这类快捷键组合不是专名
-    parts = re.split(r"\+", low)
-    if len(parts) > 1 and all(
-        p in {"shift", "ctrl", "alt", "cmd", "meta", "tab", "enter", "esc", "delete", "backspace", "space"}
-        or len(p) == 1
-        for p in parts
-    ):
-        return False
-    if re.fullmatch(r"[a-z]+_?\d+", low):   # x_1 / sec_01：公式变量或锚点
-        return False
-    if re.fullmatch(r"[a-z]-\d+", low):     # n-1 / i-2：公式里的相对下标
-        return False
-    if low in {
-        "begin", "end", "pmatrix", "bmatrix", "vmatrix", "frac", "sqrt",
-        "left", "right", "cdot", "times", "sum", "int", "lim", "infty",
-        "alpha", "beta", "gamma", "lambda", "theta", "sigma", "omega",
-    }:
-        return False
-    # 小写普通单词（int/str/def 这类）不查；专名靠大写/数字，长词靠长度
-    if not (any(c.isupper() or c.isdigit() for c in token) or len(token) >= 6):
-        return False
-    return len(_normalize(token)) >= 2
-
-
-def _evidence_tokens(text: str) -> list[str]:
-    out: list[str] = []
-    seen: set[str] = set()
-    for m in _EVIDENCE_TOKEN.finditer(text):
-        token = m.group(0)
-        if m.lastgroup == "name":
-            token = token.rstrip("._-")
-            if not _evidence_name_ok(token):
-                continue
-        elif _skip_evidence_number(token):
-            continue
-        if len(_normalize(token)) < 2:
-            continue
-        if token in seen:
-            continue
-        seen.add(token)
-        out.append(token)
-    return out
-
-
-def filter_evidence_tokens(tokens: list[str]) -> list[str]:
-    """按当前降噪口径过滤旧 summary 里已经存下的待核实 token。
-
-    旧笔记的 `unsupported_evidence` 是当时算出来的；后来加了平台/IDE/键名
-    等通用背景词，读旧笔记时也要按新口径再筛一遍，不能继续显示旧误报。
-    """
-    out: list[str] = []
-    for token in tokens or []:
-        if not isinstance(token, str):
-            continue
-        if _evidence_tokens(token):
-            out.append(token)
-    return out
-
-
-def _unsupported_evidence(
-    md: str, segments: list[Segment], visual: str
-) -> list[str]:
-    """笔记里的具体数字/专名，在原始转写和画面文字里都找不到依据。"""
-    tokens = _evidence_tokens(_evidence_text(md))
-    if not tokens:
-        return []
-    haystack = _normalize(
-        "\n".join(seg.text for seg in segments) + "\n" + (visual or "")
-    )
-    out: list[str] = []
-    for token in tokens:
-        if _normalize(token) in haystack:
-            continue
-        out.append(token)
-        if len(out) >= 8:
-            break
-    return out
-
-
 def _coverage(md: str, sections: list[Section], segments: list[Segment]) -> tuple[float, list[str]]:
     """覆盖率 = "写到的小节数 / 有内容的小节数"。
 
@@ -701,16 +531,16 @@ def analyze(
     )
     paragraphs = _paragraphs(md)
     report.duplicate_ratio = _duplicate_ratio(paragraphs)
-    if report.paragraphs == 0 and report.chars > 500:
-        report.warn("正文以列表/短句为主，重复检测不适用")
 
     transcript_chars = sum(len(s.text) for s in (segments or []) if "noise" not in s.flags)
     if transcript_chars:
         report.char_ratio = report.chars / transcript_chars
-
     report.coverage, report.missing_sections = _coverage(md, sections or [], segments or [])
+    report.missing_plan_sections = _plan_coverage(md, plan, plan_segments)
 
-    struct_issues, report.structure = _structure_issues(md)  # 用原文：围栏没闭合本身就是问题
+    # 只把“格式坏了”当硬告警：围栏/语法/公式定界符会直接影响渲染和阅读。
+    # 节数、emoji、篇幅、复述、漏写、关键词旁证都只作为指标保留，不再阻塞。
+    struct_issues, report.structure = _structure_issues(md)
     for issue in struct_issues:
         report.warn(issue, hard=True)
 
@@ -724,48 +554,4 @@ def analyze(
     for issue in math_issues:
         report.warn(issue, hard=True)
 
-    # 转写置信度普遍偏低：后面的笔记都在沙子上盖楼
-    low = [s for s in (segments or []) if "low_conf" in s.flags]
-    if len(low) >= 3 and len(segments or []) and len(low) / len(segments) > 0.3:
-        report.warn(f"转写置信度偏低 {len(low)}/{len(segments)} 段")
-
-    # 下面这些是"看一眼就该管"的信号，写进日志和 summary.json
-    if plan_sections and report.sections and report.sections < plan_sections - 1:
-        # 相邻知识点可以合法合并；是否真的漏写由 missing_plan_sections 判断。
-        report.warn(f"小节数 {report.sections} 少于规划 {plan_sections}（可能合并了相邻知识点）")
-    if require_emoji and h2 and emoji < len(h2) * 0.8:
-        report.warn(f"emoji 标题 {emoji}/{len(h2)}")
-    if report.duplicate_ratio >= 0.30:
-        report.warn(f"严重复述 {report.duplicate_ratio * 100:.0f}%", hard=True)
-    elif report.duplicate_ratio >= 0.15:
-        # 轻微重复交给审校判断；不因为过了 15% 就机械打回。
-        report.warn(f"疑似复述 {report.duplicate_ratio * 100:.0f}%")
-    if transcript_chars and report.char_ratio < 0.08:
-        report.warn(f"篇幅严重偏短（笔记/转写 {report.char_ratio * 100:.0f}%）", hard=True)
-    elif transcript_chars and report.char_ratio < 0.12:
-        report.warn(f"篇幅偏短（笔记/转写 {report.char_ratio * 100:.0f}%）")
-    # 短转写的结构开销（标题、表格、列表）本来占比就高，光看倍数会天天报警。
-    # 用"3 倍 + 1500 字"兜底：1 分钟新闻写 2200 字不报，写到 5000 字才报。
-    if transcript_chars and report.chars > transcript_chars * 3 + 1500:
-        # 只在日志/审校提示里出现，不阻塞收敛：歌词解读、MV 拆解这类
-        # 视觉内容天然比稀疏转写长，硬拦会把好笔记反复打回。
-        report.warn(f"疑似补写过多（笔记是转写的 {report.char_ratio:.1f} 倍）")
-    if report.missing_sections:
-        report.warn(f"疑似漏写：{'、'.join(report.missing_sections[:3])}", hard=True)
-
-    # 规划知识点级覆盖：时间窗漏写看"节"，这里看"点"
-    report.missing_plan_sections = _plan_coverage(md, plan, plan_segments)
-    if report.missing_plan_sections:
-        report.warn(
-            f"疑似漏写知识点：{'、'.join(report.missing_plan_sections[:3])}",
-            hard=True,
-        )
-
-    # 证据可追溯：软提示，只要求人工/下一轮核实，不阻塞收敛
-    report.unsupported_evidence = _unsupported_evidence(md, segments or [], visual)
-    if report.unsupported_evidence:
-        report.warn(
-            "以下内容在原始转写/画面中找不到依据（需核实）："
-            + "、".join(report.unsupported_evidence)
-        )
     return report

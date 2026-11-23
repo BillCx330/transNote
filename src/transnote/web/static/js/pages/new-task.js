@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261122-rc68';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261122-rc68';
-import { navigate } from '../router.js?v=20261122-rc68';
+import { api } from '../api.js?v=20261122-rc71';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261122-rc71';
+import { navigate } from '../router.js?v=20261122-rc71';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -33,6 +33,7 @@ const state = {
   modelManual: '',
   glossaryMode: 'title+subtitle',
   frames: true,
+  factcheck: true,
   timestamps: false,
   emoji: false,
   force: false,
@@ -349,7 +350,7 @@ function summary() {
       <div class="tier-params">
         <div><span>转写</span><b>${esc(effectiveAsr())}${asrSource !== '质量档位' ? `（${esc(asrSource)}）` : ''}${state.asrDevice !== 'auto' ? ` · ${esc(state.asrDevice)}` : ''}${esc(asrCacheSuffix(effectiveAsr()))}</b></div>
         <div><span>补全遗漏</span><b>${esc(p.fill)}</b></div>
-        <div><span>审校</span><b>${esc(reviewLabel())}</b></div>
+        <div><span>审校</span><b>${state.factcheck ? '事实核查（声明级）' : esc(reviewLabel())}</b></div>
         <div><span>分段窗口</span><b>${esc(p.window)}</b></div>
       </div>
     </div>
@@ -361,6 +362,7 @@ function summary() {
     <div class="summary-row"><span>字幕语言</span><b>${esc(lang)}</b></div>
     <div class="summary-row"><span>按需截图</span><b>${state.frames ? `开启${state.framesMax || state.framesSteps ? ` · ${state.framesMax || '默认'} 帧 / ${state.framesSteps || '默认'} 轮` : ''}` : '关闭'}</b></div>
     ${state.frames ? `<div class="summary-row"><span>图片用法</span><b>${[state.frameAppendix ? '文末摘录' : '', state.inlineFrames ? '正文内联' : ''].filter(Boolean).join(' + ') || '只保留画面文字'}</b></div>` : ''}
+    <div class="summary-row"><span>事实核查</span><b>${state.factcheck ? '开启' : '关闭'}</b></div>
     <div class="summary-row"><span>笔记时间戳</span><b>${state.timestamps ? '开启' : '关闭'}</b></div>
     <div class="summary-row"><span>标题表情</span><b>${state.emoji ? '开启' : '关闭'}</b></div>
     <div class="summary-row"><span>附原始转写</span><b>${state.rawSubtitle ? '开启' : '关闭'}</b></div>
@@ -486,6 +488,7 @@ export default async function newTask() {
     state.preset = d.llm_preset || '';
     state.glossaryMode = d.glossary_mode || 'title+subtitle';
     state.frames = !!d.frames;
+    state.factcheck = d.factcheck !== false;
     state.timestamps = !!d.timestamps;
     state.emoji = !!d.emoji;
     state.force = false;
@@ -658,6 +661,7 @@ export default async function newTask() {
               <label class="field"><span>自动术语表</span><select class="select" id="nt-glossary-mode"><option value="title+subtitle" ${state.glossaryMode === 'title+subtitle' ? 'selected' : ''}>标题 + 字幕</option><option value="title" ${state.glossaryMode === 'title' ? 'selected' : ''}>只用标题</option><option value="subtitle" ${state.glossaryMode === 'subtitle' ? 'selected' : ''}>只用字幕</option><option value="off" ${state.glossaryMode === 'off' ? 'selected' : ''}>不用</option></select></label>
               <label class="field"><span>标题表情</span><label class="check-control"><input type="checkbox" id="nt-emoji" ${state.emoji ? 'checked' : ''}><span>章节标题显示 emoji</span></label></label>
               <label class="field"><span>按需截图</span><label class="check-control"><input type="checkbox" id="nt-frames" ${state.frames ? 'checked' : ''}><span>让模型自己决定看画面</span></label></label>
+              <label class="field"><span>事实核查</span><label class="check-control"><input type="checkbox" id="nt-factcheck" ${state.factcheck ? 'checked' : ''}><span>核查事实与归属，允许补充纠正</span></label></label>
               <label class="field"><span>图片用法</span>
                 <div class="row wrap">
                   <label class="check-control ${state.frames ? '' : 'is-disabled'}" title="允许模型把关系图、代码界面、公式截图放进相关正文"><input type="checkbox" id="nt-inline-frames" ${state.inlineFrames ? 'checked' : ''} ${state.frames ? '' : 'disabled'}><span>正文内联图示 / 截图</span></label>
@@ -728,6 +732,7 @@ export default async function newTask() {
     page.querySelector('#nt-glossary-mode')?.addEventListener('change', (e) => { state.glossaryMode = e.target.value; updateSummary(); });
     page.querySelector('#nt-emoji')?.addEventListener('change', (e) => { state.emoji = e.target.checked; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-frames')?.addEventListener('change', (e) => { state.frames = e.target.checked; paint(); });
+    page.querySelector('#nt-factcheck')?.addEventListener('change', (e) => { state.factcheck = e.target.checked; updateSummary(); });
     page.querySelector('#nt-timestamps')?.addEventListener('change', (e) => { state.timestamps = e.target.checked; updateSummary(); });
     page.querySelector('#nt-force')?.addEventListener('change', (e) => { state.force = e.target.checked; updateSummary(); });
 
@@ -812,6 +817,7 @@ export default async function newTask() {
       glossary_mode: state.glossaryMode,
       glossary: state.glossary.trim() || null,
       frames: state.frames,
+      factcheck: state.factcheck,
       frames_max: numericOrNull(state.framesMax),
       frames_steps: numericOrNull(state.framesSteps),
       frame_appendix: state.frameAppendix,

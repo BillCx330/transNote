@@ -224,6 +224,16 @@ class FramesConfig(_Section):
     jpeg_quality: int = 3
 
 
+class FactcheckConfig(_Section):
+    """事实核查层。
+
+    默认关闭，配置文件和网页任务可开启；测试/库调用不自动联网。
+    """
+
+    enabled: bool = False
+    max_claims: int = Field(default=40, ge=1, le=120)
+
+
 class Config(_Section):
     app: AppConfig = Field(default_factory=AppConfig)
     source: SourceConfig = Field(default_factory=SourceConfig)
@@ -234,6 +244,7 @@ class Config(_Section):
     render: RenderConfig = Field(default_factory=RenderConfig)
     llm: LlmConfig = Field(default_factory=LlmConfig)
     frames: FramesConfig = Field(default_factory=FramesConfig)
+    factcheck: FactcheckConfig = Field(default_factory=FactcheckConfig)
 
     # 运行期来源标记：本次任务套用了哪个课程类型预设（不写进 config.yaml）。
     course_profile: str = ""
@@ -383,6 +394,8 @@ class Config(_Section):
                 "review_threshold": spec.review_threshold,
                 # 内联截图会改变写作工具返回值和提示词。
                 "inline_frames": self.render.inline_frames,
+                # 事实核查会改写正文/增加审计，开启或换策略都必须重算。
+                "factcheck": [self.factcheck.enabled, self.factcheck.max_claims],
                 # 术语表现在会进规划/写作提示词，不再只影响 ASR；
                 # 改了统一用语必须重写笔记。
                 "glossary": self.asr.initial_prompt or "",

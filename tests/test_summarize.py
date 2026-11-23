@@ -564,11 +564,12 @@ def test_emoji_can_be_turned_off():
     assert not any("emoji" in w for w in summary.usage["quality"]["warnings"])
 
 
-def test_emoji_on_by_default():
+def test_emoji_on_is_optional():
     client = FakeClient(draft=DRAFT)
     author_note(client, "c", "e", _segs(), max_review_rounds=0)
     write_prompt = next(u for u in client.md_users if "结构：" in u)
-    assert "每个 `##` 标题前加" in write_prompt
+    assert "标题可以带一个" in write_prompt
+    assert "每个 `##` 标题前加" not in write_prompt
 
 
 def test_merge_by_headings_unions_same_section():
@@ -642,6 +643,51 @@ def test_last_review_round_is_verify_only():
     assert "第一轮修正" in summary.markdown
     assert "FINAL-EXTRA" not in summary.markdown
     assert "本轮是最后一轮复核" in client.review_users[-1]
+
+
+def test_factcheck_replaces_legacy_review_loop():
+    """开启 factcheck 后不再走自评分审校循环，事实核查独立决定阻塞。"""
+    draft = DRAFT + "\n\n运行结果写成了 50W。\n"
+
+    class FactClient(FakeClient):
+        def chat_json(self, system, user, *, max_tokens=3000, reasoning_effort=None):
+            if "事实声明抽取器" in system:
+                return {
+                    "claims": [{
+                        "quote": "运行结果写成了 50W。",
+                        "kind": "number",
+                        "scope": "video",
+                        "relation": "video_specific",
+                    }]
+                }
+            if "事实核查员" in system:
+                return {
+                    "checks": [{
+                        "claim_id": "c1",
+                        "status": "unsupported_video_specific",
+                        "confidence": "high",
+                        "detail": "原文和画面没有 50W 这个结果",
+                    }]
+                }
+            return super().chat_json(
+                system, user, max_tokens=max_tokens, reasoning_effort=reasoning_effort
+            )
+
+    client = FactClient(draft=draft)
+    segs = [
+        Segment(
+            id="t1", start_ms=0, end_ms=1000,
+            text="画面显示输出 44.67W。", source="asr",
+        )
+    ]
+    summary = author_note(
+        client, "c", "e", segs,
+        max_review_rounds=2, factcheck=True,
+    )
+    assert summary.usage["review_rounds"] == 0
+    assert client.review_users == []
+    assert summary.usage["factcheck"]["blocking_count"] == 1
+    assert summary.markdown == draft.strip()
 
 
 def test_last_unreviewed_revision_is_not_returned():

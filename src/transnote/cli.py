@@ -654,6 +654,7 @@ def quality(
         data = store.read_json(row["course_id"], int(m.group(1)), "summary.json") or {}
         usage = data.get("usage") or {}
         q = usage.get("quality") or {}
+        fc = usage.get("factcheck") or {}
         items.append(
             {
                 "idx": int(m.group(1)),
@@ -666,10 +667,11 @@ def quality(
                 "emoji": q.get("emoji_headings"),
                 "score": usage.get("quality_score"),
                 "rounds": usage.get("review_rounds"),
+                "factcheck_blocking": fc.get("blocking_count"),
+                "factcheck_advisory": fc.get("advisory_count"),
                 "warnings": q.get("warnings") or [],
                 "hard_warnings": q.get("hard_warnings") or [],
                 "missing_plan_sections": q.get("missing_plan_sections") or [],
-                "unsupported_evidence": q.get("unsupported_evidence") or [],
             }
         )
 
@@ -689,12 +691,12 @@ def quality(
     t.add_column("节", justify="right", no_wrap=True)
     t.add_column("覆盖", justify="right", no_wrap=True)
     t.add_column("重复", justify="right", no_wrap=True)
-    t.add_column("自评", justify="right", no_wrap=True)
+    t.add_column("事实", justify="right", no_wrap=True)
     t.add_column("提示", style="dim", no_wrap=True, max_width=20, overflow="ellipsis")
     for it in items:
         cov = it["coverage"]
         dup = it["dup"]
-        score = it["score"]
+        blocking = it.get("factcheck_blocking")
         t.add_row(
             str(it["idx"]),
             it["title"] or "-",
@@ -702,8 +704,7 @@ def quality(
             "-" if it["sections"] is None else str(it["sections"]),
             "-" if cov is None else f"{cov * 100:.0f}%",
             "-" if dup is None else f"{dup * 100:.0f}%",
-            # 0 分 = 这集没跑审校（draft 档），不是"质量为零"
-            "-" if not score else str(score),
+            "-" if blocking is None else str(blocking),
             "；".join(it["warnings"][:2]),
         )
     console.print(t)
@@ -712,11 +713,10 @@ def quality(
     if scanned:
         avg_cov = sum(float(i["coverage"] or 0) for i in scanned) / len(scanned)
         avg_dup = sum(float(i["dup"] or 0) for i in scanned) / len(scanned)
-        scored = [i for i in items if isinstance(i["score"], (int, float)) and i["score"]]  # noqa: E501
-        avg_score = sum(float(i["score"]) for i in scored) / len(scored) if scored else 0
+        blocking_total = sum(int(i.get("factcheck_blocking") or 0) for i in items)
         parts = [f"覆盖 {avg_cov * 100:.0f}%", f"重复 {avg_dup * 100:.0f}%"]
-        if scored:
-            parts.append(f"自评 {avg_score:.0f}")
+        if any(i.get("factcheck_blocking") is not None for i in items):
+            parts.append(f"事实阻塞 {blocking_total}")
         console.print(f"\n[bold]均值[/bold]：{' · '.join(parts)} · 样本 {len(scanned)} 集")
         console.print(
             "[dim]对比方法：改提示词前先 --json 存一份，重跑同样几集后再跑一次，diff 这两个文件。[/dim]"

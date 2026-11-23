@@ -71,7 +71,6 @@ def test_note_audit_returns_issue_details_and_evidence(tmp_path, monkeypatch):
                     "quality_score": 87,
                     "review_rounds": 2,
                     "quality": {
-                        "unsupported_evidence": ["JetBrains", "Windows", "GPT-4"],
                         "hard_warnings": [],
                     },
                     "review": {
@@ -93,7 +92,7 @@ def test_note_audit_returns_issue_details_and_evidence(tmp_path, monkeypatch):
         out = client.get("/api/note/audit", params={"course_id": "BVaudit", "idx": 1}).json()
     assert out["fabrication_count"] == 2
     assert {x["type"] for x in out["fabrication"]} == {"编造", "事实错误"}
-    assert out["unsupported_evidence"] == ["GPT-4"]       # 通用平台名按新口径过滤
+    assert "unsupported_evidence" not in out
     assert {x["type"] for x in out["issues"]} == {"编造", "事实错误", "准确性", "压缩"}
 
 

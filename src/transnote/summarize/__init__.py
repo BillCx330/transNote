@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+from typing import Callable
 
 from ..config import Config
 from ..domain.models import Course, Episode, Section, Segment
@@ -45,6 +46,8 @@ def _tag_settings(summary: NoteSummary, cfg: Config) -> NoteSummary:
                 hashlib.sha1(glossary.encode("utf-8")).hexdigest()[:12] if glossary else ""
             ),
             "course_profile": cfg.course_profile,
+            "factcheck": cfg.factcheck.enabled,
+            "factcheck_prompt_version": 1,
         },
     )
     return summary
@@ -62,6 +65,7 @@ def summarize(
     force_extractive: bool = False,
     visual: str = "",
     grab=None,
+    visual_getter: Callable[[], str] | None = None,
 ) -> NoteSummary:
     """`visual` 是从视频截图提取的文字（有的话）。写正文时会用它纠正听错的产品名/公式。"""
     profile_label = {
@@ -114,6 +118,9 @@ def summarize(
             glossary=(cfg.asr.initial_prompt or "").strip(),
             course_map=course_map,
             inline_frames=cfg.render.inline_frames,
+            factcheck=cfg.factcheck.enabled,
+            factcheck_max_claims=cfg.factcheck.max_claims,
+            visual_getter=visual_getter,
             log=log,
             on_progress=on_progress,
         )
@@ -136,9 +143,24 @@ def summarize(
 
     u = summary.usage
     score = u.get("quality_score") or 0
-    _say(
-        f"生成完成：{summary.heading_count} 个小节、{len(summary.markdown)} 字，"
-        f"自评 {score} 分，{u.get('calls', 0)} 次调用，"
-        f"{u.get('prompt_tokens', 0) + u.get('completion_tokens', 0)} tokens"
-    )
+    fact = u.get("factcheck") if isinstance(u.get("factcheck"), dict) else {}
+    if fact:
+        blocking = fact.get("blocking_count")
+        if blocking is None:
+            blocking = len(fact.get("blocking") or [])
+        if fact.get("error"):
+            fact_bits = f"事实核查失败：{str(fact['error'])[:80]}"
+        else:
+            fact_bits = f"事实核查 {blocking} 条阻塞"
+        _say(
+            f"生成完成：{summary.heading_count} 个小节、{len(summary.markdown)} 字，"
+            f"{fact_bits}，{u.get('calls', 0)} 次调用，"
+            f"{u.get('prompt_tokens', 0) + u.get('completion_tokens', 0)} tokens"
+        )
+    else:
+        _say(
+            f"生成完成：{summary.heading_count} 个小节、{len(summary.markdown)} 字，"
+            f"自评 {score} 分，{u.get('calls', 0)} 次调用，"
+            f"{u.get('prompt_tokens', 0) + u.get('completion_tokens', 0)} tokens"
+        )
     return _tag_settings(summary, cfg)

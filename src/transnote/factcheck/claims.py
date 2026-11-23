@@ -1,0 +1,122 @@
+"""从笔记中抽取可核查的事实主张。
+
+只抽“可能被原文/画面支持或证伪”的句子，不做关键词扫描。
+作者明确标成补充/纠正的内容也会被记录，但关系不同，后续不按原文缺失阻塞。
+"""
+
+from __future__ import annotations
+
+import re
+
+from .models import Claim
+
+_ATTR = re.compile(
+    r"(老师|原话|课上|视频里|画面里|原文|讲者|PPT)[^。！？!?；;\n]{0,24}"
+    r"(说|讲|提到|强调|写|显示|给出|演示|打开|点击|输入|建议|提醒|展示|回答|解释)"
+)
+_ATTR_NEG = re.compile(
+    r"(老师|原文|视频里|画面里|讲者)[^。！？!?；;\n]{0,8}(没有|没|未|并没有|不曾)"
+)
+_CORRECTION_START = re.compile(
+    r"^(补充|纠正|更正|修正|更准确地说|实际上|严格来说|作者注)\s*[：:，,]?"
+)
+_AUTHOR_START = re.compile(
+    r"^(补充|作者注|学习建议|建议|总结|小结|口诀|提示|注意|说明|我的理解)\s*[：:，,]?"
+)
+_AUTHOR_HEADING = re.compile(r"(补充|作者注|学习建议|小结|总结|口诀|提示)")
+_SPECIFIC = re.compile(
+    r"(第\s*\d+\s*[行页个章节]"
+    r"|\d+(?:\.\d+)*(?:%|℃|°|W|V|A|GB|MB|KB|ms|s|分钟|小时|元|块)"
+    r"|[A-Za-z_][A-Za-z0-9_+#.\-]{2,}\.(?:py|js|ts|java|cpp|go|rs|md|json|yaml|yml|txt)"
+    r"|[A-Za-z_][A-Za-z0-9_]*\(\))"
+)
+_VIDEO_CONTEXT = re.compile(
+    r"(视频|画面|老师|演示|运行|输出|结果|屏幕|界面|第\s*\d+\s*行|代码|设置|面板)"
+)
+_LIST_PREFIX = re.compile(r"^\s*(?:\d+[.、)]|[-*+])\s*")
+
+
+_STRONG_SPECIFIC = re.compile(
+    r"(第\s*\d+\s*[行页个章节]|\.[A-Za-z0-9]{1,6}\b|[A-Za-z_][A-Za-z0-9_]*\(\))"
+)
+
+
+def _claims_from_note(note: str) -> list[Claim]:
+    """抽取高风险事实声明。
+
+    只从“句子本身像事实主张”的片段里抽，不扫关键词；作者标题/补充段落
+    会被继承为 author_supplement，普通数字不会单独变成 video_specific。
+    """
+    out: list[Claim] = []
+    seen: set[str] = set()
+    in_fence = False
+    author_section = False
+    for raw in (note or "").splitlines():
+        line = raw.strip()
+        if line.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if line.startswith("#"):
+            author_section = bool(_AUTHOR_HEADING.search(line.lstrip("#").strip()))
+            continue
+        if not line or line.startswith("!["):
+            continue
+        if line.startswith("[") and "](" in line:
+            continue
+        for clause in re.split(r"(?<=[。！？!?；;])\s*", line):
+            quote = clause.strip()
+            if not quote or quote.startswith("```"):
+                continue
+            base = _LIST_PREFIX.sub("", quote).strip()
+            if not base or _ATTR_NEG.search(base):
+                continue
+            attr = bool(_ATTR.search(base))
+            correction = bool(_CORRECTION_START.match(base))
+            author = bool(_AUTHOR_START.match(base)) or author_section
+            specific = bool(_SPECIFIC.search(base))
+            if not (attr or correction or author or specific):
+                continue
+            if correction:
+                relation, kind, scope = "author_correction", "fact", "general"
+            elif attr:
+                relation, kind, scope = "source_attribution", "attribution", "video"
+            elif author:
+                relation, kind, scope = "author_supplement", "fact", "general"
+            elif specific and (_STRONG_SPECIFIC.search(base) or _VIDEO_CONTEXT.search(base)):
+                relation, kind, scope = "video_specific", "fact", "video"
+            elif specific:
+                relation, kind, scope = "general_fact", "fact", "general"
+            else:
+                continue
+            if quote in seen:
+                continue
+            seen.add(quote)
+            out.append(
+                Claim(
+                    id=f"c{len(out) + 1}",
+                    quote=quote,
+                    kind=kind,
+                    scope=scope,
+                    modality="asserted",
+                    relation=relation,
+                )
+            )
+    return out
+
+
+def extract_claims(client, note: str, *, course: str = "", episode: str = "") -> list[Claim]:
+    """抽取高风险事实声明。
+
+    默认不调用模型：只抽“归属句 / 具体数字 / 文件/API/行号 / 作者纠正”这些
+    真正可能被原文证伪的句子。这样既能覆盖上一轮的事实风险，又避免为了
+    长笔记再支付一次昂贵的全篇抽取调用。
+
+    普通叙述性事实和作者补充交给审校/事实判断，不作为硬阻塞候选。
+    `client/course/episode` 保留在签名里，便于将来接入更强的 claim 抽取策略。
+    """
+    note = (note or "").strip()
+    if not note:
+        return []
+    return _claims_from_note(note)
