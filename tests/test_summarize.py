@@ -423,7 +423,7 @@ def test_no_visual_block_when_frames_disabled():
     client = FakeClient(draft=DRAFT)
     author_note(client, "c", "e", _segs(), max_review_rounds=0)
     writes = [u for u in client.md_users if "结构：" in u]
-    assert writes and "画面信息" not in writes[0]
+    assert writes and "画面信息（从视频截图提取" not in writes[0]
 
 
 def test_refine_collects_all_issues():

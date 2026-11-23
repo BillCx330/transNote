@@ -55,7 +55,7 @@ $$
 
 def test_visual_ocr_fragments_skip_syntax_check() -> None:
     """画面摘录经常从屏幕中间截半句代码，不能因此报一堆假错误。"""
-    md = """## 1. 🖼 画面摘录
+    md = """## 1. 画面摘录
 
 ```python
     ("S005", "周锐", 95, 96, 89),

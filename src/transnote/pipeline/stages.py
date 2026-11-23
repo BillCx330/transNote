@@ -734,7 +734,9 @@ def stage_summarize(ctx: Ctx) -> None:
     # 取帧阶段排在前面，画面里读到的文字在这里参与写作（纠正听错的产品名/符号）
     frames_data = ctx.store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"]) or {}
     prev_frames = list(frames_data.get("frames") or [])
-    visual = _visual_brief(prev_frames)
+    visual = _visual_brief(
+        prev_frames, include_images=ctx.cfg.render.inline_frames
+    )
     if visual:
         ctx.log(f"  画面信息 {len(prev_frames)} 帧参与写作")
 
@@ -765,7 +767,9 @@ def stage_summarize(ctx: Ctx) -> None:
             force_extractive=ctx.force_extractive,
             visual=visual,
             grab=grab,
-            visual_getter=(lambda: _visual_brief(grabber.frames)) if grabber else None,
+            visual_getter=(
+                lambda: _visual_brief(grabber.frames if grabber else prev_frames)
+            ),
             plan=plan,
         )
     finally:
@@ -781,6 +785,26 @@ def stage_summarize(ctx: Ctx) -> None:
         # 这里补取的图清掉，frames.json 与磁盘图片就错位了。
         _refresh_artifact(ctx, "frames")
         ctx.log(f"  写作时补取 {added} 帧")
+
+    # 写作模型有时不复制图片行：按规划知识点确定性补一张，保证正文里
+    # 至少能看到关键电路图/表格/界面，而不是全堆在文末。
+    if (
+        ctx.cfg.render.inline_frames
+        and plan is not None
+        and summary.markdown.strip()
+    ):
+        from ..summarize.figures import inline_frame_images
+
+        summary.markdown, inlined = inline_frame_images(
+            summary.markdown,
+            grabber.frames if grabber is not None else prev_frames,
+            plan,
+            segments,
+            max_chars=ctx.cfg.llm.max_transcript_chars,
+        )
+        if inlined:
+            ctx.log(f"  正文内联 {inlined} 张截图")
+
     ctx.store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["summarize"], summary.to_dict())
 
 
@@ -835,11 +859,17 @@ def _no_visual_info(text: str) -> bool:
     return any(text.startswith(p) for p in _NO_VISUAL_INFO)
 
 
-def _visual_brief(frames: list[dict], total_limit: int = 6000, each_limit: int = 320) -> str:
+def _visual_brief(
+    frames: list[dict], total_limit: int = 6000, each_limit: int = 320,
+    *, include_images: bool = False,
+) -> str:
     """把截图文字压成一段能塞进写作提示词的摘要。
 
     按帧数均分预算，而不是“前面的帧吃完、后面的帧全丢”：20 帧时每帧约 300 字，
     至少保证后半节课的画面也能露脸。超长时只截断最后一帧，不直接 break。
+
+    `include_images=True` 时给每帧附一行 Markdown 图片，写作模型可以直接把
+    相关截图放进正文；事实核查仍用纯文字版本，避免图片路径被当成证据。
     """
     if not frames:
         return ""
@@ -850,7 +880,8 @@ def _visual_brief(frames: list[dict], total_limit: int = 6000, each_limit: int =
         text = " ".join((f.get("text") or "").split())
         if not text or _no_visual_info(text):
             continue
-        line = f"[{ms_to_ts(int(f.get('at_ms') or 0))}] {text[:per]}"
+        at = int(f.get("at_ms") or 0)
+        line = f"[{ms_to_ts(at)}] {text[:per]}"
         remain = total_limit - used
         if remain <= 0:
             break
@@ -858,6 +889,11 @@ def _visual_brief(frames: list[dict], total_limit: int = 6000, each_limit: int =
             line = line[:remain]
         lines.append(line)
         used += len(line) + 1
+        if include_images and f.get("image"):
+            name = Path(str(f.get("image"))).name
+            tail = f"\n  可内联截图：![画面 {ms_to_ts(at)}](frames/{name})"
+            lines.append(tail)
+            used += len(tail) + 1
     return "\n".join(lines)
 
 

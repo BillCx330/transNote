@@ -350,8 +350,7 @@ def render_note(
             if Path(str(f.get("image") or "")).name not in inline
         ]
     if structured and frames and cfg.render.frame_appendix:
-        head = "## 🖼 画面摘录" if cfg.render.emoji_headings else "## 画面摘录"
-        fl = ["", head, ""]
+        fl = ["", "## 画面摘录", ""]
         for f in frames:
             at = int(f.get("at_ms") or 0)
             ts = ms_to_ts(at)

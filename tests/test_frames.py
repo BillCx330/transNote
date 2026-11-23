@@ -74,6 +74,13 @@ def test_visual_brief_gives_every_frame_a_share() -> None:
     assert len(brief) <= 6000
 
 
+def test_visual_brief_can_include_markdown_images() -> None:
+    frames = [{"at_ms": 5000, "image": "ep/frames/f.jpg", "text": "电路图"}]
+    assert "frames/" not in _visual_brief(frames)
+    with_img = _visual_brief(frames, include_images=True)
+    assert "![画面 00:05](frames/f.jpg)" in with_img
+
+
 def test_render_includes_frame_section() -> None:
     course, ep, doc, segs, secs, cfg, summary = _build(timestamps=False)
     md = render_note(
@@ -81,7 +88,8 @@ def test_render_includes_frame_section() -> None:
         frames=[{"at_ms": 50_000, "section_title": "概念", "image": "x/frames/frame_01.jpg",
                  "text": "公式：$a^2+b^2=c^2$"}],
     )
-    assert "🖼 画面摘录" in md
+    assert "画面摘录" in md
+    assert "🖼" not in md
     assert "### [画面 00:50]" in md
     assert "![画面 00:50](frames/frame_01.jpg)" in md
     assert "$a^2+b^2=c^2$" in md
