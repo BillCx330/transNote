@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from types import SimpleNamespace
 
 from transnote.config import Config
@@ -94,6 +95,65 @@ def test_frame_filename_uses_timestamp_and_does_not_overwrite_existing(
     assert (frames_dir / "frame_000007000.jpg").read_bytes() == b"new"
     assert old_first.read_bytes() == b"old-1"
     assert old_third.read_bytes() == b"old-3"
+
+
+def test_capture_many_runs_vision_concurrently(tmp_path, monkeypatch) -> None:
+    """批量取帧时，慢的视觉调用要并发出队；截图仍串行。"""
+    cfg = Config(
+        frames={
+            "enabled": True,
+            "mode": "agent",
+            "vision_concurrency": 3,
+        },
+        llm={"enabled": True, "vision_model": "fake"},
+        base_dir=tmp_path,
+    )
+    store = ArtifactStore(tmp_path)
+    (store.episode_dir("BVx", 1, create=True) / "frames").mkdir(parents=True, exist_ok=True)
+    ctx = SimpleNamespace(
+        cfg=cfg,
+        store=store,
+        course=SimpleNamespace(id="BVx"),
+        episode=SimpleNamespace(id="BVx_p001", idx=1),
+        log=lambda _m: None,
+    )
+    monkeypatch.setattr(stages, "page_url", lambda *_a, **_k: "https://example/v")
+    monkeypatch.setattr(
+        stages, "get_streams", lambda *_a, **_k: SimpleNamespace(video_url="v")
+    )
+
+    def fake_grab(_url, _at_ms, out, **_kw) -> None:
+        out.write_bytes(b"jpg")
+
+    monkeypatch.setattr(stages, "grab_frame", fake_grab)
+
+    barrier = threading.Barrier(3, timeout=3)
+    errors: list[str] = []
+
+    class FakeVision:
+        def chat_vision(self, *_a, **_kw) -> str:
+            try:
+                barrier.wait()
+            except threading.BrokenBarrierError:
+                errors.append("not concurrent")
+            return "画面文字"
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(stages, "build_client", lambda *_a, **_k: FakeVision())
+
+    grabber = FrameGrabber(ctx)
+    try:
+        results = grabber.capture_many([(5_000, "a"), (15_000, "b"), (25_000, "c")])
+    finally:
+        grabber.close()
+
+    assert errors == []
+    assert len(results) == 3
+    assert all("画面文字" in r for r in results)
+    assert len(grabber.frames) == 3
+    assert [f["at_ms"] for f in grabber.frames] == [5_000, 15_000, 25_000]
 
 
 def test_summarize_refreshes_frames_artifact_after_adding_frames(

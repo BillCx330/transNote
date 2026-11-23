@@ -38,6 +38,8 @@ WRITE_TOOLS_NOTE = """
 - grab_frame(at_ms, reason)：看某一时刻的画面（公式、代码、关系图、界面）。
   返回画面文字；如果图示/关系图/代码界面比文字更清楚，返回值里还会带一行
   Markdown 图片 `![画面 mm:ss](frames/...)`，把这一行原样放在相关正文里，不要只堆到文末
+- grab_frames(items)：一次看多个时间点（并发处理），每项写 at_ms 和 reason。
+  已经知道要回看多处时优先用它，比连续调用 grab_frame 快
 工具用完，最终回复只给 Markdown 正文，不要再解释过程。
 """
 
@@ -51,6 +53,7 @@ class WriteTools:
     """
 
     grab: Callable[..., Any] | None = None
+    grab_many: Callable[..., Any] | None = None
     segments: list[Segment] | None = None
     inline_frames: bool = True
     max_steps: int = 6
@@ -66,8 +69,29 @@ class WriteTools:
         except TypeError:
             return self.grab(int(at_ms), str(reason))
 
+    def _grab_many_handler(self, items) -> str:
+        """批量取帧：返回按时间排序的多帧结果。"""
+        if not isinstance(items, list) or not items:
+            return "ERROR: items 必须是非空数组"
+        cleaned: list[tuple[int, str]] = []
+        for item in items[:8]:
+            try:
+                cleaned.append((int(item.get("at_ms")), str(item.get("reason") or "")))
+            except (TypeError, ValueError, AttributeError):
+                continue
+        if not cleaned:
+            return "ERROR: 没有合法的 at_ms"
+        try:
+            results = self.grab_many(cleaned, include_image=self.inline_frames)
+        except TypeError:
+            results = self.grab_many(cleaned)
+        parts = []
+        for (at_ms, _reason), result in zip(cleaned, results or []):
+            parts.append(f"[{at_ms}ms]\n{result}")
+        return "\n\n".join(parts) if parts else "（没有取到画面）"
+
     def enabled(self) -> bool:
-        return bool(self.grab or self.segments)
+        return bool(self.grab or self.grab_many or self.segments)
 
     def build(self) -> list[Tool]:
         tools: list[Tool] = []
@@ -105,6 +129,36 @@ class WriteTools:
                         "required": ["at_ms"],
                     },
                     handler=self._grab_handler,
+                )
+            )
+        if self.grab_many:
+            tools.append(
+                Tool(
+                    name="grab_frames",
+                    description=(
+                        "一次查看多个时间点的画面（并发处理），每项写 at_ms 和 reason；"
+                        "图示/表格/界面会附带可放进正文的 Markdown 图片。"
+                    ),
+                    parameters={
+                        "type": "object",
+                        "properties": {
+                            "items": {
+                                "type": "array",
+                                "minItems": 2,
+                                "maxItems": 8,
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "at_ms": {"type": "integer", "description": "毫秒时间戳"},
+                                        "reason": {"type": "string", "description": "为什么需要看这一帧"},
+                                    },
+                                    "required": ["at_ms"],
+                                },
+                            }
+                        },
+                        "required": ["items"],
+                    },
+                    handler=self._grab_many_handler,
                 )
             )
         return tools
@@ -1073,6 +1127,7 @@ def author_note(
     sections: list | None = None,
     visual: str = "",
     grab=None,
+    grab_many=None,
     write_tools: bool = True,
     emoji: bool = True,
     course_profile: str = "",
@@ -1119,7 +1174,9 @@ def author_note(
         if on_progress:
             on_progress(0.45, "撰写正文")
         # 短讲稿已经把全文给了模型，只可能缺"画面"这一路信息
-        tools = WriteTools(grab=grab, inline_frames=inline_frames) if (grab and write_tools) else None
+        tools = WriteTools(
+            grab=grab, grab_many=grab_many, inline_frames=inline_frames
+        ) if ((grab or grab_many) and write_tools) else None
         draft_started = time.monotonic()
         draft = write_note(
             client, course, episode, plan, usable,
@@ -1142,7 +1199,9 @@ def author_note(
         parts = []
         written: list[str] = []
         # 分段撰写时，每一段都看不到别的段：read_transcript 让模型能回看全文
-        tools = WriteTools(grab=grab, segments=usable, inline_frames=inline_frames) if write_tools else None
+        tools = WriteTools(
+            grab=grab, grab_many=grab_many, segments=usable, inline_frames=inline_frames
+        ) if write_tools else None
         for i, unit in enumerate(units, start=1):
             if on_progress:
                 frac = 0.15 + 0.55 * (i - 1) / len(units)

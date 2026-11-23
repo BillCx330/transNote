@@ -39,7 +39,7 @@ def _sections() -> list[Section]:
     return [Section(id="sec_01", idx=1, title="公式推导", start_ms=0, end_ms=60_000, seg_ids=["s0"])]
 
 
-def _plan(client, grabbed, *, max_frames: int = 6):
+def _plan(client, grabbed, *, max_frames: int = 6, grab_many=None):
     return agent_frame_plan(
         client,
         course="线性代数",
@@ -48,6 +48,7 @@ def _plan(client, grabbed, *, max_frames: int = 6):
         sections=_sections(),
         duration_ms=60_000,
         grab=lambda at_ms, reason="": grabbed.append((at_ms, reason)) or f"画面文字@{at_ms}",
+        grab_many=grab_many,
         max_frames=max_frames,
         min_gap_ms=8000,
         max_steps=6,
@@ -73,6 +74,27 @@ def test_agent_grab_then_final_json():
     assert "第0段讲了一个知识点" in client.seen[1][-1]["content"]
     # 画面文字回到了模型手里
     assert "画面文字@25000" in client.seen[2][-1]["content"]
+
+
+def test_agent_can_grab_multiple_frames_in_one_batch():
+    captured: list[tuple[int, str]] = []
+    client = ScriptedClient([
+        {"content": "", "tool_calls": [_call("grab_frames", {"items": [
+            {"at_ms": 25_000, "reason": "公式一"},
+            {"at_ms": 45_000, "reason": "公式二"},
+        ]})]},
+        {"content": json.dumps({"frames": [{"at_ms": 25_000}, {"at_ms": 45_000}], "skipped": ""})},
+    ])
+
+    out = _plan(
+        client, captured,
+        grab_many=lambda items: [f"批量文字@{at}" for at, _ in items],
+    )
+
+    assert [r.at_ms for r in out] == [25_000, 45_000]
+    assert captured == []
+    assert "批量文字@25000" in client.seen[-1][-1]["content"]
+    assert "批量文字@45000" in client.seen[-1][-1]["content"]
 
 
 def test_agent_drops_frames_it_did_not_choose():

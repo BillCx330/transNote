@@ -65,6 +65,7 @@ def summarize(
     force_extractive: bool = False,
     visual: str = "",
     grab=None,
+    grab_many=None,
     visual_getter: Callable[[], str] | None = None,
     plan: NotePlan | None = None,
 ) -> NoteSummary:
@@ -113,6 +114,7 @@ def summarize(
             sections=sections,
             visual=visual,
             grab=grab,
+            grab_many=grab_many,
             write_tools=cfg.llm.write_tools,
             emoji=cfg.render.emoji_headings,
             course_profile=profile_label,

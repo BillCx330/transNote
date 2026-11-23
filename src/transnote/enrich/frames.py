@@ -105,6 +105,8 @@ FRAME_AGENT_SYSTEM = """你是课程视频的编辑助手，负责判断"哪些�
 
 每取一帧都要花钱和时间，上限 {max_frames} 帧。判断标准是"这帧能补上文字里缺的信息"，
 不是"这帧可能有内容"。范围没读全就先读，别猜时间点。
+读完转写后，先列出所有需要确认的时间点，能用 grab_frames 一次取完就用它（会并发处理）；
+批量结果仍不够时，再用 grab_frame 单独补。不要一帧一帧连续等。
 
 转写里带？的句子置信度低，文字很可能听错了，优先确认这些地方的画面。
 结束（不再取帧）时，只输出一个 JSON，不要写别的：
@@ -166,6 +168,7 @@ def agent_frame_plan(
     sections: list[Section],
     duration_ms: int,
     grab: Callable[..., str],
+    grab_many: Callable[[list[tuple[int, str]]], list[str]] | None = None,
     max_frames: int = 6,
     min_gap_ms: int = 2500,
     max_steps: int = 8,
@@ -212,6 +215,60 @@ def agent_frame_plan(
         order.append(bucket)
         return caption or "（画面没有可读信息）"
 
+    def _grab_many(items) -> str:
+        """批量取帧：一次工具调用里并发处理多帧。"""
+        if not isinstance(items, list) or not items:
+            return "ERROR: items 必须是非空数组"
+        cleaned: list[tuple[int, str]] = []
+        parts: list[str] = []
+        for item in items[:8]:
+            try:
+                at = max(0, min(int(item.get("at_ms")), max(0, duration_ms - 500)))
+                reason = str(item.get("reason") or "")
+            except (TypeError, ValueError, AttributeError):
+                parts.append("ERROR: 有一项缺少合法的 at_ms")
+                continue
+            bucket = at // gap
+            if bucket in grabbed:
+                parts.append(
+                    f"[{_ts(at)}] 这一带已经取过（{_ts(grabbed[bucket][0])}），跳过。"
+                )
+                continue
+            if len(grabbed) + len(cleaned) >= max_frames:
+                parts.append(f"ERROR: 已达取帧上限 {max_frames}，其余帧不再取。")
+                break
+            cleaned.append((at, reason))
+        if not cleaned:
+            return "\n".join(parts) or "没有可取的帧"
+
+        if grab_many is not None:
+            captions = grab_many(cleaned)
+        else:
+            captions = [_grab(at, reason) for at, reason in cleaned]
+
+        for (at, reason), caption in zip(cleaned, captions):
+            caption = str(caption or "")
+            if caption.startswith(
+                ("这一带已经取过", "这一批里", "已达截图上限", "ERROR:")
+            ):
+                parts.append(f"[{_ts(at)}] {caption}")
+                continue
+            duplicate_at = None
+            for _bucket, (other_at, other_cap, _r) in grabbed.items():
+                if _caption_same(caption, other_cap):
+                    duplicate_at = other_at
+                    break
+            if duplicate_at is not None:
+                parts.append(
+                    f"[{_ts(at)}] 这一帧和 {_ts(duplicate_at)} 那帧画面内容相同，未计入。"
+                )
+                continue
+            bucket = at // gap
+            grabbed[bucket] = (at, caption, reason)
+            order.append(bucket)
+            parts.append(f"[{_ts(at)}] {caption}")
+        return "\n\n".join(parts)
+
     tools = [
         Tool(
             name="read_transcript",
@@ -239,12 +296,42 @@ def agent_frame_plan(
             handler=_grab,
         ),
     ]
+    if grab_many is not None:
+        tools.append(
+            Tool(
+                name="grab_frames",
+                description=(
+                    "一次取多帧（会并发处理）。已经确定多个需要看的时间点时用这个，"
+                    "比连续调用 grab_frame 快。一次最多 8 帧。"
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "items": {
+                            "type": "array",
+                            "minItems": 2,
+                            "maxItems": 8,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "at_ms": {"type": "integer", "description": "毫秒时间戳"},
+                                    "reason": {"type": "string", "description": "为什么需要看这一帧"},
+                                },
+                                "required": ["at_ms"],
+                            },
+                        }
+                    },
+                    "required": ["items"],
+                },
+                handler=_grab_many,
+            )
+        )
 
     user = (
         f"课程：{course}\n本讲：{episode}\n时长：{_ts(duration_ms)}\n\n"
         f"章节大纲：\n{_section_outline(sections)}\n\n"
-        "先用 read_transcript 读转写（可以按时间段读），需要确认画面时调用 grab_frame，"
-        "最后按约定的 JSON 收尾。"
+        "先用 read_transcript 读转写（可以按时间段读），需要确认画面时调用 grab_frame；"
+        "如果一次确定多个位置，用 grab_frames 批量取（会并发），最后按约定的 JSON 收尾。"
     )
     try:
         result = run_agent(

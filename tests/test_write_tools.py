@@ -69,6 +69,30 @@ def test_writer_can_grab_a_frame_midway():
     assert "画面：pandas 示例" in client.seen[1][-1]["content"]
 
 
+def test_writer_can_batch_grab_frames():
+    grabbed: list[tuple[int, str]] = []
+    client = AgentFake([
+        {"content": "", "tool_calls": [_call("grab_frames", {"items": [
+            {"at_ms": 25_000, "reason": "公式一"},
+            {"at_ms": 45_000, "reason": "公式二"},
+        ]})]},
+        {"content": "## 1. 代码解释器\n\n两处画面都看过了。\n"},
+    ])
+    tools = WriteTools(
+        grab_many=lambda items, include_image=False: [
+            grabbed.append((at, reason)) or f"画面@{at}" for at, reason in items
+        ],
+        inline_frames=False,
+    )
+
+    md = write_note(client, "c", "e", PLAN, _segs(), tools=tools)
+
+    assert "两处画面都看过了" in md
+    assert grabbed == [(25_000, "公式一"), (45_000, "公式二")]
+    assert "画面@25000" in client.seen[1][-1]["content"]
+    assert "画面@45000" in client.seen[1][-1]["content"]
+
+
 def test_writer_can_embed_a_grabbed_frame_inline():
     grabbed: list[tuple[int, str, bool]] = []
 

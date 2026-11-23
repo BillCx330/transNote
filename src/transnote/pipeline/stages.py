@@ -10,6 +10,7 @@ import inspect
 import json
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -767,6 +768,9 @@ def stage_summarize(ctx: Ctx) -> None:
             force_extractive=ctx.force_extractive,
             visual=visual,
             grab=grab,
+            grab_many=(
+                getattr(grabber, "capture_many", None) if grabber is not None else None
+            ),
             visual_getter=(
                 lambda: _visual_brief(grabber.frames if grabber else prev_frames)
             ),
@@ -908,9 +912,14 @@ class FrameGrabber:
         self.ctx = ctx
         self.frames: list[dict] = [dict(x) for x in (existing or [])]
         self._streams = None
+        self._lock = threading.Lock()
+        self._log_lock = threading.Lock()
+        self._vision_seq = 0
         # 测试里常用 SimpleNamespace，未必带 id；退到 idx 即可，session 只要求稳定。
         course_key = getattr(ctx.course, "id", "course")
         episode_key = getattr(ctx.episode, "id", None) or getattr(ctx.episode, "idx", "ep")
+        self._course_key = course_key
+        self._episode_key = episode_key
         self._client = build_client(
             ctx.cfg.llm, session_id=f"transnote-{course_key}-{episode_key}"
         )
@@ -925,6 +934,11 @@ class FrameGrabber:
         if self._client is not None:
             self._client.close()
 
+    def _say(self, msg: str) -> None:
+        # 并发视觉调用会同时写日志：加锁避免两行日志互相插进对方。
+        with self._log_lock:
+            self.ctx.log(msg)
+
     def ensure_streams(self):
         if self._streams is None:
             url = page_url(self.ctx.course, self.ctx.episode.idx)
@@ -938,6 +952,92 @@ class FrameGrabber:
                 return f
         return None
 
+    def _sections(self) -> list[Section]:
+        sections_data = self.ctx.store.read_json(
+            self.ctx.course.id, self.ctx.episode.idx, FILE_OF_STAGE["segment"]
+        ) or {}
+        return [Section.from_dict(s) for s in sections_data.get("sections", [])]
+
+    def _vision_text(
+        self, out: Path, at_ms: int, sec: Section | None, reason: str,
+        *, client=None,
+    ) -> tuple[str, float]:
+        """调视觉模型读一张图；并发时每次用独立 client，避免看门狗互杀。
+
+        返回 (画面文字, 耗时秒)。失败只记日志，不抛给调用方。
+        """
+        cfg = self.ctx.cfg
+        if not cfg.llm.vision_model:
+            return "", 0.0
+        owned = False
+        if client is None:
+            with self._lock:
+                self._vision_seq += 1
+                seq = self._vision_seq
+            client = build_client(
+                cfg.llm,
+                session_id=(
+                    f"transnote-{self._course_key}-{self._episode_key}-vision-{seq}"
+                ),
+            )
+            owned = True
+        if client is None:
+            return "", 0.0
+        started = time.monotonic()
+        text = ""
+        try:
+            raw = client.chat_vision(
+                VISION_SYSTEM,
+                VISION_PROMPT.format(
+                    ts=ms_to_ts(at_ms),
+                    section=sec.title if sec else "（无章节）",
+                    cue=reason or "模型判断需要看画面",
+                ),
+                [out],
+                max_tokens=cfg.frames.vision_max_tokens,
+                model=cfg.llm.vision_model,
+            ).strip()
+            # "这帧没有可读信息"不存进 frames.json：正文摘要和渲染都会
+            # 把它当噪声跳过，存空串让两边判据一致。
+            if raw and not _no_visual_info(raw):
+                text = raw
+        except Exception as e:
+            self._say(
+                f"  画面转文字失败（{type(e).__name__}: {str(e)[:100]}），只保留图片"
+            )
+        finally:
+            if owned and client is not None:
+                client.close()
+        return text, time.monotonic() - started
+
+    def _append(
+        self, at_ms: int, reason: str, sec: Section | None, out: Path,
+        text: str, grab_s: float, vision_s: float, *, include_image: bool,
+    ) -> str:
+        with self._lock:
+            self.frames.append(
+                {
+                    "at_ms": at_ms,
+                    "section_idx": sec.idx if sec else 0,
+                    "section_title": sec.title if sec else "",
+                    "cue": reason or "模型判断需要看画面",
+                    "reason": reason,
+                    "image": self.ctx.store.rel(out),
+                    "text": text,
+                }
+            )
+            count = len(self.frames)
+        self._say(
+            f"  取帧 {count}：{ms_to_ts(at_ms)}"
+            f"（抓图 {grab_s:.0f}s + 转文字 {vision_s:.0f}s；{reason or '—'}）"
+        )
+        body = text or "（画面里没有可读信息）"
+        if include_image:
+            # 写作阶段把这一行原样放进相关段落；render_note 会跳过已在正文
+            # 引用的帧，避免“正文一张 + 文末画面摘录又一张”的重复。
+            body += f"\n\n![画面 {ms_to_ts(at_ms)}](frames/{out.name})"
+        return body
+
     def capture(self, at_ms: int, reason: str = "", *, include_image: bool = False) -> str:
         """取帧。时间带内已有帧时抛 FrameSkipped（不是错误，是"不用重复取"）。
 
@@ -946,10 +1046,11 @@ class FrameGrabber:
         """
         at_ms = max(0, int(at_ms))
         cfg = self.ctx.cfg
-        # 上限是"这一集总共几张"，写作阶段补取也算数——否则界面填的 2 帧会被突破
-        if len(self.frames) >= cfg.frames.max_per_episode:
-            raise FrameSkipped(f"已达截图上限 {cfg.frames.max_per_episode} 帧，不再取。")
-        hit = self._duplicate(at_ms)
+        with self._lock:
+            # 上限是"这一集总共几张"，写作阶段补取也算数——否则界面填的 2 帧会被突破
+            if len(self.frames) >= cfg.frames.max_per_episode:
+                raise FrameSkipped(f"已达截图上限 {cfg.frames.max_per_episode} 帧，不再取。")
+            hit = self._duplicate(at_ms)
         if hit is not None:
             raise FrameSkipped(
                 f"这一带已经取过（{ms_to_ts(int(hit['at_ms']))}）：{(hit.get('text') or '')[:300]}"
@@ -969,60 +1070,92 @@ class FrameGrabber:
             proxy=cfg.source.proxy, timeout_s=60,
         )
         grab_s = time.monotonic() - grab_started
-        sections_data = self.ctx.store.read_json(
-            self.ctx.course.id, self.ctx.episode.idx, FILE_OF_STAGE["segment"]
-        ) or {}
-        sections = [Section.from_dict(s) for s in sections_data.get("sections", [])]
-        sec = section_at(sections, at_ms)
+        sec = section_at(self._sections(), at_ms)
+        text, vision_s = self._vision_text(out, at_ms, sec, reason, client=self._client)
+        return self._append(
+            at_ms, reason, sec, out, text, grab_s, vision_s,
+            include_image=include_image,
+        )
 
-        text = ""
-        vision_s = 0.0
-        if self._client is not None and cfg.llm.vision_model:
-            vision_started = time.monotonic()
-            try:
-                raw = self._client.chat_vision(
-                    VISION_SYSTEM,
-                    VISION_PROMPT.format(
-                        ts=ms_to_ts(at_ms),
-                        section=sec.title if sec else "（无章节）",
-                        cue=reason or "模型判断需要看画面",
-                    ),
-                    [out],
-                    max_tokens=cfg.frames.vision_max_tokens,
-                    model=cfg.llm.vision_model,
-                ).strip()
-                # "这帧没有可读信息"不存进 frames.json：正文摘要和渲染都会
-                # 把它当噪声跳过，存空串让两边判据一致。
-                if raw and not _no_visual_info(raw):
-                    text = raw
-            except Exception as e:
-                self.ctx.log(
-                    f"  画面转文字失败（{type(e).__name__}: {str(e)[:100]}），只保留图片"
+    def capture_many(
+        self, items: list[tuple[int, str]], *, include_image: bool = False
+    ) -> list[str]:
+        """批量取帧：截图串行，视觉转文字并发。
+
+        返回与 items 等长的结果列表；重复/超限的项返回提示文字，不抛异常，
+        方便模型在一次工具调用里看到哪几帧没取。
+        """
+        cfg = self.ctx.cfg
+        results = [""] * len(items)
+        jobs: list[tuple[int, int, str, Path, Section | None]] = []
+        reserved: set[int] = set()
+        gap = max(2000, int(cfg.frames.min_gap_ms))
+        with self._lock:
+            for i, (at_ms, reason) in enumerate(items):
+                at_ms = max(0, int(at_ms))
+                if len(self.frames) + len(jobs) >= cfg.frames.max_per_episode:
+                    results[i] = f"已达截图上限 {cfg.frames.max_per_episode} 帧，不再取。"
+                    continue
+                bucket = at_ms // gap
+                if bucket in reserved:
+                    results[i] = f"这一批里 {ms_to_ts(at_ms)} 附近已经取过，跳过。"
+                    continue
+                hit = self._duplicate(at_ms)
+                if hit is not None:
+                    results[i] = (
+                        f"这一带已经取过（{ms_to_ts(int(hit['at_ms']))}）："
+                        f"{(hit.get('text') or '')[:300]}"
+                    )
+                    continue
+                reserved.add(bucket)
+                jobs.append(
+                    (i, at_ms, reason, self._dir / f"frame_{at_ms:09d}.jpg", None)
                 )
-            finally:
-                vision_s = time.monotonic() - vision_started
+        if not jobs:
+            return results
 
-        self.frames.append(
-            {
-                "at_ms": at_ms,
-                "section_idx": sec.idx if sec else 0,
-                "section_title": sec.title if sec else "",
-                "cue": reason or "模型判断需要看画面",
-                "reason": reason,
-                "image": self.ctx.store.rel(out),
-                "text": text,
-            }
-        )
-        self.ctx.log(
-            f"  取帧 {len(self.frames)}：{ms_to_ts(at_ms)}"
-            f"（抓图 {grab_s:.0f}s + 转文字 {vision_s:.0f}s；{reason or '—'}）"
-        )
-        body = text or "（画面里没有可读信息）"
-        if include_image:
-            # 写作阶段把这一行原样放进相关段落；render_note 会跳过已在正文
-            # 引用的帧，避免“正文一张 + 文末画面摘录又一张”的重复。
-            body += f"\n\n![画面 {ms_to_ts(at_ms)}](frames/{out.name})"
-        return body
+        streams = self.ensure_streams()
+        if not streams.video_url:
+            raise TransNoteError(ErrorCode.SOURCE_ERROR, "没有可用的视频流")
+        sections = self._sections()
+        jobs = [
+            (i, at, reason, out, section_at(sections, at))
+            for i, at, reason, out, _sec in jobs
+        ]
+        workers = max(1, min(int(cfg.frames.vision_concurrency), len(jobs)))
+        if len(jobs) > 1:
+            self._say(f"  画面转文字并发 {workers} 路")
+        executor = ThreadPoolExecutor(max_workers=workers)
+        pending: list[tuple[int, int, str, Path, Section | None, float, object]] = []
+        try:
+            for i, at, reason, out, sec in jobs:
+                started = time.monotonic()
+                try:
+                    grab_frame(
+                        streams.video_url, at, out,
+                        width=cfg.frames.width, quality=cfg.frames.jpeg_quality,
+                        proxy=cfg.source.proxy, timeout_s=60,
+                    )
+                except Exception as e:
+                    results[i] = f"ERROR: 取帧失败（{type(e).__name__}: {e}）"
+                    self._say(
+                        f"  取帧 {ms_to_ts(at)} 失败（{type(e).__name__}），跳过"
+                    )
+                    continue
+                grab_s = time.monotonic() - started
+                future = executor.submit(
+                    self._vision_text, out, at, sec, reason, client=None
+                )
+                pending.append((i, at, reason, out, sec, grab_s, future))
+            for i, at, reason, out, sec, grab_s, future in pending:
+                text, vision_s = future.result()
+                results[i] = self._append(
+                    at, reason, sec, out, text, grab_s, vision_s,
+                    include_image=include_image,
+                )
+        finally:
+            executor.shutdown(wait=True)
+        return results
 
 
 VISION_SYSTEM = (
@@ -1075,6 +1208,7 @@ def stage_frames(ctx: Ctx) -> None:
                     sections=sections,
                     duration_ms=duration_ms,
                     grab=grabber.capture,
+                    grab_many=grabber.capture_many,
                     max_frames=cfg.frames.max_per_episode,
                     min_gap_ms=cfg.frames.min_gap_ms,
                     max_steps=cfg.frames.agent_max_steps,
