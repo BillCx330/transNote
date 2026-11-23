@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261122-rc76';
-import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261122-rc76';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261122-rc76';
+import { api } from '../api.js?v=20261122-rc77';
+import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261122-rc77';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261122-rc77';
 
 function fmtBytes(n) {
   const value = Number(n || 0);
@@ -205,6 +205,7 @@ export default async function settings({ query }) {
     return `<div class="card settings-card"><div class="card-head"><h3>处理默认值</h3><div class="right">${badge}</div></div><div class="card-body">
       <div class="hint" style="margin-bottom:14px">这些是全局默认；新建任务里的显式选项会覆盖本次任务。保存写入 <code>data/web_settings.yaml</code>，不改动 config.yaml 的注释和排版。</div>
       <div class="form-grid">
+        <label class="field"><span>默认供应商</span><select class="select" id="proc-llm-preset">${(cfg.llm_presets || []).map((x) => `<option value="${esc(x.preset)}" ${x.preset === p.llm_preset ? 'selected' : ''}>${esc(x.label || x.preset)}${x.configured ? '' : '（未配置 Key）'}</option>`).join('')}</select></label>
         <label class="field"><span>按需截图</span><label class="check-control"><input type="checkbox" id="proc-frames" ${ck(p.frames_enabled)}><span>允许模型自己决定看画面</span></label></label>
         <label class="field"><span>截图上限</span><input class="input" id="proc-frames-max" type="number" min="1" max="60" value="${esc(p.frames_max ?? 30)}"><span class="hint">长课建议 30–60</span></label>
         <label class="field"><span>取帧轮数</span><input class="input" id="proc-frames-steps" type="number" min="1" max="24" value="${esc(p.frames_steps ?? 16)}"></label>
@@ -405,6 +406,7 @@ export default async function settings({ query }) {
       if (save) save.disabled = true;
       try {
         const payload = {
+          llm_preset: page.querySelector('#proc-llm-preset')?.value || null,
           frames_enabled: page.querySelector('#proc-frames').checked,
           frames_max: num('#proc-frames-max', 1, 60, '截图上限'),
           frames_steps: num('#proc-frames-steps', 1, 24, '取帧轮数'),

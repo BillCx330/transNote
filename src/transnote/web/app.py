@@ -766,6 +766,7 @@ def _processing_payload(cfg: Config) -> dict:
     path = _web_settings_path(cfg)
     return {
         "overridden": path.is_file(),
+        "llm_preset": cfg.llm.active_preset or "",
         "frames_enabled": cfg.frames.enabled,
         "frames_max": cfg.frames.max_per_episode,
         "frames_steps": cfg.frames.agent_max_steps,
@@ -804,6 +805,7 @@ class ProcessingReq(BaseModel):
     keep_audio: bool | None = None
     glossary_mode: Literal["off", "title", "subtitle", "title+subtitle"] | None = None
     rate_min_interval_ms: int | None = Field(None, ge=0, le=10000)
+    llm_preset: str | None = None
 
 
 _PROCESSING_MAP: dict[str, tuple[str, str]] = {
@@ -824,6 +826,7 @@ _PROCESSING_MAP: dict[str, tuple[str, str]] = {
     "keep_audio": ("asr", "keep_audio"),
     "glossary_mode": ("asr", "glossary_mode"),
     "rate_min_interval_ms": ("source", "rate_limit"),
+    "llm_preset": ("llm", "active_preset"),
 }
 
 
