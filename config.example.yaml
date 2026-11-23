@@ -116,4 +116,4 @@ frames:
 # 作者补充/纠正不要求出现在原文，不会被当作“编造”。
 factcheck:
   enabled: true
-  max_claims: 40
+  max_claims: 60

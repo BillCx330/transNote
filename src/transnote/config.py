@@ -234,7 +234,7 @@ class FactcheckConfig(_Section):
     """
 
     enabled: bool = False
-    max_claims: int = Field(default=40, ge=1, le=120)
+    max_claims: int = Field(default=60, ge=1, le=120)
 
 
 class Config(_Section):

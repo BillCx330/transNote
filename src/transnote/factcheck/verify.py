@@ -280,7 +280,7 @@ def verify_claims(
     index: SourceIndex,
     *,
     note: str = "",
-    max_claims: int = 40,
+    max_claims: int = 60,
     batch_size: int = 24,
 ) -> FactReport:
     """分批调用模型核对 claims，并过滤掉无法验证的阻塞项。

@@ -47,6 +47,14 @@ def test_empty_and_duplicate_headings_removed():
     assert any("空标题" in f for f in r.fixes)
 
 
+def test_heading_role_tags_are_removed():
+    r = sanitize("## 右移规则［规则］\n\n## 奇偶对比 ［对比］")
+    assert "［规则］" not in r.text
+    assert "［对比］" not in r.text
+    assert "## 1. 右移规则" in r.text
+    assert any("角色标记" in f for f in r.fixes)
+
+
 def test_headings_numbered():
     r = sanitize("## 矩阵定义\n\n## 矩阵运算")
     assert "## 1. 矩阵定义" in r.text

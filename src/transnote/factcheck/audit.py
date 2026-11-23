@@ -18,7 +18,7 @@ def audit_note(
     visual: str = "",
     course: str = "",
     episode: str = "",
-    max_claims: int = 40,
+    max_claims: int = 60,
 ) -> tuple[FactReport, str]:
     """返回 (fact report, 可能被定向修复后的笔记)。
 

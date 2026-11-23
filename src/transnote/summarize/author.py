@@ -1135,7 +1135,7 @@ def author_note(
     course_map: str = "",
     inline_frames: bool = True,
     factcheck: bool = False,
-    factcheck_max_claims: int = 40,
+    factcheck_max_claims: int = 60,
     visual_getter: Callable[[], str] | None = None,
     plan: NotePlan | None = None,
     log=None,

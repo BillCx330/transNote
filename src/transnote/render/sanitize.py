@@ -26,6 +26,8 @@ _TIMESTAMP_PAREN = re.compile(r"[（(]\d{1,3}:\d{2}(?::\d{2})?[）)]")
 FENCE_RE = re.compile(r"^(\s*)(`{3,})([A-Za-z0-9_+#.-]*)\s*$")
 _FENCE = FENCE_RE
 _HEADING = re.compile(r"^(#{1,6})(?:\s+(.*))?$")
+# 规划里的 role 是给写作/覆盖检查用的，不该出现在最终标题里。
+_ROLE_TAG = re.compile(r"\s*［(?:定义|规则|示例|对比|步骤|易错|练习|背景|延伸)］\s*$")
 # 编号只剥 `3. 标题` / `3、标题` / `3 标题`；`3.14` 是数学内容，不是编号。
 _H2_NUM_BODY = r"\d{1,3}(?:[.、](?=\s|$|[\u4e00-\u9fff])|\s+)"
 _HEADING_NUM = re.compile(r"^" + _H2_NUM_BODY)
@@ -282,6 +284,10 @@ def _clean_headings(md: str, fixes: list[str]) -> str:
             prev_h = title
             # 去掉模型自作主张加的编号，统一由 _number_headings 重排
             title = _HEADING_NUM.sub("", title).strip()
+            cleaned = _ROLE_TAG.sub("", title).strip()
+            if cleaned != title:
+                fixes.append("去掉标题里的角色标记")
+                title = cleaned
             ln = f"{level} {title}"
         out.append(ln)
     return _number_headings("\n".join(out))
