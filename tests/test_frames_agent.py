@@ -97,6 +97,32 @@ def test_agent_can_grab_multiple_frames_in_one_batch():
     assert "批量文字@45000" in client.seen[-1][-1]["content"]
 
 
+def test_agent_step_limit_keeps_grabbed_frames_without_json_error():
+    """达到回合上限是正常收尾，不该报成“JSON 解析失败”。"""
+    logs: list[str] = []
+    client = ScriptedClient([
+        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 25_000, "reason": "a"})]},
+        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 45_000, "reason": "b"})]},
+    ])
+    out = agent_frame_plan(
+        client,
+        course="线性代数",
+        episode="第一讲",
+        segments=_segments(),
+        sections=_sections(),
+        duration_ms=60_000,
+        grab=lambda at_ms, reason="": f"画面文字@{at_ms}",
+        max_frames=6,
+        min_gap_ms=8000,
+        max_steps=2,
+        log=logs.append,
+    )
+    assert [r.at_ms for r in out] == [25_000, 45_000]
+    joined = "\n".join(logs)
+    assert "轮数上限" in joined
+    assert "JSON 解析失败" not in joined
+
+
 def test_agent_drops_frames_it_did_not_choose():
     captured: list[tuple[int, str]] = []
     client = ScriptedClient([

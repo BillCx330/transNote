@@ -355,21 +355,31 @@ def agent_frame_plan(
         return None
 
     chosen: list[int] = []
-    try:
-        data = _json_block(result.text)
-        for item in data.get("frames") or []:
-            at = int(item.get("at_ms") or -1)
-            bucket = at // gap
-            if bucket in grabbed and bucket not in chosen:
-                chosen.append(bucket)
-    except (ValueError, TypeError, KeyError, AttributeError):
-        # 收尾 JSON 可能被截断/夹了说明文字。只要还能读到 at_ms，
-        # 就按模型已经选过的帧继续，不必退回“全部取过”。
-        for at in (int(x) for x in re.findall(r'"at_ms"\s*:\s*(\d+)', result.text)):
-            bucket = at // gap
-            if bucket in grabbed and bucket not in chosen:
-                chosen.append(bucket)
-        say("  收尾 JSON 不完整，按已识别的帧继续" if chosen else "  收尾 JSON 解析失败，按实际取过的帧处理")
+    hit_limit = result.stop != "final"
+    if not hit_limit and result.text:
+        try:
+            data = _json_block(result.text)
+            for item in data.get("frames") or []:
+                at = int(item.get("at_ms") or -1)
+                bucket = at // gap
+                if bucket in grabbed and bucket not in chosen:
+                    chosen.append(bucket)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            # 收尾 JSON 可能被截断/夹了说明文字。只要还能读到 at_ms，
+            # 就按模型已经选过的帧继续，不必退回“全部取过”。
+            for at in (int(x) for x in re.findall(r'"at_ms"\s*:\s*(\d+)', result.text)):
+                bucket = at // gap
+                if bucket in grabbed and bucket not in chosen:
+                    chosen.append(bucket)
+            if chosen:
+                say("  收尾 JSON 不完整，按已识别的帧继续")
+            else:
+                say(f"  收尾 JSON 不可用，保留实际取过的 {len(order)} 帧继续")
+    elif hit_limit:
+        why = {"max_steps": "轮数上限", "max_calls": "工具调用上限", "deadline": "时间上限"}.get(
+            result.stop, result.stop
+        )
+        say(f"  取帧达到{why}，保留实际取过的 {len(order)} 帧继续")
 
     # 模型取了帧但没在收尾里列出来：以"取过"为准（它当时认为需要看）
     if not chosen:

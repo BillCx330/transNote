@@ -104,7 +104,7 @@ llm:
 frames:
   enabled: true
   mode: agent              # agent：模型自己决定看哪帧；keywords：固定词表（词表模式已不推荐）
-  agent_max_steps: 12      # 工具循环上限；每轮一次模型调用
+  agent_max_steps: 16      # 工具循环上限；每轮一次模型调用
   vision_max_tokens: 5000
   vision_concurrency: 2       # 视觉转文字并发数（1–4）；截图仍串行
   max_per_episode: 20      # 同时是 agent 的取帧预算

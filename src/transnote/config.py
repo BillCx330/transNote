@@ -217,7 +217,7 @@ class FramesConfig(_Section):
     # 模型不支持 tool calling 或调用失败时，agent 会自动退回 keywords。
     mode: Literal["agent", "keywords"] = "agent"
     max_per_episode: int = Field(default=20, ge=1, le=60)  # 同时是 agent 的取帧预算
-    agent_max_steps: int = Field(default=12, ge=1, le=24)  # 循环轮数上限
+    agent_max_steps: int = Field(default=16, ge=1, le=24)  # 循环轮数上限
     vision_max_tokens: int = 5000  # 思考型模型会先烧推理 token，给小了正文为空
     # 视觉转文字的并发数。截图仍串行（ffmpeg/视频流），只并发慢的视觉请求；
     # 默认 2 路，接口限流严格时可降到 1。
