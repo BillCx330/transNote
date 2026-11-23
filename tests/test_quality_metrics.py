@@ -294,6 +294,16 @@ def test_only_render_breaking_format_issues_are_hard():
     assert any("代码围栏未闭合" in w for w in broken.hard_warnings)
 
 
+def test_hard_warnings_for_note_rechecks_with_current_rules():
+    from transnote.summarize.quality import hard_warnings_for_note
+
+    clean = "## 1. 模板\n\n`${YEAR}` 和 `$END$` 是模板占位符，不是公式。\n"
+    assert hard_warnings_for_note(clean, fallback=["旧的假告警"]) == []
+    assert hard_warnings_for_note("", fallback=["旧的假告警"]) == ["旧的假告警"]
+    broken = "## 1. 代码\n\n```python\nprint(1)\n"
+    assert any("代码围栏未闭合" in w for w in hard_warnings_for_note(broken))
+
+
 def test_plan_section_keeps_from_to_roundtrip():
     plan = NotePlan.from_dict(
         {

@@ -630,7 +630,7 @@ def quality(
     as_json: bool = typer.Option(False, "--json", help="输出 JSON（便于改版前后 diff）"),
     config: Path = typer.Option(None, "--config", "-c"),
 ) -> None:
-    """查看每一集的笔记质检指标（覆盖率/重复度/篇幅比/自评）。
+    """查看每一集的笔记质检指标（覆盖率/重复度/篇幅比/事实核查）。
 
     用途是**对比**：改了提示词或分段策略后，对同样的几集重跑，再跑一次这个命令，
     看覆盖率有没有升、重复度有没有降。指标来自 `summary.json` 的 `usage.quality`。
@@ -660,6 +660,16 @@ def quality(
         usage = data.get("usage") or {}
         q = usage.get("quality") or {}
         fc = usage.get("factcheck") or {}
+        hard_warnings = list(q.get("hard_warnings") or [])
+        draft = data.get("markdown")
+        if isinstance(draft, str) and draft.strip():
+            from .summarize.quality import hard_warnings_for_note
+
+            hard_warnings = hard_warnings_for_note(
+                draft,
+                content_type=str(data.get("content_type") or ""),
+                fallback=hard_warnings,
+            )
         items.append(
             {
                 "idx": int(m.group(1)),
@@ -675,7 +685,7 @@ def quality(
                 "factcheck_blocking": fc.get("blocking_count"),
                 "factcheck_advisory": fc.get("advisory_count"),
                 "warnings": q.get("warnings") or [],
-                "hard_warnings": q.get("hard_warnings") or [],
+                "hard_warnings": hard_warnings,
                 "missing_plan_sections": q.get("missing_plan_sections") or [],
             }
         )
@@ -710,7 +720,7 @@ def quality(
             "-" if cov is None else f"{cov * 100:.0f}%",
             "-" if dup is None else f"{dup * 100:.0f}%",
             "-" if blocking is None else str(blocking),
-            "；".join(it["warnings"][:2]),
+            "；".join(it["hard_warnings"][:2]),
         )
     console.print(t)
 

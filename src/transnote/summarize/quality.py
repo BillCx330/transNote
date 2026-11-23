@@ -566,3 +566,19 @@ def analyze(
         report.warn(issue)
 
     return report
+
+
+def hard_warnings_for_note(
+    markdown: str, *, content_type: str = "", fallback: list[str] | None = None
+) -> list[str]:
+    """按**当前**规则重算硬告警，供审计/CLI 展示旧笔记时使用。
+
+    质检规则会随版本变化；直接读 summary.json 里落盘的 hard_warnings 会让
+    旧笔记一直挂着已经修掉的假告警。重算失败时退回落盘值，不影响展示。
+    """
+    if not (markdown or "").strip():
+        return list(fallback or [])
+    try:
+        return list(analyze(markdown, content_type=content_type or "").hard_warnings)
+    except Exception:
+        return list(fallback or [])

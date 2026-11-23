@@ -1992,19 +1992,13 @@ def note_audit(course_id: str, idx: int) -> dict:
         quality = {}
     # 机械检查规则会随版本变化：展示时按当前规则重算硬告警，避免旧笔记
     # 一直挂着已经修掉的假告警（例如行内代码里的 ${VAR} 被当成公式）。
-    hard_warnings = list(quality.get("hard_warnings") or [])
-    draft_md = data.get("markdown")
-    if isinstance(draft_md, str) and draft_md.strip():
-        try:
-            from ..summarize.quality import analyze as analyze_quality
+    from ..summarize.quality import hard_warnings_for_note
 
-            hard_warnings = list(
-                analyze_quality(
-                    draft_md, content_type=str(data.get("content_type") or "")
-                ).hard_warnings
-            )
-        except Exception:
-            pass
+    hard_warnings = hard_warnings_for_note(
+        str(data.get("markdown") or ""),
+        content_type=str(data.get("content_type") or ""),
+        fallback=list(quality.get("hard_warnings") or []),
+    )
     review = usage.get("review")
     if not isinstance(review, dict):
         review = {}
