@@ -167,6 +167,8 @@ def test_new_task_frontend_covers_the_grab_contract():
 
     settings = (base / "settings.js").read_text(encoding="utf-8")
     assert "/api/tiers/custom" in settings
+    assert "/api/settings/processing" in settings
+    assert "doctor-run" in settings
     assert "tier-save" in settings
 
 

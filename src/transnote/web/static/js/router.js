@@ -1,4 +1,4 @@
-import { esc, safeHref } from './ui.js?v=20261122-rc75';
+import { esc, safeHref } from './ui.js?v=20261122-rc76';
 
 const routes = [];
 let current = null;

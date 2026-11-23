@@ -23,19 +23,20 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
 import base64
 import mimetypes
 
 import httpx
+import yaml
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from ..config import Config
+from ..config import Config, config_path, WEB_SETTINGS_FILE
 from ..errors import TransNoteError
 from ..pipeline.progress import stage_priors
 from ..pipeline.runner import STAGES, run_course, status as course_status
@@ -745,6 +746,145 @@ def meta() -> dict:
     }
 
 
+def _web_settings_path(cfg: Config) -> Path:
+    return Path(cfg.data_dir) / WEB_SETTINGS_FILE
+
+
+def _read_web_settings(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as e:
+        raise HTTPException(400, f"网页设置文件不是合法 YAML：{e}") from e
+    if not isinstance(data, dict):
+        raise HTTPException(400, "网页设置文件顶层必须是映射")
+    return data
+
+
+def _processing_payload(cfg: Config) -> dict:
+    path = _web_settings_path(cfg)
+    return {
+        "overridden": path.is_file(),
+        "frames_enabled": cfg.frames.enabled,
+        "frames_max": cfg.frames.max_per_episode,
+        "frames_steps": cfg.frames.agent_max_steps,
+        "vision_concurrency": cfg.frames.vision_concurrency,
+        "inline_frames": cfg.render.inline_frames,
+        "frame_appendix": cfg.render.frame_appendix,
+        "emoji_headings": cfg.render.emoji_headings,
+        "timestamps": cfg.render.timestamps,
+        "raw_subtitle": cfg.render.include_raw_subtitle,
+        "factcheck_enabled": cfg.factcheck.enabled,
+        "factcheck_max_claims": cfg.factcheck.max_claims,
+        "max_transcript_chars": cfg.llm.max_transcript_chars,
+        "write_tools": cfg.llm.write_tools,
+        "asr_device": cfg.asr.device,
+        "keep_audio": cfg.asr.keep_audio,
+        "glossary_mode": cfg.asr.glossary_mode,
+        "rate_min_interval_ms": cfg.source.rate_limit.min_interval_ms,
+    }
+
+
+class ProcessingReq(BaseModel):
+    frames_enabled: bool | None = None
+    frames_max: int | None = Field(None, ge=1, le=60)
+    frames_steps: int | None = Field(None, ge=1, le=24)
+    vision_concurrency: int | None = Field(None, ge=1, le=4)
+    inline_frames: bool | None = None
+    frame_appendix: bool | None = None
+    emoji_headings: bool | None = None
+    timestamps: bool | None = None
+    raw_subtitle: bool | None = None
+    factcheck_enabled: bool | None = None
+    factcheck_max_claims: int | None = Field(None, ge=1, le=120)
+    max_transcript_chars: int | None = Field(None, ge=4000, le=200000)
+    write_tools: bool | None = None
+    asr_device: Literal["auto", "cpu", "cuda"] | None = None
+    keep_audio: bool | None = None
+    glossary_mode: Literal["off", "title", "subtitle", "title+subtitle"] | None = None
+    rate_min_interval_ms: int | None = Field(None, ge=0, le=10000)
+
+
+_PROCESSING_MAP: dict[str, tuple[str, str]] = {
+    "frames_enabled": ("frames", "enabled"),
+    "frames_max": ("frames", "max_per_episode"),
+    "frames_steps": ("frames", "agent_max_steps"),
+    "vision_concurrency": ("frames", "vision_concurrency"),
+    "inline_frames": ("render", "inline_frames"),
+    "frame_appendix": ("render", "frame_appendix"),
+    "emoji_headings": ("render", "emoji_headings"),
+    "timestamps": ("render", "timestamps"),
+    "raw_subtitle": ("render", "include_raw_subtitle"),
+    "factcheck_enabled": ("factcheck", "enabled"),
+    "factcheck_max_claims": ("factcheck", "max_claims"),
+    "max_transcript_chars": ("llm", "max_transcript_chars"),
+    "write_tools": ("llm", "write_tools"),
+    "asr_device": ("asr", "device"),
+    "keep_audio": ("asr", "keep_audio"),
+    "glossary_mode": ("asr", "glossary_mode"),
+    "rate_min_interval_ms": ("source", "rate_limit"),
+}
+
+
+@app.get("/api/settings/processing")
+def get_processing() -> dict:
+    return {"ok": True, "processing": _processing_payload(_cfg())}
+
+
+@app.post("/api/settings/processing")
+def save_processing(req: ProcessingReq) -> dict:
+    cfg = _cfg()
+    path = _web_settings_path(cfg)
+    data = _read_web_settings(path)
+    values = req.model_dump(exclude_none=True)
+    for field, (section, key) in _PROCESSING_MAP.items():
+        if field not in values:
+            continue
+        value = values[field]
+        block = data.setdefault(section, {})
+        if not isinstance(block, dict):
+            block = {}
+            data[section] = block
+        if field == "rate_min_interval_ms":
+            rl = block.setdefault("rate_limit", {})
+            if not isinstance(rl, dict):
+                rl = {}
+                block["rate_limit"] = rl
+            rl["min_interval_ms"] = value
+        else:
+            block[key] = value
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    backup = path.read_bytes() if path.is_file() else None
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    tmp.replace(path)
+    try:
+        fresh = Config.load(config_path())
+        _ = fresh.quality_spec
+    except Exception as e:
+        if backup is not None:
+            path.write_bytes(backup)
+        else:
+            path.unlink(missing_ok=True)
+        raise HTTPException(400, f"设置未保存：{e}") from e
+    with _cfg_lock:
+        _cfg_cache["key"] = None
+        _cfg_cache["cfg"] = None
+    return {"ok": True, "processing": _processing_payload(fresh)}
+
+
+@app.delete("/api/settings/processing")
+def reset_processing() -> dict:
+    path = _web_settings_path(_cfg())
+    path.unlink(missing_ok=True)
+    with _cfg_lock:
+        _cfg_cache["key"] = None
+        _cfg_cache["cfg"] = None
+    return {"ok": True, "processing": _processing_payload(_cfg())}
+
+
 @app.get("/api/settings")
 def get_settings() -> dict:
     cfg = _cfg()
@@ -754,6 +894,7 @@ def get_settings() -> dict:
         "llm_presets": [
             llm_status(cfg, name) for name in cfg.llm.presets
         ],
+        "processing": _processing_payload(cfg),
         "paths": {
             "data_dir": str(cfg.data_dir),
             "export_dir": str(cfg.render.export_dir) if cfg.render.export_dir else None,
@@ -2210,6 +2351,79 @@ def list_models(preset: str | None = None) -> dict:
         "preset": getattr(cfg.llm, "active_preset", "") or "",
         "base_url": cfg.llm.base_url,
     }
+
+
+def _doctor_checks(cfg: Config) -> list[dict]:
+    checks: list[dict] = []
+
+    def add(name: str, status: str, detail: str) -> None:
+        checks.append({"name": name, "status": status, "detail": detail})
+
+    add("Python", "ok", sys.version.split()[0])
+    try:
+        from ..source.media import find_ffmpeg
+
+        add("ffmpeg", "ok", find_ffmpeg())
+    except TransNoteError as e:
+        add("ffmpeg", "fail", e.hint or e.message)
+    try:
+        import yt_dlp
+
+        add("yt-dlp", "ok", yt_dlp.version.__version__)
+    except ImportError:
+        add("yt-dlp", "fail", "未安装：pip install yt-dlp")
+    cookie = cfg.source.cookie.file
+    if cfg.source.cookie.mode == "none":
+        add("Cookie", "warn", "已配置为不使用 Cookie，多数视频拿不到字幕")
+    elif not cookie.is_file():
+        add("Cookie", "warn", f"未配置：{cookie}")
+    else:
+        from ..source.bili_api import parse_netscape_cookies
+
+        values = parse_netscape_cookies(cookie)
+        add(
+            "Cookie",
+            "ok" if "SESSDATA" in values else "warn",
+            f"{len(values)} 项" + ("" if "SESSDATA" in values else "，但没有 SESSDATA"),
+        )
+    if not cfg.llm.enabled:
+        add("大模型", "warn", "已关闭，将使用抽取式摘要")
+    elif cfg.llm.api_key:
+        key = cfg.llm.api_key
+        masked = f"{key[:5]}…{key[-4:]}" if len(key) > 12 else "已配置"
+        add("大模型", "ok", f"{cfg.llm.active_preset or '扁平配置'} · {cfg.llm.model}（{masked}）")
+    else:
+        add("大模型", "warn", "没有 API Key，将使用抽取式摘要")
+    try:
+        import faster_whisper
+
+        add("转写引擎", "ok", f"faster-whisper {faster_whisper.__version__}")
+    except ImportError:
+        add("转写引擎", "warn", "未安装：pip install -e '.[asr-whisper]'")
+    try:
+        from ..asr.faster_whisper import cuda_status
+
+        gpu_ok, gpu_msg = cuda_status()
+        add("GPU", "ok" if gpu_ok else "warn", gpu_msg)
+    except Exception as e:
+        add("GPU", "warn", f"{type(e).__name__}: {e}"[:160])
+    try:
+        cfg.data_dir.mkdir(parents=True, exist_ok=True)
+        probe = cfg.data_dir / ".web_write_test"
+        probe.write_text("1", encoding="utf-8")
+        probe.unlink()
+        add("数据目录", "ok", str(cfg.data_dir))
+    except OSError as e:
+        add("数据目录", "fail", str(e))
+    spec = cfg.quality_spec
+    add("质量档位", "ok", f"{spec.label} · ASR {spec.asr_model}")
+    return checks
+
+
+@app.get("/api/doctor")
+def doctor() -> dict:
+    checks = _doctor_checks(_cfg())
+    return {"ok": not any(c["status"] == "fail" for c in checks), "checks": checks}
 
 
 @app.get("/api/health")

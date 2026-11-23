@@ -84,6 +84,30 @@ def test_frame_limits_are_bounded(tmp_path: Path) -> None:
     assert cfg.frames.vision_concurrency == 2
 
 
+def test_web_settings_override_config_without_touching_yaml(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    cfg_path = _write(
+        tmp_path,
+        f"""
+app: {{data_dir: "{data.as_posix()}"}}
+frames: {{max_per_episode: 20, vision_concurrency: 1}}
+factcheck: {{max_claims: 40}}
+""",
+    )
+    (data / "web_settings.yaml").write_text(
+        "frames: {max_per_episode: 45, vision_concurrency: 3}\n"
+        "factcheck: {max_claims: 80}\n",
+        encoding="utf-8",
+    )
+    cfg = Config.load(cfg_path)
+    assert cfg.frames.max_per_episode == 45
+    assert cfg.frames.vision_concurrency == 3
+    assert cfg.factcheck.max_claims == 80
+    # 原始 config.yaml 不被改写
+    assert "max_per_episode: 20" in cfg_path.read_text(encoding="utf-8")
+
+
 def test_llm_preset_switches_flat_fields_and_expands_paths(tmp_path: Path) -> None:
     p = _write(
         tmp_path,

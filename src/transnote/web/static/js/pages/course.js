@@ -1,6 +1,6 @@
-import { api, qs } from '../api.js?v=20261122-rc75';
-import { esc, safeHref, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, thumb, openDeleteScope } from '../ui.js?v=20261122-rc75';
-import { navigate } from '../router.js?v=20261122-rc75';
+import { api, qs } from '../api.js?v=20261122-rc76';
+import { esc, safeHref, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, thumb, openDeleteScope } from '../ui.js?v=20261122-rc76';
+import { navigate } from '../router.js?v=20261122-rc76';
 
 async function openEpisodeDelete(course, ep, onDone) {
   const scope = await openDeleteScope({

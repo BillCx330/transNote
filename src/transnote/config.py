@@ -28,6 +28,43 @@ _LEGACY_KEYS: dict[str, tuple[str, ...]] = {
     "frames": ("max_per_course", "triggers"),
 }
 
+WEB_SETTINGS_FILE = "web_settings.yaml"
+
+
+def _deep_merge(base: dict, extra: dict) -> dict:
+    out = dict(base)
+    for key, value in extra.items():
+        current = out.get(key)
+        if isinstance(current, dict) and isinstance(value, dict):
+            out[key] = _deep_merge(current, value)
+        else:
+            out[key] = value
+    return out
+
+
+def _apply_web_settings(raw: dict, cfg_path: Path) -> dict:
+    """把网页保存的全局设置叠加到 config.yaml 上。
+
+    单独存 `data/web_settings.yaml`，不改 config.yaml 的注释和排版；
+    CLI 和网页都走同一个 Config.load，所以保存后两边行为一致。
+    """
+    app = raw.get("app") if isinstance(raw.get("app"), dict) else {}
+    data_dir = Path(str(app.get("data_dir") or "data"))
+    if not data_dir.is_absolute():
+        data_dir = cfg_path.parent / data_dir
+    path = data_dir / WEB_SETTINGS_FILE
+    if not path.is_file():
+        return raw
+    try:
+        extra = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as e:
+        raise ValueError(f"{path} 不是合法 YAML：{e}") from e
+    if not isinstance(extra, dict):
+        raise ValueError(f"{path} 顶层必须是映射（dict）")
+    # 不允许网页改写数据目录：否则覆盖文件自己的位置都会变。
+    extra.pop("app", None)
+    return _deep_merge(raw, extra)
+
 
 class _Section(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -271,6 +308,7 @@ class Config(_Section):
         if isinstance(rate_limit, dict):
             rate_limit.pop("max_concurrency", None)
 
+        raw = _apply_web_settings(raw, cfg_path)
         cfg = cls(**raw, base_dir=cfg_path.parent.resolve())
         cfg = cfg.with_llm_preset(cfg.llm.active_preset)
         cfg = cfg.with_absolute_paths()

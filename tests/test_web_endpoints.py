@@ -122,6 +122,65 @@ def test_meta_reports_asr_environment(tmp_path, monkeypatch):
     assert payload["defaults"]["vision_concurrency"] == cfg.frames.vision_concurrency
 
 
+def test_processing_settings_save_and_reset(tmp_path, monkeypatch):
+    """网页全局默认值写到 data/web_settings.yaml，并可通过 DELETE 恢复。"""
+    import transnote.web.app as web_app
+
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        f'app: {{data_dir: "{tmp_path.as_posix()}"}}\n'
+        "frames: {max_per_episode: 20}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(web_app, "config_path", lambda: cfg_path)
+    monkeypatch.setattr(web_app, "_cfg", lambda: Config.load(cfg_path))
+
+    with TestClient(web_app.app) as client:
+        r = client.post(
+            "/api/settings/processing",
+            json={
+                "frames_max": 45,
+                "vision_concurrency": 4,
+                "rate_min_interval_ms": 2500,
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["processing"]["frames_max"] == 45
+        saved = (tmp_path / "web_settings.yaml").read_text(encoding="utf-8")
+        assert "max_per_episode: 45" in saved
+        assert "min_interval_ms: 2500" in saved
+        got = client.get("/api/settings").json()["processing"]
+        assert got["frames_max"] == 45
+        assert got["overridden"] is True
+
+        bad = client.post("/api/settings/processing", json={"vision_concurrency": 9})
+        assert bad.status_code == 422
+
+        reset = client.delete("/api/settings/processing")
+        assert reset.status_code == 200
+        assert not (tmp_path / "web_settings.yaml").exists()
+        assert client.get("/api/settings").json()["processing"]["frames_max"] == 20
+
+
+def test_doctor_endpoint_reports_checks(tmp_path, monkeypatch):
+    import transnote.web.app as web_app
+
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(web_app, "_cfg", lambda: cfg)
+    monkeypatch.setattr(
+        web_app,
+        "_doctor_checks",
+        lambda _cfg: [
+            {"name": "ffmpeg", "status": "ok", "detail": "ffmpeg"},
+            {"name": "Cookie", "status": "warn", "detail": "未配置"},
+        ],
+    )
+    with TestClient(web_app.app) as client:
+        out = client.get("/api/doctor").json()
+    assert out["ok"] is True
+    assert {c["name"] for c in out["checks"]} == {"ffmpeg", "Cookie"}
+
+
 def test_settings_llm_key_is_saved_per_preset(tmp_path, monkeypatch):
     import transnote.web.app as web_app
 
