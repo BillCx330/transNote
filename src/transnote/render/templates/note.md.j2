@@ -15,9 +15,9 @@ note_title: {{ summary.note_title | yaml_scalar }}
 content_type: {{ summary.content_type | yaml_scalar }}
 tags: [transnote, {{ summary.content_type | yaml_scalar }}]
 heading_count: {{ total_bullets }}
-{% if summary.usage.get('quality_score') %}quality_score: {{ summary.usage.get('quality_score') }}{% endif %}
-{% if summary.usage.get('review_rounds') %}review_rounds: {{ summary.usage.get('review_rounds') }}{% endif %}
-fabrication_issues: {{ (summary.usage.get('factcheck') or {}).get('blocking_count', (summary.usage.get('review', {}).get('final_issues', []) | selectattr('type', 'defined') | selectattr('type', 'in', ['事实错误', '编造', '归属']) | list | length)) }}
+{% if summary.usage.get('quality_score') %}quality_score: {{ summary.usage.get('quality_score') }}
+{% endif %}{% if summary.usage.get('review_rounds') %}review_rounds: {{ summary.usage.get('review_rounds') }}
+{% endif %}fabrication_issues: {{ (summary.usage.get('factcheck') or {}).get('blocking_count', (summary.usage.get('review', {}).get('final_issues', []) | selectattr('type', 'defined') | selectattr('type', 'in', ['事实错误', '编造', '归属']) | list | length)) }}
 generated_at: {{ generated_at | yaml_scalar }}
 ---
 

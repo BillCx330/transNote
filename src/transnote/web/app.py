@@ -1990,6 +1990,21 @@ def note_audit(course_id: str, idx: int) -> dict:
     quality = usage.get("quality")
     if not isinstance(quality, dict):
         quality = {}
+    # 机械检查规则会随版本变化：展示时按当前规则重算硬告警，避免旧笔记
+    # 一直挂着已经修掉的假告警（例如行内代码里的 ${VAR} 被当成公式）。
+    hard_warnings = list(quality.get("hard_warnings") or [])
+    draft_md = data.get("markdown")
+    if isinstance(draft_md, str) and draft_md.strip():
+        try:
+            from ..summarize.quality import analyze as analyze_quality
+
+            hard_warnings = list(
+                analyze_quality(
+                    draft_md, content_type=str(data.get("content_type") or "")
+                ).hard_warnings
+            )
+        except Exception:
+            pass
     review = usage.get("review")
     if not isinstance(review, dict):
         review = {}
@@ -2043,7 +2058,7 @@ def note_audit(course_id: str, idx: int) -> dict:
         "fabrication": fabrication,
         "fabrication_count": max(front_count, blocking_count),
         "issues": final,
-        "hard_warnings": list(quality.get("hard_warnings") or [])[:8],
+        "hard_warnings": hard_warnings[:8],
         "factcheck_error": str(fact.get("error") or "")[:300] if isinstance(fact, dict) else "",
         "score": score,
         "rounds": rounds,

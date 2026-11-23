@@ -1098,15 +1098,17 @@ def author_note(
         if on_progress:
             on_progress(0.15, "规划结构")
         plan_segments = usable
+        reused_plan = plan is not None
         plan_started = time.monotonic()
         if plan is None:
             plan = plan_note(
                 client, course, episode, usable, profile_hint=course_profile,
                 glossary=glossary, course_map=course_map,
             )
+        plan_cost = "沿用 outline" if reused_plan else f"{time.monotonic() - plan_started:.0f}s"
         _say(
             f"  规划：{TYPE_LABEL.get(plan.content_type, plan.content_type)}，"
-            f"{len(plan.sections)} 个知识点（{time.monotonic() - plan_started:.0f}s）"
+            f"{len(plan.sections)} 个知识点（{plan_cost}）"
         )
 
         if on_progress:

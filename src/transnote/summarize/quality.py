@@ -72,20 +72,27 @@ def _structure_body(md: str) -> str:
     return "\n".join(out)
 
 
-def _structure_issues(md: str) -> tuple[list[str], dict[str, int]]:
-    """确定性结构检查：代码围栏、公式分隔符、空小节、重复小节标题。"""
+def _structure_issues(md: str) -> tuple[list[str], list[str], dict[str, int]]:
+    """确定性结构检查：代码围栏、公式分隔符、空小节、重复小节标题。
+
+    只有会破坏渲染的围栏/公式定界符算硬告警；空小节和重复标题只做提示。
+    """
     lines = md.splitlines()
     fences = sum(1 for ln in lines if ln.lstrip().startswith("```"))
     body = _structure_body(md)
 
     info = {"fences": fences, "empty_sections": 0, "dup_headings": 0}
-    issues: list[str] = []
+    hard: list[str] = []
+    soft: list[str] = []
     if fences % 2:
-        issues.append(f"代码围栏未闭合（{fences} 个 ```）")
-    if body.count("$$") % 2:
-        issues.append("公式块 $$ 未闭合")
-    if body.replace("$$", "").count("$") % 2:
-        issues.append("行内公式 $ 未闭合")
+        hard.append(f"代码围栏未闭合（{fences} 个 ```）")
+    # 行内代码里的 ${YEAR} / $END$ 是模板占位符，不是公式；不剥掉就会把
+    # 每个占位符都数成一个 $，在编程笔记里制造假告警。
+    prose = re.sub(r"`[^`\n]*`", "", body).replace(r"\$", "")
+    if prose.count("$$") % 2:
+        hard.append("公式块 $$ 未闭合")
+    if prose.replace("$$", "").count("$") % 2:
+        hard.append("行内公式 $ 未闭合")
 
     titles: list[str] = []
     empty = 0
@@ -101,12 +108,12 @@ def _structure_issues(md: str) -> tuple[list[str], dict[str, int]]:
             buf.append(ln)
     info["empty_sections"] = empty
     if empty:
-        issues.append(f"空小节 {empty} 个（有标题没内容）")
+        soft.append(f"空小节 {empty} 个（有标题没内容）")
     dup = len(titles) - len(set(titles))
     info["dup_headings"] = dup
     if dup:
-        issues.append(f"重复小节标题 {dup} 个")
-    return issues, info
+        soft.append(f"重复小节标题 {dup} 个")
+    return hard, soft, info
 
 
 def _fenced_blocks(md: str):
@@ -163,17 +170,16 @@ def _python_issues(code: str) -> list[str]:
     return issues
 
 
-def _syntax_issues(md: str) -> tuple[list[str], dict[str, int]]:
+def _syntax_issues(md: str) -> tuple[list[str], list[str], dict[str, int]]:
     r"""代码块与 LaTeX 的确定性检查。
 
-    这些是"机器一定能查"的问题，不该丢给审校模型：
-    - Python 代码块能否 ast.parse；
-    - print("...{x}...") 是否漏 f；
-    - JSON 代码块能否 json.loads；
-    - LaTeX \begin/\end、\left/\right 是否配对。
+    代码块只做提示：教程笔记里的代码经常是片段、伪代码、IDE 模板占位符
+    （`$END$`），单独拿出来本来就无法解析。把它当硬错误会持续误伤。
+    真正会破坏渲染、值得当硬告警的是 LaTeX 配对。
     """
     info = {"code_blocks": 0, "code_errors": 0, "latex_errors": 0}
-    issues: list[str] = []
+    hard: list[str] = []
+    soft: list[str] = []
     for lang, code, start, in_visual in _fenced_blocks(md):
         info["code_blocks"] += 1
         if in_visual:
@@ -182,7 +188,7 @@ def _syntax_issues(md: str) -> tuple[list[str], dict[str, int]]:
             found = _python_issues(code)
             if found:
                 info["code_errors"] += len(found)
-                issues.extend(
+                soft.extend(
                     f"代码块第 {start} 行起：{msg}" for msg in found[:2]
                 )
         elif lang == "json":
@@ -190,7 +196,7 @@ def _syntax_issues(md: str) -> tuple[list[str], dict[str, int]]:
                 json.loads(code)
             except json.JSONDecodeError as e:
                 info["code_errors"] += 1
-                issues.append(f"JSON 代码块无法解析（第 {start + e.lineno - 1} 行：{e.msg}）")
+                soft.append(f"JSON 代码块无法解析（第 {start + e.lineno - 1} 行：{e.msg}）")
 
     body = _strip_fences(md)
     begin = len(re.findall(r"\\begin\{", body))
@@ -199,11 +205,11 @@ def _syntax_issues(md: str) -> tuple[list[str], dict[str, int]]:
     right = len(re.findall(r"\\right(?![a-zA-Z])", body))
     if begin != end:
         info["latex_errors"] += 1
-        issues.append(f"LaTeX 环境不配对（begin {begin} / end {end}）")
+        hard.append(f"LaTeX 环境不配对（begin {begin} / end {end}）")
     if left != right:
         info["latex_errors"] += 1
-        issues.append(f"LaTeX \\left/\\right 不配对（{left} / {right}）")
-    return issues, info
+        hard.append(f"LaTeX \\left/\\right 不配对（{left} / {right}）")
+    return hard, soft, info
 
 
 @dataclass
@@ -251,8 +257,8 @@ class QualityReport:
             bits.append(f"覆盖 {self.coverage * 100:.0f}%")
         if self.duplicate_ratio > 0:
             bits.append(f"重复 {self.duplicate_ratio * 100:.0f}%")
-        if self.warnings:
-            bits.append("⚠ " + "；".join(self.warnings[:2]))
+        if self.hard_warnings:
+            bits.append("⚠ " + "；".join(self.hard_warnings[:2]))
         return " · ".join(bits)
 
 
@@ -538,20 +544,25 @@ def analyze(
     report.coverage, report.missing_sections = _coverage(md, sections or [], segments or [])
     report.missing_plan_sections = _plan_coverage(md, plan, plan_segments)
 
-    # 只把“格式坏了”当硬告警：围栏/语法/公式定界符会直接影响渲染和阅读。
-    # 节数、emoji、篇幅、复述、漏写、关键词旁证都只作为指标保留，不再阻塞。
-    struct_issues, report.structure = _structure_issues(md)
-    for issue in struct_issues:
+    # 只把“格式坏了”当硬告警：未闭合围栏、公式定界符、LaTeX 配对会直接
+    # 影响渲染。节数、emoji、篇幅、复述、漏写、关键词旁证都只作为指标保留。
+    # 代码块能否单独运行只做提示——教程里的代码经常是片段或模板占位符。
+    struct_hard, struct_soft, report.structure = _structure_issues(md)
+    for issue in struct_hard:
         report.warn(issue, hard=True)
+    for issue in struct_soft:
+        report.warn(issue)
 
-    syntax_issues, syntax_info = _syntax_issues(md)
+    syntax_hard, syntax_soft, syntax_info = _syntax_issues(md)
     report.structure.update(syntax_info)
-    for issue in syntax_issues:
+    for issue in syntax_hard:
         report.warn(issue, hard=True)
+    for issue in syntax_soft:
+        report.warn(issue)
 
     math_issues = _math_format_issues(body, content_type)
     report.structure.update({"math_format_errors": len(math_issues)})
     for issue in math_issues:
-        report.warn(issue, hard=True)
+        report.warn(issue)
 
     return report

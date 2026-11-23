@@ -651,6 +651,9 @@ def stage_outline(ctx: Ctx) -> None:
         store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["outline"], empty)
         return
     try:
+        # 与写作阶段保持同一份输入：过滤噪声后再规划，规划里的句子区间
+        # 才能直接对上下游写作使用的句号编号。
+        usable = [s for s in segments if "noise" not in s.flags] or segments
         profile_label = {
             "programming": "编程",
             "math": "数学",
@@ -664,12 +667,12 @@ def stage_outline(ctx: Ctx) -> None:
             course_map = read_course_index(ctx.cfg, ctx.course, before_idx=ep.idx)
         except Exception:
             course_map = ""
-        total_chars = sum(len(s.text) for s in segments if "noise" not in s.flags)
+        total_chars = sum(len(s.text) for s in usable)
         max_chars = ctx.cfg.llm.max_transcript_chars
         budget = min(240_000, max(max_chars * 3, PLAN_SAMPLE_CHARS))
         plan_segments = (
-            segments if total_chars <= max_chars
-            else _sample_for_plan(segments, budget)
+            usable if total_chars <= max_chars
+            else _sample_for_plan(usable, budget)
         )
         plan = plan_note(
             client,

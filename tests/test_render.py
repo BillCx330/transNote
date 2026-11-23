@@ -130,6 +130,25 @@ def test_frame_appendix_can_be_disabled_while_inline_kept() -> None:
     assert md.count("frame_05.jpg") == 1
 
 
+def test_frame_text_headings_are_demoted_under_appendix() -> None:
+    """画面 OCR 文本自带的小标题不能变成笔记顶层小节。"""
+    course, ep, doc, segs, secs, _cfg0, summary = _build(timestamps=False)
+    cfg = Config(render={"timestamps": False, "inline_frames": False, "frame_appendix": True})
+    frames = [
+        {
+            "at_ms": 5_000,
+            "section_title": "概念",
+            "image": "x/frames/frame_05.jpg",
+            "text": "## 代码（main.py）\n\n```python\n# 这里仍是注释\nx = 1\n```\n\n## 画面要点\n\n- 标签页",
+        }
+    ]
+    md = render_note(course, ep, doc, segs, secs, cfg, summary=summary, frames=frames)
+    assert "#### 代码（main.py）" in md
+    assert "#### 画面要点" in md
+    assert "\n## 代码" not in md
+    assert "# 这里仍是注释" in md
+
+
 def test_both_frame_displays_can_be_disabled() -> None:
     course, ep, doc, segs, secs, _cfg0, summary = _build(timestamps=False)
     summary.markdown += "\n\n![画面 00:05](frames/frame_05.jpg)\n"

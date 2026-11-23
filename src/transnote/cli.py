@@ -209,6 +209,9 @@ def grab(
     force: bool = typer.Option(False, "--force", help="忽略已有产物，全部重跑"),
     no_llm: bool = typer.Option(False, "--no-llm", help="不用大模型，改用抽取式摘要"),
     frames: bool = typer.Option(None, "--frames/--no-frames", help="按需截图并用视觉模型转文字"),
+    factcheck: bool = typer.Option(
+        None, "--factcheck/--no-factcheck", help="claim 级事实核查（默认读配置）"
+    ),
     model: str = typer.Option(None, "--model", "-m", help="本次使用的模型（默认读 config 的 llm.model）"),
     llm_preset: str = typer.Option(None, "--llm-preset", help="本次使用的供应商 preset（如 opencode/deepseek）"),
     glossary_mode: str = typer.Option(
@@ -224,7 +227,7 @@ def grab(
     timeout_s: float = typer.Option(0, "--timeout", help="单阶段超时秒数，0=自动按视频时长（防 hang，不是限制作业）"),
     from_stage: str = typer.Option(
         None, "--from-stage",
-        help="从指定阶段重跑（acquire/…/summarize/frames/render），上游仍走缓存",
+        help="从指定阶段重跑（acquire/transcribe/normalize/segment/frames/outline/summarize/render），上游仍走缓存",
     ),
     config: Path = typer.Option(None, "--config", "-c"),
 ) -> None:
@@ -242,7 +245,7 @@ def grab(
         except ValueError as e:
             console.print(f"[red]{e}[/red]")
             raise typer.Exit(2) from e
-    if quality or model or frames is not None or glossary_mode:
+    if quality or model or frames is not None or glossary_mode or factcheck is not None:
         data = cfg.model_dump()
         data["base_dir"] = str(cfg.base_dir)
         if quality:
@@ -251,6 +254,8 @@ def grab(
             data["llm"] = {**data["llm"], "model": model}
         if frames is not None:
             data["frames"] = {**data["frames"], "enabled": frames}
+        if factcheck is not None:
+            data["factcheck"] = {**data["factcheck"], "enabled": factcheck}
         if glossary_mode:
             data["asr"] = {**data["asr"], "glossary_mode": glossary_mode}
         cfg = Config(**data)

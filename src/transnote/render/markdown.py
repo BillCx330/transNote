@@ -270,6 +270,28 @@ def make_ts_link(page_url: str, ms: int) -> str:
     return f"{page_url}{sep}t={max(0, int(ms) // 1000)}"
 
 
+def _demote_frame_text(text: str) -> str:
+    """把画面 OCR 文本里的标题降级为四级标题。
+
+    视觉模型读图时会自己写 `## 代码`、`## 画面要点` 这类小标题。原样拼到
+    文末的「画面摘录」下，它们会变成笔记的顶层小节，污染目录和阅读结构。
+    代码块里的 `# 注释` 不能被误伤。
+    """
+    out: list[str] = []
+    in_fence = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            out.append(line)
+            continue
+        m = re.match(r"^#{1,6}\s+(.*)$", line) if not in_fence else None
+        if m:
+            out.append("#### " + m.group(1).strip())
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
 def render_note(
     course: Course,
     episode: Episode,
@@ -342,7 +364,7 @@ def render_note(
             text = str(f.get("text") or "").strip()
             if text and "无有效画面信息" not in text:
                 fl.append("")
-                fl.append(text)
+                fl.append(_demote_frame_text(text))
             fl.append("")
         md = md.rstrip() + "\n" + "\n".join(fl)
 
