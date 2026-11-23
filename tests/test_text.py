@@ -79,6 +79,21 @@ def test_evaluate_flags_placeholder_and_incomplete():
     assert any(i.startswith("coverage") for i in doc.issues)
 
 
+def test_evaluate_rejects_absurd_ai_subtitle_density():
+    """P17 实测：另一条视频的 731 句被塞进 107 秒 AI 字幕。"""
+    cues = [Cue(i * 100, i * 100 + 90, "内容") for i in range(700)]
+    doc = evaluate(
+        cues, 107_000, source="ai-zh", lan="ai-zh", is_machine=True
+    )
+    assert any(i.startswith("dense") for i in doc.issues)
+    assert not is_usable(doc)
+
+    manual = evaluate(
+        cues, 107_000, source="manual", lan="zh-CN", is_machine=False
+    )
+    assert not any(i.startswith("dense") for i in manual.issues)
+
+
 def test_normalize_dedupes_and_marks_noise():
     segs = [
         Segment("a", 0, 1000, "大家好", "subtitle"),

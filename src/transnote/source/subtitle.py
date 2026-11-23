@@ -156,6 +156,14 @@ def evaluate(
     if avg_chars < 3:
         issues.append(f"placeholder:{avg_chars:.1f}")
 
+    # AI 字幕串集/切片错误时，最明显的特征是"句数密度"离谱：
+    # 实测 P17 的 ai-zh 把另一条视频的 731 句塞进 107 秒（6.8 句/秒）。
+    # 人工字幕可能是逐词/逐字轴，不做这个限制。
+    if is_machine and duration_ms > 0:
+        density = len(cues) / (duration_ms / 1000.0)
+        if density > 2.5:
+            issues.append(f"dense:{density:.1f}/s")
+
     # 大量重复（AI 字幕在静音段会重复上一句）
     dup = sum(1 for a, b in zip(cues, cues[1:]) if a.text == b.text)
     if len(cues) > 20 and dup / len(cues) > 0.3:
@@ -166,5 +174,8 @@ def evaluate(
 
 
 def is_usable(doc: SubtitleDoc) -> bool:
-    """能用 = 有内容且不是占位字幕。覆盖率不足仍然可用（后续补缺口）。"""
-    return bool(doc.cues) and not any(i.startswith("placeholder") or i == "empty" for i in doc.issues)
+    """能用 = 有内容且不是占位/串集字幕。覆盖率不足仍然可用（后续补缺口）。"""
+    return bool(doc.cues) and not any(
+        i.startswith("placeholder") or i.startswith("dense") or i == "empty"
+        for i in doc.issues
+    )
