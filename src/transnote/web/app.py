@@ -532,6 +532,7 @@ class GrabReq(BaseModel):
     factcheck: bool | None = None       # claim 级事实核查
     frames_max: int | None = None       # 单集最多取几帧
     frames_steps: int | None = None     # 取帧循环最多几轮
+    vision_concurrency: int | None = None  # 视觉转文字并发数 1–4
     frame_appendix: bool | None = None  # 文末是否附「画面摘录」
     inline_frames: bool | None = None   # 是否允许正文内联截图
     emoji: bool | None = None           # 标题前是否带 emoji
@@ -592,6 +593,8 @@ def _cfg_with_overrides(cfg: Config, req: GrabReq) -> Config:
         put("frames", max_per_episode=max(1, min(30, req.frames_max)))
     if req.frames_steps is not None:
         put("frames", agent_max_steps=max(1, min(20, req.frames_steps)))
+    if req.vision_concurrency is not None:
+        put("frames", vision_concurrency=max(1, min(4, req.vision_concurrency)))
     if req.factcheck is not None:
         put("factcheck", enabled=req.factcheck)
     if req.frame_appendix is not None:
@@ -724,6 +727,7 @@ def meta() -> dict:
             "factcheck": cfg.factcheck.enabled,
             "frames_max": cfg.frames.max_per_episode,
             "frames_steps": cfg.frames.agent_max_steps,
+            "vision_concurrency": cfg.frames.vision_concurrency,
             "frame_appendix": cfg.render.frame_appendix,
             "inline_frames": cfg.render.inline_frames,
             "emoji": cfg.render.emoji_headings,

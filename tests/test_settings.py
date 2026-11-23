@@ -180,6 +180,23 @@ def test_frontend_progress_payload_fields_match_backend():
         assert key in payload["progress"], key
 
 
+def test_vision_concurrency_override_is_clamped(tmp_path):
+    """网页高级选项里的视觉并发要落到 frames 配置，并限制在 1–4。"""
+    from transnote.config import Config
+    from transnote.web.app import GrabReq, _cfg_with_overrides
+
+    cfg = Config(base_dir=tmp_path)
+    assert _cfg_with_overrides(
+        cfg, GrabReq(url="x", vision_concurrency=3)
+    ).frames.vision_concurrency == 3
+    assert _cfg_with_overrides(
+        cfg, GrabReq(url="x", vision_concurrency=99)
+    ).frames.vision_concurrency == 4
+    assert _cfg_with_overrides(
+        cfg, GrabReq(url="x", vision_concurrency=0)
+    ).frames.vision_concurrency == 1
+
+
 def test_llm_preset_then_explicit_override_wins(tmp_path):
     """换供应商 preset 后，用户手填的模型仍然必须赢。"""
     from transnote.config import Config

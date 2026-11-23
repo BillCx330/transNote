@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261122-rc72';
-import { esc } from '../ui.js?v=20261122-rc72';
+import { api } from '../api.js?v=20261122-rc73';
+import { esc } from '../ui.js?v=20261122-rc73';
 
 export default async function about() {
   const page = document.getElementById('page');

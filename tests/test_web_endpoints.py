@@ -119,6 +119,7 @@ def test_meta_reports_asr_environment(tmp_path, monkeypatch):
     assert {"ok", "detail"} <= set(asr["cuda"])
     assert asr["cache_dir"]
     assert "general" in {p["key"] for p in payload["course_profiles"]}
+    assert payload["defaults"]["vision_concurrency"] == cfg.frames.vision_concurrency
 
 
 def test_settings_llm_key_is_saved_per_preset(tmp_path, monkeypatch):
