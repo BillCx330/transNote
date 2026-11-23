@@ -19,15 +19,20 @@ _HEADING = re.compile(r"^(#{2})\s+(.+)$")
 _IMAGE = re.compile(r"!\[[^\]]*\]\(frames/([^)\s]+)\)")
 
 
-def _plan_input(segments: list[Segment], max_chars: int) -> list[Segment] | None:
-    """返回规划实际使用的句子列表；长课采样映射不可靠时返回 None。"""
+def _plan_input(
+    segments: list[Segment], max_chars: int
+) -> tuple[list[Segment], bool]:
+    """返回规划实际使用的句子列表，以及是否是长课采样。"""
     usable = [s for s in segments if "noise" not in s.flags] or segments
     total = sum(len(s.text) for s in usable)
     if total > max_chars:
-        # 长课规划用的是开头/中段/结尾采样，from/to 不对应完整转写；
-        # 宁可不自动插图，也不要放到错误的小节。
-        return None
-    return usable
+        # 长课规划用的是开头/中段/结尾采样，from/to 对应该采样列表；
+        # 这里必须用同一份采样，否则帧会映射到错误的小节。
+        from .author import PLAN_SAMPLE_CHARS, _sample_for_plan
+
+        budget = min(240_000, max(max_chars * 3, PLAN_SAMPLE_CHARS))
+        return _sample_for_plan(usable, budget), True
+    return usable, False
 
 
 def _segment_at(segments: list[Segment], at_ms: int) -> int:
@@ -49,13 +54,23 @@ def _segment_at(segments: list[Segment], at_ms: int) -> int:
     return idx
 
 
-def _plan_index(plan: NotePlan, segments: list[Segment], at_ms: int) -> int | None:
+def _plan_index(
+    plan: NotePlan, segments: list[Segment], at_ms: int, *, sampled: bool = False
+) -> int | None:
     if not plan.sections or not segments:
         return None
-    line = _segment_at(segments, at_ms) + 1
+    idx = _segment_at(segments, at_ms)
+    seg = segments[idx]
+    # 长课采样只覆盖开头/中段/结尾。落在未采样空档的帧不能硬塞到最近的
+    # 采样句所属小节，否则截图会跑到错误的知识点下面。
+    if sampled and not (seg.start_ms - 30_000 <= at_ms <= seg.end_ms + 30_000):
+        return None
+    line = idx + 1
     for i, sec in enumerate(plan.sections):
         if sec.from_line and sec.to_line and sec.from_line <= line <= sec.to_line:
             return i
+    if sampled:
+        return None
     # 规划没给 from/to：按时间比例落到第几块（仍然只作为兜底）。
     end_ms = max(1, int(segments[-1].end_ms or 1))
     return min(len(plan.sections) - 1, max(0, int(at_ms / end_ms * len(plan.sections))))
@@ -93,7 +108,7 @@ def inline_frame_images(
     md = markdown or ""
     if not md.strip() or not frames or plan is None or not plan.sections:
         return md, 0
-    plan_segments = _plan_input(segments, max_chars)
+    plan_segments, sampled = _plan_input(segments, max_chars)
     if not plan_segments:
         return md, 0
 
@@ -118,7 +133,7 @@ def inline_frame_images(
         if not image or image in used:
             continue
         at_ms = int(frame.get("at_ms") or 0)
-        pi = _plan_index(plan, plan_segments, at_ms)
+        pi = _plan_index(plan, plan_segments, at_ms, sampled=sampled)
         if pi is None or pi in chosen or pi not in section_heading:
             continue
         start = section_heading[pi]

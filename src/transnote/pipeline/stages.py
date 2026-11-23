@@ -864,19 +864,23 @@ def _no_visual_info(text: str) -> bool:
 
 
 def _visual_brief(
-    frames: list[dict], total_limit: int = 6000, each_limit: int = 320,
+    frames: list[dict], total_limit: int | None = None, each_limit: int = 320,
     *, include_images: bool = False,
 ) -> str:
     """把截图文字压成一段能塞进写作提示词的摘要。
 
     按帧数均分预算，而不是“前面的帧吃完、后面的帧全丢”：20 帧时每帧约 300 字，
     至少保证后半节课的画面也能露脸。超长时只截断最后一帧，不直接 break。
+    帧数多时预算自动放大，长课不会只能看到前十几帧。
 
     `include_images=True` 时给每帧附一行 Markdown 图片，写作模型可以直接把
     相关截图放进正文；事实核查仍用纯文字版本，避免图片路径被当成证据。
     """
     if not frames:
         return ""
+    if total_limit is None:
+        # 12 帧以内维持 6000；更多帧按每帧 360 字放大，上限 24000。
+        total_limit = min(24000, max(6000, len(frames) * 360))
     per = max(120, min(each_limit, total_limit // max(1, len(frames))))
     lines: list[str] = []
     used = 0
@@ -1038,13 +1042,21 @@ class FrameGrabber:
             body += f"\n\n![画面 {ms_to_ts(at_ms)}](frames/{out.name})"
         return body
 
+    def _clamp_at(self, at_ms: int) -> int:
+        """帧时间限制在视频范围内；30:30 的课请求 30:30 会让 ffmpeg 越界。"""
+        at = max(0, int(at_ms))
+        duration = int(getattr(self.ctx.episode, "duration_ms", 0) or 0)
+        if duration > 0:
+            at = min(at, max(0, duration - 500))
+        return at
+
     def capture(self, at_ms: int, reason: str = "", *, include_image: bool = False) -> str:
         """取帧。时间带内已有帧时抛 FrameSkipped（不是错误，是"不用重复取"）。
 
         `include_image=True` 只给写作阶段：返回画面文字 + 一行可直接放进正文的
         Markdown 图片；取帧规划阶段只要文字，不需要图片标记。
         """
-        at_ms = max(0, int(at_ms))
+        at_ms = self._clamp_at(at_ms)
         cfg = self.ctx.cfg
         with self._lock:
             # 上限是"这一集总共几张"，写作阶段补取也算数——否则界面填的 2 帧会被突破
@@ -1092,7 +1104,7 @@ class FrameGrabber:
         gap = max(2000, int(cfg.frames.min_gap_ms))
         with self._lock:
             for i, (at_ms, reason) in enumerate(items):
-                at_ms = max(0, int(at_ms))
+                at_ms = self._clamp_at(at_ms)
                 if len(self.frames) + len(jobs) >= cfg.frames.max_per_episode:
                     results[i] = f"已达截图上限 {cfg.frames.max_per_episode} 帧，不再取。"
                     continue

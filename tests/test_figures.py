@@ -63,11 +63,50 @@ def test_existing_inline_image_is_not_duplicated() -> None:
     assert out == md
 
 
-def test_long_video_sampled_plan_is_left_untouched() -> None:
-    frames = [{"at_ms": 5_000, "image": "ep/frames/f1.jpg", "text": "定义图"}]
-    md, count = inline_frame_images(MD, frames, _plan(), _segs(), max_chars=1)
-    assert count == 0
-    assert md == MD
+def _long_segments() -> list[Segment]:
+    return [
+        Segment(
+            id=f"L{i}", start_ms=i * 10_000, end_ms=(i + 1) * 10_000,
+            text="长课内容" * 170, source="test",
+        )
+        for i in range(400)
+    ]
+
+
+def test_long_video_uses_sampled_plan_and_skips_unsampled_gap() -> None:
+    from transnote.summarize.figures import _plan_input
+
+    segs = _long_segments()
+    sample, sampled = _plan_input(segs, 1_000)
+    assert sampled and len(sample) < len(segs)
+    plan = NotePlan(
+        sections=[PlanSection(title="长课", from_line=1, to_line=len(sample))]
+    )
+    md = "## 长课\n\n正文。\n"
+
+    frame_in_sample = {
+        "at_ms": sample[0].start_ms,
+        "image": "ep/frames/f1.jpg",
+        "text": "采样段里的图",
+    }
+    out, count = inline_frame_images(md, [frame_in_sample], plan, segs, max_chars=1_000)
+    assert count == 1
+    assert "f1.jpg" in out
+
+    ordered = sorted(sample, key=lambda s: s.start_ms)
+    gap_len, gap_start, gap_end = max(
+        (b.start_ms - a.end_ms, a.end_ms, b.start_ms)
+        for a, b in zip(ordered, ordered[1:])
+    )
+    assert gap_len > 60_000
+    frame_in_gap = {
+        "at_ms": (gap_start + gap_end) // 2,
+        "image": "ep/frames/f2.jpg",
+        "text": "未采样段里的图",
+    }
+    out2, count2 = inline_frame_images(md, [frame_in_gap], plan, segs, max_chars=1_000)
+    assert count2 == 0
+    assert out2 == md
 
 
 def test_unknown_heading_does_not_get_random_image() -> None:

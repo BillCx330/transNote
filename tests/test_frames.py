@@ -74,6 +74,17 @@ def test_visual_brief_gives_every_frame_a_share() -> None:
     assert len(brief) <= 6000
 
 
+def test_visual_brief_scales_budget_for_long_videos() -> None:
+    """长课帧数多时预算要放大，不能只让前十几帧露脸。"""
+    frames = [
+        {"at_ms": i * 60_000, "text": f"画面{i}：" + ("公式和代码说明" * 100)}
+        for i in range(40)
+    ]
+    brief = _visual_brief(frames)
+    assert all(f"[{i:02d}:00]" in brief for i in range(40))
+    assert 6000 < len(brief) <= 24000
+
+
 def test_visual_brief_can_include_markdown_images() -> None:
     frames = [{"at_ms": 5000, "image": "ep/frames/f.jpg", "text": "电路图"}]
     assert "frames/" not in _visual_brief(frames)
@@ -129,6 +140,31 @@ def test_chat_vision_uses_low_reasoning(tmp_path: Path) -> None:
     client._post = fake_post  # type: ignore[method-assign]
     assert client.chat_vision("sys", "图里是什么", [img]) == "42"
     assert seen["reasoning_effort"] == "low"
+
+
+def test_chat_vision_retries_empty_content_once(tmp_path: Path) -> None:
+    """偶发空正文要重试一次，不能直接丢掉这一帧的画面文字。"""
+    img = tmp_path / "x.jpg"
+    img.write_bytes(b"\xff\xd8\xff\xd9")
+    client = LlmClient("https://example.com/v1", "deepseek-flash", "sk-test")
+    calls: list[dict] = []
+
+    def fake_post(payload: dict) -> dict:
+        calls.append(dict(payload))
+        if len(calls) == 1:
+            return {
+                "choices": [{"message": {"content": ""}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 0},
+            }
+        return {
+            "choices": [{"message": {"content": "42"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 2},
+        }
+
+    client._post = fake_post  # type: ignore[method-assign]
+    assert client.chat_vision("sys", "图里是什么", [img]) == "42"
+    assert len(calls) == 2
+    assert calls[1]["max_tokens"] > calls[0]["max_tokens"]
 
 
 def test_chat_vision_payload(tmp_path: Path) -> None:

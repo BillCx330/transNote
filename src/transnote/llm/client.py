@@ -370,9 +370,9 @@ class LlmClient:
         self._charge(data)
         msg = (data.get("choices") or [{}])[0].get("message", {}) or {}
         content = _unwrap_outer_fence(msg.get("content") or "")
-        if (not content and msg.get("reasoning_content")) or (
-            content and self._truncated(data)
-        ):
+        if not content or (content and self._truncated(data)):
+            # 空正文不一定带 reasoning_content（服务端可能只返回 finish_reason），
+            # 也要用更大的预算重试一次；否则整帧只能留下图片、丢掉画面文字。
             payload["max_tokens"] = min(_MAX_TOKENS_CEILING, max_tokens * 2)
             data = self._post(payload)
             self._charge(data)

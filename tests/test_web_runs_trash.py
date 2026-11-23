@@ -99,6 +99,26 @@ def test_run_history_and_log_endpoint(tmp_path, monkeypatch):
         assert "第一行" in text.text
 
 
+def test_finish_run_clears_stale_error_when_done(tmp_path):
+    """服务重启标记过 error 后任务又正常跑完，历史页不能同时显示 done + 中断。"""
+    cfg, *_ = _setup(tmp_path)
+    db = Database(cfg.data_dir / "transnote.db")
+    run_id = db.create_run(
+        course_id="BVtest",
+        source_url="https://example.com/BVtest",
+        title="测试 Python 课",
+        kind="grab",
+        total=1,
+    )
+    db.fail_stale_runs()
+    assert db.get_run(run_id)["status"] == "failed"
+    db.finish_run(run_id, "done", done=1, failed=0, total=1, error="")
+    row = db.get_run(run_id)
+    assert row["status"] == "done"
+    assert not row["error"]
+    db.close()
+
+
 def test_startup_marks_orphan_runs_failed(tmp_path, monkeypatch):
     cfg, *_ = _setup(tmp_path)
     db = Database(cfg.data_dir / "transnote.db")

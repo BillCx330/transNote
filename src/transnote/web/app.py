@@ -590,9 +590,9 @@ def _cfg_with_overrides(cfg: Config, req: GrabReq) -> Config:
     if req.frames is not None:
         put("frames", enabled=req.frames)
     if req.frames_max is not None:
-        put("frames", max_per_episode=max(1, min(30, req.frames_max)))
+        put("frames", max_per_episode=max(1, min(60, req.frames_max)))
     if req.frames_steps is not None:
-        put("frames", agent_max_steps=max(1, min(20, req.frames_steps)))
+        put("frames", agent_max_steps=max(1, min(24, req.frames_steps)))
     if req.vision_concurrency is not None:
         put("frames", vision_concurrency=max(1, min(4, req.vision_concurrency)))
     if req.factcheck is not None:

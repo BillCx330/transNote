@@ -216,7 +216,7 @@ def test_task_overrides_apply_emoji_and_frame_budget():
     assert cfg.render.frame_appendix is False
     assert cfg.render.inline_frames is False
     assert cfg.frames.max_per_episode == 3
-    assert cfg.frames.agent_max_steps == 20      # 夹在 1–20
+    assert cfg.frames.agent_max_steps == 24      # 夹在 1–24
 
 
 def test_task_overrides_for_asr_glossary_and_thinking():

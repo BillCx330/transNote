@@ -61,6 +61,29 @@ def test_vad_max_segment_has_lower_bound(tmp_path: Path) -> None:
     assert "max_segment_ms" in str(exc.value)
 
 
+def test_frame_limits_are_bounded(tmp_path: Path) -> None:
+    for key, value in (
+        ("max_per_episode", 61),
+        ("agent_max_steps", 25),
+        ("vision_concurrency", 5),
+    ):
+        p = _write(tmp_path, f"frames: {{{key}: {value}}}\n")
+        with pytest.raises(Exception) as exc:
+            Config.load(p)
+        assert key in str(exc.value)
+
+    cfg = Config(
+        frames={
+            "max_per_episode": 30,
+            "agent_max_steps": 16,
+            "vision_concurrency": 2,
+        }
+    )
+    assert cfg.frames.max_per_episode == 30
+    assert cfg.frames.agent_max_steps == 16
+    assert cfg.frames.vision_concurrency == 2
+
+
 def test_llm_preset_switches_flat_fields_and_expands_paths(tmp_path: Path) -> None:
     p = _write(
         tmp_path,

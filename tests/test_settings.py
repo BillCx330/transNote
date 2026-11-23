@@ -160,6 +160,10 @@ def test_new_task_frontend_covers_the_grab_contract():
     assert missing == [], missing
     assert "/api/subtitle" in js
     assert "parseEpisodes" in js
+    # 输入框允许键入任意数字；提交前必须钳制，不能把 5 路并发发给后端。
+    assert "clampedInt(state.visionConcurrency, 1, 4)" in js
+    assert "clampedInt(state.framesMax, 1, 60)" in js
+    assert "clampedInt(state.framesSteps, 1, 24)" in js
 
     settings = (base / "settings.js").read_text(encoding="utf-8")
     assert "/api/tiers/custom" in settings
@@ -195,6 +199,12 @@ def test_vision_concurrency_override_is_clamped(tmp_path):
     assert _cfg_with_overrides(
         cfg, GrabReq(url="x", vision_concurrency=0)
     ).frames.vision_concurrency == 1
+    assert _cfg_with_overrides(
+        cfg, GrabReq(url="x", frames_max=99)
+    ).frames.max_per_episode == 60
+    assert _cfg_with_overrides(
+        cfg, GrabReq(url="x", frames_steps=99)
+    ).frames.agent_max_steps == 24
 
 
 def test_llm_preset_then_explicit_override_wins(tmp_path):

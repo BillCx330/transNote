@@ -97,6 +97,15 @@ def test_frame_filename_uses_timestamp_and_does_not_overwrite_existing(
     assert old_third.read_bytes() == b"old-3"
 
 
+def test_frame_time_is_clamped_to_video_end() -> None:
+    """写作阶段可能请求正好等于总时长的帧，ffmpeg 会越界失败。"""
+    grabber = object.__new__(FrameGrabber)
+    grabber.ctx = SimpleNamespace(episode=SimpleNamespace(duration_ms=30_000))
+    assert grabber._clamp_at(30_000) == 29_500
+    assert grabber._clamp_at(-5) == 0
+    assert grabber._clamp_at(12_000) == 12_000
+
+
 def test_capture_many_runs_vision_concurrently(tmp_path, monkeypatch) -> None:
     """批量取帧时，慢的视觉调用要并发出队；截图仍串行。"""
     cfg = Config(

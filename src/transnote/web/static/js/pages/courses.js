@@ -1,5 +1,5 @@
-import { api, qs } from '../api.js?v=20261122-rc73';
-import { esc, fmtWhen, statusBadge, toast, emptyState, thumb, openDeleteScope, enhanceSelects } from '../ui.js?v=20261122-rc73';
+import { api, qs } from '../api.js?v=20261122-rc75';
+import { esc, fmtWhen, statusBadge, toast, emptyState, thumb, openDeleteScope, enhanceSelects } from '../ui.js?v=20261122-rc75';
 
 const state = { q: '', status: 'all', sort: 'recent', page: 1, limit: 20, selected: new Set() };
 

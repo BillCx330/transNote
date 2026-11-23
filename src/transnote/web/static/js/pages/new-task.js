@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261122-rc73';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261122-rc73';
-import { navigate } from '../router.js?v=20261122-rc73';
+import { api } from '../api.js?v=20261122-rc75';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261122-rc75';
+import { navigate } from '../router.js?v=20261122-rc75';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -122,6 +122,20 @@ function numericOrNull(value) {
   if (value === '' || value === null || value === undefined) return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
+}
+
+function clampedInt(value, min, max) {
+  const n = numericOrNull(value);
+  return n === null ? null : Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function clampNumberInput(el, min, max) {
+  if (!el) return '';
+  if (el.value === '') return '';
+  const n = clampedInt(el.value, min, max);
+  if (n === null) { el.value = ''; return ''; }
+  el.value = String(n);
+  return n;
 }
 
 function tierFor() {
@@ -432,8 +446,8 @@ function advancedOptions() {
           <span class="hint">上游阶段仍走缓存，只重算起点之后</span>
         </label>
         <label class="field"><span>截图上限 / 取帧轮数 / 视觉并发</span>
-          <div class="row"><input class="input" id="nt-frames-max" type="number" min="1" max="30" placeholder="${esc(d.frames_max ?? 20)}" value="${esc(state.framesMax)}" aria-label="截图上限"><input class="input" id="nt-frames-steps" type="number" min="1" max="20" placeholder="${esc(d.frames_steps ?? 12)}" value="${esc(state.framesSteps)}" aria-label="取帧轮数"><input class="input" id="nt-vision-concurrency" type="number" min="1" max="4" placeholder="${esc(d.vision_concurrency ?? 2)}" value="${esc(state.visionConcurrency)}" aria-label="视觉并发"></div>
-          <span class="hint">视觉并发只影响截图转文字速度；接口限流时调回 1</span>
+          <div class="row"><input class="input" id="nt-frames-max" type="number" min="1" max="60" placeholder="${esc(d.frames_max ?? 30)}" value="${esc(state.framesMax)}" aria-label="截图上限"><input class="input" id="nt-frames-steps" type="number" min="1" max="24" placeholder="${esc(d.frames_steps ?? 16)}" value="${esc(state.framesSteps)}" aria-label="取帧轮数"><input class="input" id="nt-vision-concurrency" type="number" min="1" max="4" placeholder="${esc(d.vision_concurrency ?? 2)}" value="${esc(state.visionConcurrency)}" aria-label="视觉并发"></div>
+          <span class="hint">长课建议截图上限 30–60；视觉并发只影响截图转文字速度，接口限流时调回 1</span>
         </label>
         <label class="field full"><span>手动术语表</span>
           <input class="input" id="nt-manual-glossary" placeholder="Copilot, GPT-4 Turbo, DALL·E 3, pandas" value="${esc(state.glossary)}">
@@ -748,9 +762,17 @@ export default async function newTask() {
     page.querySelector('#nt-asr-model')?.addEventListener('change', (e) => { state.asrModel = e.target.value; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-jobs')?.addEventListener('change', (e) => { state.jobs = 1; e.target.value = '1'; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-timeout')?.addEventListener('change', (e) => { state.timeout = Math.max(0, +e.target.value || 0); e.target.value = state.timeout; updateSummary(); updateAdvBadge(); });
-    page.querySelector('#nt-frames-max')?.addEventListener('change', (e) => { state.framesMax = e.target.value ? Math.max(1, Math.min(30, +e.target.value)) : ''; updateSummary(); updateAdvBadge(); });
-    page.querySelector('#nt-frames-steps')?.addEventListener('change', (e) => { state.framesSteps = e.target.value ? Math.max(1, Math.min(20, +e.target.value)) : ''; updateSummary(); updateAdvBadge(); });
-    page.querySelector('#nt-vision-concurrency')?.addEventListener('change', (e) => { state.visionConcurrency = e.target.value ? Math.max(1, Math.min(4, +e.target.value)) : ''; updateSummary(); updateAdvBadge(); });
+    const bindNumber = (id, key, min, max) => {
+      const el = page.querySelector(id);
+      if (!el) return;
+      const sync = () => { state[key] = clampNumberInput(el, min, max); updateSummary(); updateAdvBadge(); };
+      el.addEventListener('input', sync);
+      el.addEventListener('change', sync);
+      el.addEventListener('blur', sync);
+    };
+    bindNumber('#nt-frames-max', 'framesMax', 1, 60);
+    bindNumber('#nt-frames-steps', 'framesSteps', 1, 24);
+    bindNumber('#nt-vision-concurrency', 'visionConcurrency', 1, 4);
     page.querySelector('#nt-frame-appendix')?.addEventListener('change', (e) => { state.frameAppendix = e.target.checked; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-inline-frames')?.addEventListener('change', (e) => { state.inlineFrames = e.target.checked; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-reasoning')?.addEventListener('change', (e) => { state.reasoningEffort = e.target.value; updateSummary(); updateAdvBadge(); });
@@ -823,9 +845,9 @@ export default async function newTask() {
       glossary: state.glossary.trim() || null,
       frames: state.frames,
       factcheck: state.factcheck,
-      frames_max: numericOrNull(state.framesMax),
-      frames_steps: numericOrNull(state.framesSteps),
-      vision_concurrency: numericOrNull(state.visionConcurrency),
+      frames_max: clampedInt(state.framesMax, 1, 60),
+      frames_steps: clampedInt(state.framesSteps, 1, 24),
+      vision_concurrency: clampedInt(state.visionConcurrency, 1, 4),
       frame_appendix: state.frameAppendix,
       inline_frames: state.inlineFrames,
       timestamps: state.timestamps,

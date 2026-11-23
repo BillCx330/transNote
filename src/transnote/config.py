@@ -191,7 +191,7 @@ class LlmConfig(_Section):
     reasoning_effort: Literal["low", "medium", "high"] | None = None
     timeout_s: int = 120
     max_transcript_chars: int = 40000  # 超过这个长度才分段撰写
-    prompt_version: int = 37
+    prompt_version: int = 38
     # 写作阶段允许模型调工具（回看转写 / 补看一眼画面）。关掉就退回单次调用。
     write_tools: bool = True
     # 两套供应商配置，切换时只覆盖上面的扁平字段，不复制整份 config.yaml。
@@ -216,7 +216,7 @@ class FramesConfig(_Section):
     # agent：模型自己决定看哪一帧（工具循环）；keywords：旧的固定词表。
     # 模型不支持 tool calling 或调用失败时，agent 会自动退回 keywords。
     mode: Literal["agent", "keywords"] = "agent"
-    max_per_episode: int = Field(default=20, ge=1, le=60)  # 同时是 agent 的取帧预算
+    max_per_episode: int = Field(default=30, ge=1, le=60)  # 同时是 agent 的取帧预算
     agent_max_steps: int = Field(default=16, ge=1, le=24)  # 循环轮数上限
     vision_max_tokens: int = 5000  # 思考型模型会先烧推理 token，给小了正文为空
     # 视觉转文字的并发数。截图仍串行（ffmpeg/视频流），只并发慢的视觉请求；
@@ -381,7 +381,7 @@ class Config(_Section):
                 "vision_base_url": self.llm.base_url,
                 "vision_max_tokens": self.frames.vision_max_tokens,
                 # agent 的取帧提示词/工具变了就重选帧；并发数不影响产物，不进来。
-                "agent_version": 2,
+                "agent_version": 3,
             },
             "outline": {
                 "enabled": self.llm.enabled,

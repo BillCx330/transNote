@@ -330,6 +330,10 @@ class TaskRuntime:
                 (getattr(r, "error", None) for r in results if getattr(r, "status", "") == "failed"),
                 None,
             )
+        # 运行中被服务重启标记过 error 的任务，正常跑完后必须把旧错误清掉，
+        # 否则历史页会同时显示“done”和“服务重启，任务中断”。
+        if not error and status != "failed":
+            error = ""
         try:
             db = Database(cfg.data_dir / "transnote.db")
             try:
