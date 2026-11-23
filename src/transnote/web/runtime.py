@@ -32,6 +32,7 @@ STAGE_LABELS = {
     "normalize": "清洗",
     "segment": "分章",
     "frames": "取帧",
+    "outline": "规划",
     "summarize": "整理",
     "render": "渲染",
 }

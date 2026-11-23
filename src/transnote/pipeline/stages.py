@@ -619,6 +619,79 @@ def low_content_reason(segments: list[Segment], duration_ms: int) -> str | None:
     return None
 
 
+def stage_outline(ctx: Ctx) -> None:
+    """先规划知识点结构，独立于时间轴章节和最终写作。"""
+    ep = ctx.episode
+    store = ctx.store
+    segments = store.read_segments(ctx.course.id, ep.idx)
+    sections_data = store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["segment"]) or {}
+    sections = [Section.from_dict(s) for s in sections_data.get("sections", [])]
+    empty = {
+        "content_type": "general",
+        "note_title": ep.title,
+        "learner_goal": "",
+        "sections": [],
+    }
+    if (
+        not segments
+        or not sections
+        or ctx.force_extractive
+        or not ctx.cfg.llm.enabled
+        or low_content_reason(segments, ep.duration_ms)
+    ):
+        store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["outline"], empty)
+        return
+
+    from ..summarize.author import PLAN_SAMPLE_CHARS, _sample_for_plan, plan_note
+
+    client = build_client(
+        ctx.cfg.llm, session_id=f"transnote-{ctx.course.id}-{ep.id}-outline"
+    )
+    if client is None:
+        store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["outline"], empty)
+        return
+    try:
+        profile_label = {
+            "programming": "编程",
+            "math": "数学",
+            "language": "语言",
+            "general": "通识",
+        }.get(ctx.cfg.course_profile, "")
+        course_map = ""
+        try:
+            from ..render.markdown import read_course_index
+
+            course_map = read_course_index(ctx.cfg, ctx.course, before_idx=ep.idx)
+        except Exception:
+            course_map = ""
+        total_chars = sum(len(s.text) for s in segments if "noise" not in s.flags)
+        max_chars = ctx.cfg.llm.max_transcript_chars
+        budget = min(240_000, max(max_chars * 3, PLAN_SAMPLE_CHARS))
+        plan_segments = (
+            segments if total_chars <= max_chars
+            else _sample_for_plan(segments, budget)
+        )
+        plan = plan_note(
+            client,
+            ctx.course.title,
+            ep.title,
+            plan_segments,
+            profile_hint=profile_label,
+            glossary=(ctx.cfg.asr.initial_prompt or "").strip(),
+            course_map=course_map,
+        )
+        store.write_json(
+            ctx.course.id, ep.idx, FILE_OF_STAGE["outline"], plan.to_dict()
+        )
+        ctx.log(f"  知识点规划：{len(plan.sections)} 节")
+    except Exception as e:
+        # 规划失败不阻断：summarize 会再试一次（或走抽取式）。
+        ctx.log(f"  知识点规划失败（{type(e).__name__}: {str(e)[:100]}），写作阶段回退")
+        store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["outline"], empty)
+    finally:
+        client.close()
+
+
 def stage_summarize(ctx: Ctx) -> None:
     """把逐章文本压成要点。失败一律降级，绝不让整集出不来。"""
     ep = ctx.episode
@@ -662,6 +735,14 @@ def stage_summarize(ctx: Ctx) -> None:
     if visual:
         ctx.log(f"  画面信息 {len(prev_frames)} 帧参与写作")
 
+    outline_data = ctx.store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["outline"]) or {}
+    plan = None
+    if outline_data.get("sections"):
+        from ..summarize.schema import NotePlan
+
+        plan = NotePlan.from_dict(outline_data)
+        ctx.log(f"  使用独立规划：{len(plan.sections)} 个知识点")
+
     # 写作时模型可能再要一两帧（读到某处才发现文字不够），这里给它一个取帧器；
     # 新取的帧要并回 frames.json，否则渲染时看不到。
     grabber = None
@@ -682,6 +763,7 @@ def stage_summarize(ctx: Ctx) -> None:
             visual=visual,
             grab=grab,
             visual_getter=(lambda: _visual_brief(grabber.frames)) if grabber else None,
+            plan=plan,
         )
     finally:
         if grabber is not None:
@@ -1046,6 +1128,7 @@ HANDLERS = {
     "transcribe": stage_transcribe,
     "normalize": stage_normalize,
     "segment": stage_segment,
+    "outline": stage_outline,
     "summarize": stage_summarize,
     "frames": stage_frames,
     "render": stage_render,

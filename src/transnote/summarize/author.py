@@ -1077,6 +1077,7 @@ def author_note(
     factcheck: bool = False,
     factcheck_max_claims: int = 40,
     visual_getter: Callable[[], str] | None = None,
+    plan: NotePlan | None = None,
     log=None,
     on_progress=None,
 ) -> NoteSummary:
@@ -1098,10 +1099,11 @@ def author_note(
             on_progress(0.15, "规划结构")
         plan_segments = usable
         plan_started = time.monotonic()
-        plan = plan_note(
-            client, course, episode, usable, profile_hint=course_profile,
-            glossary=glossary, course_map=course_map,
-        )
+        if plan is None:
+            plan = plan_note(
+                client, course, episode, usable, profile_hint=course_profile,
+                glossary=glossary, course_map=course_map,
+            )
         _say(
             f"  规划：{TYPE_LABEL.get(plan.content_type, plan.content_type)}，"
             f"{len(plan.sections)} 个知识点（{time.monotonic() - plan_started:.0f}s）"
@@ -1125,10 +1127,11 @@ def author_note(
         if on_progress:
             on_progress(0.1, "规划结构")
         plan_segments = _sample_for_plan(usable, plan_budget)
-        plan = plan_note(
-            client, course, episode, plan_segments, profile_hint=course_profile,
-            glossary=glossary, course_map=course_map,
-        )
+        if plan is None:
+            plan = plan_note(
+                client, course, episode, plan_segments, profile_hint=course_profile,
+                glossary=glossary, course_map=course_map,
+            )
         parts = []
         written: list[str] = []
         # 分段撰写时，每一段都看不到别的段：read_transcript 让模型能回看全文

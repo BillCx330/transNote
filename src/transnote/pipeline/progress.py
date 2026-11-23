@@ -62,6 +62,8 @@ def stage_priors(
         "transcribe": seconds / speed,
         "normalize": 1.0 + seconds * _NORMALIZE_PER_S,
         "segment": _SEGMENT_S,
+        # 规划一次模型调用；真正写正文在 summarize。
+        "outline": 18.0 if llm else 0.5,
         "summarize": (_LLM_FIXED_S + seconds * _LLM_PER_S) if llm else 2.0,
         "frames": _FRAMES_S if frames else 0.2,
         "render": _RENDER_S,

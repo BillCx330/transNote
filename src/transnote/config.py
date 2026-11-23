@@ -378,6 +378,17 @@ class Config(_Section):
                 "vision_base_url": self.llm.base_url,
                 "vision_max_tokens": self.frames.vision_max_tokens,
             },
+            "outline": {
+                "enabled": self.llm.enabled,
+                "preset": self.llm.active_preset or "",
+                "base_url": self.llm.base_url,
+                "model": self.llm.model,
+                "prompt_version": self.llm.prompt_version,
+                "reasoning_effort": self.llm.reasoning_effort,
+                "max_transcript_chars": self.llm.max_transcript_chars,
+                "course_profile": self.course_profile,
+                "glossary": self.asr.initial_prompt or "",
+            },
             "summarize": {
                 "enabled": self.llm.enabled,
                 "preset": self.llm.active_preset or "",

@@ -1,9 +1,9 @@
-import { api } from '../api.js?v=20261122-rc71';
-import { esc, fmtWhen, fmtDuration, emptyState, thumb, toast } from '../ui.js?v=20261122-rc71';
+import { api } from '../api.js?v=20261122-rc72';
+import { esc, fmtWhen, fmtDuration, emptyState, thumb, toast } from '../ui.js?v=20261122-rc72';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
-  frames: '取帧', summarize: '整理', render: '渲染',
+  frames: '取帧', outline: '规划', summarize: '整理', render: '渲染',
 };
 
 function stat(label, value, meta = '') {
