@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261122-rc77';
-import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261122-rc77';
-import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261122-rc77';
+import { api } from '../api.js?v=20261122-rc78';
+import { esc, fmtWhen, toast, confirmDialog, enhanceSelects } from '../ui.js?v=20261122-rc78';
+import { getTheme, setTheme, getAccent, setAccent, ACCENTS } from '../theme.js?v=20261122-rc78';
 
 function fmtBytes(n) {
   const value = Number(n || 0);
@@ -56,7 +56,7 @@ export default async function settings({ query }) {
   }
 
   function layout(body) {
-    return `<div class="page-head"><div><h1>设置</h1><div class="sub">凭据、模型、外观与数据维护。</div></div></div>
+    return `<div class="page-head"><div><h1>设置</h1><div class="sub">凭据、模型、处理默认值、外观、数据与诊断。</div></div></div>
       <div class="settings-layout">
         <nav class="settings-nav">${SECTIONS.map(([k, l]) => `<button class="${section === k ? 'active' : ''}" data-section="${k}">${l}</button>`).join('')}</nav>
         <div id="settings-body">${body}</div>
@@ -205,24 +205,25 @@ export default async function settings({ query }) {
     return `<div class="card settings-card"><div class="card-head"><h3>处理默认值</h3><div class="right">${badge}</div></div><div class="card-body">
       <div class="hint" style="margin-bottom:14px">这些是全局默认；新建任务里的显式选项会覆盖本次任务。保存写入 <code>data/web_settings.yaml</code>，不改动 config.yaml 的注释和排版。</div>
       <div class="form-grid">
-        <label class="field"><span>默认供应商</span><select class="select" id="proc-llm-preset">${(cfg.llm_presets || []).map((x) => `<option value="${esc(x.preset)}" ${x.preset === p.llm_preset ? 'selected' : ''}>${esc(x.label || x.preset)}${x.configured ? '' : '（未配置 Key）'}</option>`).join('')}</select></label>
-        <label class="field"><span>按需截图</span><label class="check-control"><input type="checkbox" id="proc-frames" ${ck(p.frames_enabled)}><span>允许模型自己决定看画面</span></label></label>
-        <label class="field"><span>截图上限</span><input class="input" id="proc-frames-max" type="number" min="1" max="60" value="${esc(p.frames_max ?? 30)}"><span class="hint">长课建议 30–60</span></label>
-        <label class="field"><span>取帧轮数</span><input class="input" id="proc-frames-steps" type="number" min="1" max="24" value="${esc(p.frames_steps ?? 16)}"></label>
-        <label class="field"><span>视觉并发</span><input class="input" id="proc-vision-concurrency" type="number" min="1" max="4" value="${esc(p.vision_concurrency ?? 2)}"><span class="hint">接口限流时调回 1</span></label>
-        <label class="field"><span>正文内联截图</span><label class="check-control"><input type="checkbox" id="proc-inline" ${ck(p.inline_frames)}><span>把图示/截图放进正文</span></label></label>
-        <label class="field"><span>文末画面摘录</span><label class="check-control"><input type="checkbox" id="proc-appendix" ${ck(p.frame_appendix)}><span>保留截图与画面文字</span></label></label>
-        <label class="field"><span>标题 emoji</span><label class="check-control"><input type="checkbox" id="proc-emoji" ${ck(p.emoji_headings)}><span>标题前的装饰符号</span></label></label>
-        <label class="field"><span>时间戳</span><label class="check-control"><input type="checkbox" id="proc-timestamps" ${ck(p.timestamps)}><span>文末时间轴</span></label></label>
-        <label class="field"><span>原始转写</span><label class="check-control"><input type="checkbox" id="proc-raw" ${ck(p.raw_subtitle)}><span>文末折叠附全文</span></label></label>
-        <label class="field"><span>事实核查</span><label class="check-control"><input type="checkbox" id="proc-factcheck" ${ck(p.factcheck_enabled)}><span>claim 级核查</span></label></label>
-        <label class="field"><span>事实核查 claim 上限</span><input class="input" id="proc-factcheck-max" type="number" min="1" max="120" value="${esc(p.factcheck_max_claims ?? 60)}"></label>
-        <label class="field"><span>分段撰写阈值（字）</span><input class="input" id="proc-max-transcript" type="number" min="4000" max="200000" step="1000" value="${esc(p.max_transcript_chars ?? 40000)}"></label>
-        <label class="field"><span>写作工具循环</span><label class="check-control"><input type="checkbox" id="proc-write-tools" ${ck(p.write_tools)}><span>允许回看转写/补看画面</span></label></label>
-        <label class="field"><span>转写设备</span><select class="select" id="proc-asr-device">${[['auto', '自动'], ['cpu', 'CPU'], ['cuda', 'GPU / CUDA']].map(([k, l]) => `<option value="${k}" ${p.asr_device === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-        <label class="field"><span>保留音频</span><label class="check-control"><input type="checkbox" id="proc-keep-audio" ${ck(p.keep_audio)}><span>保留 wav</span></label></label>
-        <label class="field"><span>术语表来源</span><select class="select" id="proc-glossary-mode">${[['title+subtitle', '标题 + 字幕'], ['title', '只用标题'], ['subtitle', '只用字幕'], ['off', '不用']].map(([k, l]) => `<option value="${k}" ${p.glossary_mode === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="field"><span>默认供应商</span><select class="select" id="proc-llm-preset">${(cfg.llm_presets || []).map((x) => `<option value="${esc(x.preset)}" ${x.preset === p.llm_preset ? 'selected' : ''}>${esc(x.label || x.preset)}${x.configured ? '' : '（未配置 Key）'}</option>`).join('')}</select><span class="hint">只影响之后的新任务；新建页仍可单独切换</span></label>
+        <label class="field"><span>按需截图</span><label class="check-control"><input type="checkbox" id="proc-frames" ${ck(p.frames_enabled)}><span>允许模型自己决定看画面</span></label><span class="hint">关掉后不取帧，只保留转写文字</span></label>
+        <label class="field"><span>截图上限</span><input class="input" id="proc-frames-max" type="number" min="1" max="60" value="${esc(p.frames_max ?? 30)}"><span class="hint">单集最多几张；长课建议 30–60</span></label>
+        <label class="field"><span>取帧轮数</span><input class="input" id="proc-frames-steps" type="number" min="1" max="24" value="${esc(p.frames_steps ?? 16)}"><span class="hint">模型决定看哪些画面的工具循环上限</span></label>
+        <label class="field"><span>视觉并发</span><input class="input" id="proc-vision-concurrency" type="number" min="1" max="4" value="${esc(p.vision_concurrency ?? 2)}"><span class="hint">同时转写几张截图；接口限流时调回 1</span></label>
+        <label class="field"><span>正文内联截图</span><label class="check-control"><input type="checkbox" id="proc-inline" ${ck(p.inline_frames)}><span>把图示/截图放进正文</span></label><span class="hint">模型没放时按知识点自动补一张</span></label>
+        <label class="field"><span>文末画面摘录</span><label class="check-control"><input type="checkbox" id="proc-appendix" ${ck(p.frame_appendix)}><span>保留截图与画面文字</span></label><span class="hint">已内联的帧不会重复出现</span></label>
+        <label class="field"><span>标题 emoji</span><label class="check-control"><input type="checkbox" id="proc-emoji" ${ck(p.emoji_headings)}><span>标题前的装饰符号</span></label><span class="hint">「画面摘录」标题固定不带 emoji</span></label>
+        <label class="field"><span>时间戳</span><label class="check-control"><input type="checkbox" id="proc-timestamps" ${ck(p.timestamps)}><span>文末时间轴</span></label><span class="hint">至少两个章节时生成</span></label>
+        <label class="field"><span>原始转写</span><label class="check-control"><input type="checkbox" id="proc-raw" ${ck(p.raw_subtitle)}><span>文末折叠附全文</span></label><span class="hint">方便核对原话，但会让文件变大</span></label>
+        <label class="field"><span>事实核查</span><label class="check-control"><input type="checkbox" id="proc-factcheck" ${ck(p.factcheck_enabled)}><span>claim 级核查</span></label><span class="hint">只阻塞错误归属、虚构视频细节和可证伪事实</span></label>
+        <label class="field"><span>事实核查 claim 上限</span><input class="input" id="proc-factcheck-max" type="number" min="1" max="120" value="${esc(p.factcheck_max_claims ?? 60)}"><span class="hint">长笔记建议 60–120；只核查高风险声明</span></label>
+        <label class="field"><span>分段撰写阈值（字）</span><input class="input" id="proc-max-transcript" type="number" min="4000" max="200000" step="1000" value="${esc(p.max_transcript_chars ?? 40000)}"><span class="hint">转写超过此长度才分段写作；长课不要调太低</span></label>
+        <label class="field"><span>写作工具循环</span><label class="check-control"><input type="checkbox" id="proc-write-tools" ${ck(p.write_tools)}><span>允许回看转写/补看画面</span></label><span class="hint">关掉后退回单次写作，长课质量可能下降</span></label>
+        <label class="field"><span>转写设备</span><select class="select" id="proc-asr-device">${[['auto', '自动'], ['cpu', 'CPU'], ['cuda', 'GPU / CUDA']].map(([k, l]) => `<option value="${k}" ${p.asr_device === k ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="hint">GPU 不可用时选强制 GPU 会失败</span></label>
+        <label class="field"><span>保留音频</span><label class="check-control"><input type="checkbox" id="proc-keep-audio" ${ck(p.keep_audio)}><span>保留 wav</span></label><span class="hint">方便复查/重跑，但占磁盘</span></label>
+        <label class="field"><span>术语表来源</span><select class="select" id="proc-glossary-mode">${[['title+subtitle', '标题 + 字幕'], ['title', '只用标题'], ['subtitle', '只用字幕'], ['off', '不用']].map(([k, l]) => `<option value="${k}" ${p.glossary_mode === k ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="hint">自动从标题/字幕补充专名，减少听错</span></label>
         <label class="field"><span>B 站请求最小间隔（毫秒）</span><input class="input" id="proc-rate-interval" type="number" min="0" max="10000" step="100" value="${esc(p.rate_min_interval_ms ?? 1500)}"><span class="hint">调大可降低风控风险，但会更慢</span></label>
+        <label class="field full"><span>术语表 / 关键词</span><textarea class="input" id="proc-glossary" rows="3" maxlength="500" placeholder="Copilot, PyCharm, Command, 三极管, 戴维南定理">${esc(p.glossary || '')}</textarea><span class="hint">逗号分隔的课程专名/关键词，作为全局兜底；新建任务里的手动术语表会覆盖这里的值</span></label>
       </div>
       <div class="row wrap" style="margin-top:16px"><button class="btn primary" id="proc-save">保存默认值</button><button class="btn danger" id="proc-reset" ${p.overridden ? '' : 'disabled'}>恢复 config.yaml</button></div>
       <div id="proc-result" class="mini" style="margin-top:8px"></div>
@@ -423,6 +424,7 @@ export default async function settings({ query }) {
           asr_device: page.querySelector('#proc-asr-device').value,
           keep_audio: page.querySelector('#proc-keep-audio').checked,
           glossary_mode: page.querySelector('#proc-glossary-mode').value,
+          glossary: page.querySelector('#proc-glossary').value.trim(),
           rate_min_interval_ms: num('#proc-rate-interval', 0, 10000, 'B 站请求间隔'),
         };
         const r = await api.post('/api/settings/processing', payload);

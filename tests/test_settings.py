@@ -169,6 +169,7 @@ def test_new_task_frontend_covers_the_grab_contract():
     assert "/api/tiers/custom" in settings
     assert "/api/settings/processing" in settings
     assert "doctor-run" in settings
+    assert "proc-glossary" in settings
     assert "tier-save" in settings
 
 

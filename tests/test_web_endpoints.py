@@ -142,13 +142,16 @@ def test_processing_settings_save_and_reset(tmp_path, monkeypatch):
                 "frames_max": 45,
                 "vision_concurrency": 4,
                 "rate_min_interval_ms": 2500,
+                "glossary": "Copilot, PyCharm",
             },
         )
         assert r.status_code == 200, r.text
         assert r.json()["processing"]["frames_max"] == 45
+        assert r.json()["processing"]["glossary"] == "Copilot, PyCharm"
         saved = (tmp_path / "web_settings.yaml").read_text(encoding="utf-8")
         assert "max_per_episode: 45" in saved
         assert "min_interval_ms: 2500" in saved
+        assert "initial_prompt: Copilot, PyCharm" in saved
         got = client.get("/api/settings").json()["processing"]
         assert got["frames_max"] == 45
         assert got["overridden"] is True

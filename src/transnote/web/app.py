@@ -708,6 +708,7 @@ def meta() -> dict:
         "tiers": [_tier_payload(t) for t in list_tiers(cfg.data_dir)],
         "model": cfg.llm.model,
         "llm_preset": cfg.llm.active_preset or "",
+        "glossary": cfg.asr.initial_prompt or "",
         "llm_presets": presets,
         "course_profiles": course_profiles,
         "asr": _asr_meta(),
@@ -718,6 +719,7 @@ def meta() -> dict:
         "defaults": {
             "quality": cfg.quality.profile,
             "llm_preset": cfg.llm.active_preset or "",
+        "glossary": cfg.asr.initial_prompt or "",
             "course_profile": "auto",
             "no_llm": not cfg.llm.enabled,
             "review_rounds": spec.review_rounds,
@@ -767,6 +769,7 @@ def _processing_payload(cfg: Config) -> dict:
     return {
         "overridden": path.is_file(),
         "llm_preset": cfg.llm.active_preset or "",
+        "glossary": cfg.asr.initial_prompt or "",
         "frames_enabled": cfg.frames.enabled,
         "frames_max": cfg.frames.max_per_episode,
         "frames_steps": cfg.frames.agent_max_steps,
@@ -806,6 +809,7 @@ class ProcessingReq(BaseModel):
     glossary_mode: Literal["off", "title", "subtitle", "title+subtitle"] | None = None
     rate_min_interval_ms: int | None = Field(None, ge=0, le=10000)
     llm_preset: str | None = None
+    glossary: str | None = Field(None, max_length=500)
 
 
 _PROCESSING_MAP: dict[str, tuple[str, str]] = {
@@ -827,6 +831,7 @@ _PROCESSING_MAP: dict[str, tuple[str, str]] = {
     "glossary_mode": ("asr", "glossary_mode"),
     "rate_min_interval_ms": ("source", "rate_limit"),
     "llm_preset": ("llm", "active_preset"),
+    "glossary": ("asr", "initial_prompt"),
 }
 
 

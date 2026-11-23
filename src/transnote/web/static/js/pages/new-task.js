@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261122-rc77';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261122-rc77';
-import { navigate } from '../router.js?v=20261122-rc77';
+import { api } from '../api.js?v=20261122-rc78';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261122-rc78';
+import { navigate } from '../router.js?v=20261122-rc78';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -653,7 +653,7 @@ export default async function newTask() {
 
   function paint() {
     const step = state.step;
-    page.innerHTML = `<div class="page-head"><div><h1>新建任务</h1><div class="sub">粘贴链接，确认范围，然后交给流水线。</div></div></div>
+    page.innerHTML = `<div class="page-head"><div><h1>新建任务</h1><div class="sub">粘贴链接，确认范围；转写、规划、截图与事实核查会自动完成。</div></div></div>
       <div id="cookie-warning">${cookieWarningHtml()}</div>
       ${stepBar()}
       <div class="newtask-layout">
