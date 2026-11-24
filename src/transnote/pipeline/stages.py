@@ -734,7 +734,12 @@ def stage_summarize(ctx: Ctx) -> None:
 
     # 取帧阶段排在前面，画面里读到的文字在这里参与写作（纠正听错的产品名/符号）
     frames_data = ctx.store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"]) or {}
-    prev_frames = list(frames_data.get("frames") or [])
+    all_frames = list(frames_data.get("frames") or [])
+    # 写作阶段补抓的帧标记 origin=summary；重跑 summarize 时只把 frames 阶段
+    # 的帧当输入，避免上一次补抓的帧污染提示词和 max_per_episode 配额。
+    prev_frames = [
+        f for f in all_frames if str(f.get("origin") or "frames") != "summary"
+    ]
     visual = _visual_brief(
         prev_frames, include_images=ctx.cfg.render.inline_frames
     )
@@ -754,7 +759,7 @@ def stage_summarize(ctx: Ctx) -> None:
     grabber = None
     grab = None
     if ctx.cfg.frames.enabled and ctx.cfg.frames.mode == "agent":
-        grabber = FrameGrabber(ctx, existing=prev_frames)
+        grabber = FrameGrabber(ctx, existing=prev_frames, origin="summary")
         grab = grabber.capture
     try:
         summary = summarize(
@@ -772,7 +777,7 @@ def stage_summarize(ctx: Ctx) -> None:
                 getattr(grabber, "capture_many", None) if grabber is not None else None
             ),
             visual_getter=(
-                lambda: _visual_brief(grabber.frames if grabber else prev_frames)
+                lambda: _visual_full(grabber.frames if grabber else prev_frames)
             ),
             plan=plan,
         )
@@ -863,6 +868,18 @@ def _no_visual_info(text: str) -> bool:
     return any(text.startswith(p) for p in _NO_VISUAL_INFO)
 
 
+def _visual_full(frames: list[dict]) -> str:
+    """事实核查用：保留每帧完整画面文字，不做 320 字截断。"""
+    lines: list[str] = []
+    for f in frames:
+        text = (f.get("text") or "").strip()
+        if not text or _no_visual_info(text):
+            continue
+        at = int(f.get("at_ms") or 0)
+        lines.append(f"[{ms_to_ts(at)}] {text}")
+    return "\n".join(lines)
+
+
 def _visual_brief(
     frames: list[dict], total_limit: int | None = None, each_limit: int = 320,
     *, include_images: bool = False,
@@ -912,9 +929,12 @@ class FrameGrabber:
     `frames.json`，否则渲染时看不到——所以把"取帧"从函数闭包提升成对象。
     """
 
-    def __init__(self, ctx: Ctx, existing: list[dict] | None = None) -> None:
+    def __init__(
+        self, ctx: Ctx, existing: list[dict] | None = None, *, origin: str = "frames"
+    ) -> None:
         self.ctx = ctx
         self.frames: list[dict] = [dict(x) for x in (existing or [])]
+        self.origin = origin
         self._streams = None
         self._lock = threading.Lock()
         self._log_lock = threading.Lock()
@@ -952,7 +972,7 @@ class FrameGrabber:
     def _duplicate(self, at_ms: int) -> dict | None:
         gap = max(2000, self.ctx.cfg.frames.min_gap_ms)
         for f in self.frames:
-            if int(f["at_ms"]) // gap == at_ms // gap:
+            if abs(int(f["at_ms"]) - at_ms) < gap:
                 return f
         return None
 
@@ -1028,6 +1048,7 @@ class FrameGrabber:
                     "reason": reason,
                     "image": self.ctx.store.rel(out),
                     "text": text,
+                    "origin": self.origin,
                 }
             )
             count = len(self.frames)
@@ -1100,7 +1121,7 @@ class FrameGrabber:
         cfg = self.ctx.cfg
         results = [""] * len(items)
         jobs: list[tuple[int, int, str, Path, Section | None]] = []
-        reserved: set[int] = set()
+        reserved: list[int] = []
         gap = max(2000, int(cfg.frames.min_gap_ms))
         with self._lock:
             for i, (at_ms, reason) in enumerate(items):
@@ -1108,8 +1129,7 @@ class FrameGrabber:
                 if len(self.frames) + len(jobs) >= cfg.frames.max_per_episode:
                     results[i] = f"已达截图上限 {cfg.frames.max_per_episode} 帧，不再取。"
                     continue
-                bucket = at_ms // gap
-                if bucket in reserved:
+                if any(abs(at_ms - other) < gap for other in reserved):
                     results[i] = f"这一批里 {ms_to_ts(at_ms)} 附近已经取过，跳过。"
                     continue
                 hit = self._duplicate(at_ms)
@@ -1119,7 +1139,7 @@ class FrameGrabber:
                         f"{(hit.get('text') or '')[:300]}"
                     )
                     continue
-                reserved.add(bucket)
+                reserved.append(at_ms)
                 jobs.append(
                     (i, at_ms, reason, self._dir / f"frame_{at_ms:09d}.jpg", None)
                 )
@@ -1265,6 +1285,9 @@ def stage_frames(ctx: Ctx) -> None:
     # 到这里 requests 一定不是 None：agent 返回 None/抛异常都会走上面的
     # keyword 降级并重新赋值，没有可取的帧时也已提前 return。
     wanted = {int(r.at_ms) for r in requests}
+    # keywords 模式的请求时间没有经过 FrameGrabber 的 duration-500 钳制，
+    # 尾帧会被写成 29.5s 而 wanted 里还是 30s，随后被静默删掉。
+    wanted |= {grabber._clamp_at(int(r.at_ms)) for r in requests}
     frames = [c for c in captured if c["at_ms"] in wanted]
     keep = {c["image"].rsplit("/", 1)[-1] for c in frames}
     for img in grabber._dir.glob("frame_*.jpg"):

@@ -227,6 +227,82 @@ def test_general_fact_uncertain_is_not_audit_noise_but_video_specific_is():
     assert [i["claim"]["id"] for i in issues] == ["c2"]
 
 
+def test_normal_hotkey_fact_is_extracted_without_author_heading():
+    claims = _claims_from_note("按 `Ctrl+F` 可以搜索当前文件。")
+    assert claims and claims[0].relation == "general_fact"
+    assert claims[0].kind == "api"
+
+
+def test_prompt_heading_does_not_mark_whole_section_as_author():
+    note = "## Prompt 提示词工程\n\n`Ctrl+F` 是搜索。\n\n## 小结\n\n一次只加一个快捷键。\n"
+    claims = {c.quote: c for c in _claims_from_note(note)}
+    assert claims["`Ctrl+F` 是搜索。"].relation == "general_fact"
+    assert claims["一次只加一个快捷键。"].relation == "author_supplement"
+
+
+def test_teacher_attribution_beats_casual_correction_word():
+    claims = _claims_from_note("实际上老师说 Ctrl+R 是逐个替换。")
+    assert claims and claims[0].relation == "source_attribution"
+
+
+def test_source_index_matches_cross_sentence_quote():
+    idx = SourceIndex.from_texts(
+        [{"text": "默认超时"}, {"text": "是 120 秒"}, {"text": "超过后会重试"}]
+    )
+    assert idx.has_text("默认超时是 120 秒")
+
+
+def test_local_supported_requires_tokens_in_same_span():
+    from transnote.factcheck.verify import _local_supported
+
+    claim = Claim(
+        "c1", "main.py 的第 12 行输出了 999", kind="file",
+        scope="video", relation="video_specific",
+    )
+    split = SourceIndex.from_texts(
+        [
+            {"text": "打开 main.py"},
+            {"text": "这里讲别的内容"},
+            {"text": "继续讲别的内容"},
+            {"text": "还是别的内容"},
+            {"text": "第 12 行是循环"},
+        ]
+    )
+    assert not _local_supported(claim, split)
+    same = SourceIndex.from_texts([{"text": "main.py 第 12 行输出了 999"}])
+    assert _local_supported(claim, same)
+
+
+def test_real_filename_plus_fake_number_still_blocks():
+    claim = Claim(
+        "c1", "运行 main.py 输出了 999", kind="file",
+        scope="video", relation="video_specific",
+    )
+    client = FakeFactClient(
+        checks=[{"claim_id": "c1", "status": "unsupported_video_specific", "confidence": "high"}]
+    )
+    idx = SourceIndex.from_texts([{"text": "打开 main.py，运行后输出 123。"}])
+    report = verify_claims(client, [claim], idx)
+    assert report.blocking
+
+
+def test_repair_handles_remaining_claims_after_some_replacements():
+    note = "## 结果\n\n运行 main.py 输出了 50W。\n\n第 12 行有 dataclass。\n"
+    client = FakeFactClient(
+        claims=[
+            {"quote": "运行 main.py 输出了 50W。", "kind": "number", "scope": "video", "relation": "video_specific"},
+            {"quote": "第 12 行有 dataclass。", "kind": "file", "scope": "video", "relation": "video_specific"},
+        ],
+        checks=[
+            {"claim_id": "c1", "status": "unsupported_video_specific", "confidence": "high", "replacement": "运行 main.py 输出了 44W。"},
+            {"claim_id": "c2", "status": "unsupported_video_specific", "confidence": "high"},
+        ],
+        patches=[{"claim_id": "c2", "find": "第 12 行有 dataclass。", "replace": "第 12 行是循环。"}],
+    )
+    report, fixed = audit_note(client, note, [_seg(1, "原文")])
+    assert "44W" in fixed and "第 12 行是循环。" in fixed
+
+
 def test_repair_can_ask_model_for_minimal_patch():
     note = "## 1. 结果\n\n运行结果是 50W。\n"
     client = FakeFactClient(

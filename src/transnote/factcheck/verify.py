@@ -65,7 +65,7 @@ def _parse_ids(value) -> tuple[str, ...]:
 _QUOTE_SPECIFIC = re.compile(r"(\d|[A-Za-z_]\w*\.\w+|[A-Za-z_]\w*\(\))")
 _LOCAL_SPECIFIC = re.compile(
     r"(第\s*\d+\s*[行页个章节]"
-    r"|\d+(?:\.\d+)*(?:%|℃|°|W|V|A|GB|MB|KB|ms|s|分钟|小时|元|块)"
+    r"|\d+(?:\.\d+)*(?:%|℃|°|W|V|A|GB|MB|KB|ms|s|分钟|小时|元|块)?"
     r"|[A-Za-z_][A-Za-z0-9_+#.\-]{2,}\.(?:py|js|ts|java|cpp|go|rs|md|json|yaml|yml|txt)"
     r"|[A-Za-z_][A-Za-z0-9_]*\(\))"
 )
@@ -106,12 +106,20 @@ def _valid_quote(
 def _has_strong_hit(hits) -> bool:
     if not hits:
         return False
-    hit = hits[0]
-    # 只靠几个常见二元组不算强证据；精确命中或具体 token 才算。
-    return bool(hit.exact or hit.matched_tokens or hit.score >= 58.0)
+    for hit in hits:
+        # 只有逐字命中，或“高重合 + 至少两个具体 token”才算强证据。
+        # 不能因为任意一个文件名命中，就把模型的 unsupported 判定吞掉。
+        if hit.exact:
+            return True
+        if hit.score >= 80.0 and len(hit.matched_tokens) >= 2:
+            return True
+    return False
 
 
 _NUM = re.compile(r"-?\d+(?:\.\d+)?")
+_NUMERIC_CLAIM = re.compile(
+    r"(差|多|少|倍|约|合计|总共|平均|比例|百分比|增长|下降|除以|乘以)"
+)
 _INFERENCE = re.compile(
     r"(参数表|看不出来|看不出|隐藏|意味着|说明|实际上|更准确|严格来说|"
     r"我认为|推测|大概|可能|应该)"
@@ -129,24 +137,28 @@ def _numbers(text: str) -> list[float]:
 
 
 def _numeric_derivable(claim: str, hits) -> bool:
-    """作者用候选证据里的数字算出的差值/比例，不能因为原文没有该结果就判编造。"""
+    """作者用同一段候选证据里的数字算出的差值/比例，不按虚构处理。"""
+    if not _NUMERIC_CLAIM.search(claim):
+        return False
     claimed = [
         n for n in _numbers(claim)[:12]
         if abs(n) >= 10 or not float(n).is_integer()
     ]
     if not claimed:
         return False
-    source: list[float] = []
     for hit in hits[:6]:
-        source.extend(_numbers(hit.span.text)[:30])
-    if len(source) < 2:
-        return False
-    for target in claimed:
+        source = _numbers(hit.span.text)[:30]
+        if len(source) < 2:
+            continue
+        candidates: set[float] = set()
         for i, a in enumerate(source):
             for b in source[i + 1 :]:
-                candidates = (abs(a - b), a + b, (a / b) if b else 0)
-                if any(abs(x - target) <= 0.011 for x in candidates):
-                    return True
+                candidates.add(abs(a - b))
+                candidates.add(a + b)
+                if b:
+                    candidates.add(a / b)
+        if all(any(abs(x - target) <= 0.011 for x in candidates) for target in claimed):
+            return True
     return False
 
 
@@ -159,7 +171,13 @@ def _local_supported(claim: Claim, index: SourceIndex) -> bool:
     tokens = [m.group(0) for m in _LOCAL_SPECIFIC.finditer(claim.quote)]
     if not tokens:
         return False
-    return all(index.contains_token(token) for token in tokens)
+    # 所有具体 token 必须在同一个证据 span 内，不能 A 处的文件名 + B 处的
+    # 数字拼出一条“看起来支持”的假证据。
+    for span in index.spans:
+        hay = span.normalized
+        if all(normalize_text(token) in hay for token in tokens):
+            return True
+    return False
 
 
 def _check_claim(claim: Claim, raw: dict, index: SourceIndex, hits) -> ClaimCheck:
@@ -214,7 +232,12 @@ def _check_claim(claim: Claim, raw: dict, index: SourceIndex, hits) -> ClaimChec
                     claim.id, "uncertain", confidence="low",
                     detail="模型认为归属不符，但检索到相近转写，需人工核对",
                 )
-            return ClaimCheck(claim.id, "misattributed", confidence=confidence or "medium", detail=detail or "原文没有对应归属依据")
+            return ClaimCheck(
+                claim.id, "misattributed",
+                confidence=confidence or "medium",
+                detail=detail or "原文没有对应归属依据",
+                replacement=replacement,
+            )
         if not _valid_quote(source_quote, index, attr_hits, claim_text=claim.quote):
             return ClaimCheck(
                 claim.id, "uncertain", confidence="low",
@@ -251,6 +274,7 @@ def _check_claim(claim: Claim, raw: dict, index: SourceIndex, hits) -> ClaimChec
                 claim.id, "unsupported_video_specific",
                 confidence=confidence or "medium",
                 detail=detail or "原文/画面没有这条具体信息",
+                replacement=replacement,
             )
         if status == "contradicted":
             if not _valid_quote(source_quote, index, hits, claim_text=claim.quote):

@@ -106,6 +106,14 @@ def test_frame_time_is_clamped_to_video_end() -> None:
     assert grabber._clamp_at(12_000) == 12_000
 
 
+def test_frame_duplicate_uses_absolute_time_gap() -> None:
+    """2499ms 和 2501ms 只差 2ms，不能因为整除分桶不同而各取一帧。"""
+    grabber = object.__new__(FrameGrabber)
+    grabber.ctx = SimpleNamespace(cfg=Config(frames={"min_gap_ms": 2500}))
+    grabber.frames = [{"at_ms": 2499, "text": "x"}]
+    assert grabber._duplicate(2501) is not None
+
+
 def test_capture_many_runs_vision_concurrently(tmp_path, monkeypatch) -> None:
     """批量取帧时，慢的视觉调用要并发出队；截图仍串行。"""
     cfg = Config(
@@ -216,8 +224,9 @@ def test_summarize_refreshes_frames_artifact_after_adding_frames(
         assert store.is_fresh(db, artifact_key, frames_path)
 
         class FakeGrabber:
-            def __init__(self, _ctx, existing=None) -> None:
+            def __init__(self, _ctx, existing=None, *, origin="frames") -> None:
                 self.frames = [dict(x) for x in (existing or [])]
+                self.origin = origin
 
             def capture(self, at_ms: int, reason: str = "") -> str:
                 self.frames.append(

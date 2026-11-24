@@ -102,7 +102,7 @@ def inline_frame_images(
     segments: list[Segment],
     *,
     max_chars: int,
-    max_total: int = 8,
+    max_total: int | None = None,
 ) -> tuple[str, int]:
     """在正文每个知识点下补一张截图。返回 (新正文, 插入张数)。"""
     md = markdown or ""
@@ -126,6 +126,8 @@ def inline_frame_images(
             section_heading[pi] = line_no
 
     # 正文已经内联过的图不再重复。
+    # 正文内联兜底按知识点数量走；长课不再被写死的 8 张卡住。
+    limit = max_total if max_total is not None else len(plan.sections)
     used = set(_IMAGE.findall(md))
     chosen: dict[int, tuple[int, str]] = {}
     for frame in sorted(frames, key=lambda f: int(f.get("at_ms") or 0)):
@@ -143,7 +145,7 @@ def inline_frame_images(
             continue
         chosen[pi] = (at_ms, image)
         used.add(image)
-        if len(chosen) >= max_total:
+        if len(chosen) >= limit:
             break
 
     if not chosen:

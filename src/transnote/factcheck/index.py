@@ -70,17 +70,24 @@ class SourceIndex:
     ) -> "SourceIndex":
         """从已经序列化的 segments 或纯画面文字构建索引。"""
         spans: list[SourceSpan] = []
-        for i, seg in enumerate(segments or [], start=1):
-            text = str(seg.get("text") or "").strip()
+        transcript = [
+            (str(seg.get("text") or "").strip(), int(seg.get("start_ms") or 0))
+            for seg in (segments or [])
+        ]
+        # 单句 span 会让“默认超时 / 是 120 秒”这种跨句事实既检不出也验不过。
+        # 用 3 句滑动窗口建索引，允许模型引用跨句原文；检索仍只取 Top-K。
+        for i in range(len(transcript)):
+            window = [t for t, _ in transcript[i : i + 3] if t]
+            text = " ".join(window).strip()
             if not text:
                 continue
             spans.append(
                 SourceSpan(
-                    id=f"t{i:04d}",
+                    id=f"t{i + 1:04d}",
                     kind="transcript",
                     text=text,
                     normalized=normalize_text(text),
-                    start_ms=int(seg.get("start_ms") or 0),
+                    start_ms=transcript[i][1],
                 )
             )
         visual = (visual_text or "").strip()

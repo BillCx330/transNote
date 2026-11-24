@@ -572,6 +572,36 @@ def test_emoji_on_is_optional():
     assert "每个 `##` 标题前加" not in write_prompt
 
 
+def test_plan_sample_covers_tail_and_spreads_across_course():
+    """长课规划不能只取最后一句；最后一个采样窗口必须贴住全文末尾。"""
+    from transnote.summarize.author import _sample_for_plan
+
+    segs = [
+        Segment(
+            id=f"s{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
+            text="课程内容" * 125, source="asr",
+        )
+        for i in range(200)
+    ]
+    out = _sample_for_plan(segs, 20_000)
+    assert out[0].id == "s0"
+    assert out[-1].id == "s199"
+    assert len(out) < len(segs)
+    assert len({s.start_ms // 60_000 for s in out}) >= 5
+
+
+def test_merge_by_headings_keeps_code_blocks_and_blank_lines():
+    from transnote.summarize.author import merge_by_headings
+
+    a = "## 代码\n\n```python\ndef f():\n    return 1\n\ndef g():\n    return 1\n```\n"
+    b = "## 代码\n\n```python\ndef f():\n    return 1\n\ndef g():\n    return 1\n```\n"
+    out = merge_by_headings([a, b])
+    assert out.count("## 代码") == 1
+    assert out.count("```") == 2          # 闭合围栏不能被去重删掉
+    assert out.count("return 1") == 2     # 代码块内部重复行必须保留
+    assert "\n\n" in out
+
+
 def test_merge_by_headings_unions_same_section():
     from transnote.summarize.author import merge_by_headings
 

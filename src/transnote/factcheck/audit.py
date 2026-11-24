@@ -34,9 +34,14 @@ def audit_note(
         return report, note
 
     fixed, applied = apply_replacements(note, report, claims)
-    if not applied:
-        # 验证器没给 replacement 时，再请一个定向修复调用；只改被标记的句子。
-        fixed, applied = propose_repairs(client, note, report, claims)
+    remaining = [c for c in report.blocking if c.claim_id not in applied]
+    if remaining:
+        # 有些 claim 自带 replacement，有些没有；只把还没修的那几条交给
+        # 定向修复，不能因为修好了 1 条就跳过其余 4 条。
+        fixed, more = propose_repairs(
+            client, fixed, report, claims, checks=remaining
+        )
+        applied |= more
     if not applied:
         return report, note
 

@@ -28,8 +28,8 @@ REPAIR_PROMPT = """下面是一段课程笔记和待修复的事实问题。
 只输出 JSON：
 {{"patches": [{{"claim_id": "c1", "find": "原句", "replace": "修正句", "reason": "简短原因"}}]}}
 
-笔记：
-{note}
+笔记相关上下文：
+{contexts}
 
 问题：
 {issues}
@@ -40,9 +40,9 @@ def _apply_patch_list(
     note: str,
     patches: list[dict],
     allowed_quotes: dict[str, str] | None = None,
-) -> tuple[str, int]:
+) -> tuple[str, set[str]]:
     out = note
-    applied = 0
+    applied: set[str] = set()
     for item in patches[:8]:
         if not isinstance(item, dict):
             continue
@@ -58,14 +58,14 @@ def _apply_patch_list(
         if allowed_quotes is not None and not allowed:
             continue
         out = out.replace(find, replace, 1)
-        applied += 1
+        applied.add(claim_id)
     return out, applied
 
 
-def apply_replacements(note: str, report: FactReport, claims: list[Claim]) -> tuple[str, int]:
+def apply_replacements(note: str, report: FactReport, claims: list[Claim]) -> tuple[str, set[str]]:
     by_id = {c.id: c for c in claims}
     out = note
-    applied = 0
+    applied: set[str] = set()
     for check in report.blocking:
         if not check.replacement:
             continue
@@ -76,8 +76,17 @@ def apply_replacements(note: str, report: FactReport, claims: list[Claim]) -> tu
         if not replacement or replacement == claim.quote:
             continue
         out = out.replace(claim.quote, replacement, 1)
-        applied += 1
+        applied.add(check.claim_id)
     return out, applied
+
+
+def _local_context(note: str, quote: str, radius: int = 400) -> str:
+    idx = note.find(quote)
+    if idx < 0:
+        return quote
+    start = max(0, idx - radius)
+    end = min(len(note), idx + len(quote) + radius)
+    return note[start:end]
 
 
 def propose_repairs(
@@ -85,16 +94,21 @@ def propose_repairs(
     note: str,
     report: FactReport,
     claims: list[Claim],
-) -> tuple[str, int]:
+    *,
+    checks: list[ClaimCheck] | None = None,
+) -> tuple[str, set[str]]:
     """没有现成 replacement 时，再请模型给出最小 patch。
 
-    只对 blocking 问题调用；失败/无 patch 时返回原文，让阅读页保留风险提示。
+    只对尚未修复的 blocking 问题调用；只把每条问题附近的局部上下文交给模型，
+    不再整篇截断到 24000 字。
     """
-    if not report.blocking:
-        return note, 0
+    blocking = checks if checks is not None else report.blocking
+    if not blocking:
+        return note, set()
     claim_by_id = {c.id: c for c in claims}
     issues = []
-    for check in report.blocking[:8]:
+    contexts = []
+    for check in blocking[:8]:
         claim = claim_by_id.get(check.claim_id)
         if claim is None:
             continue
@@ -107,12 +121,15 @@ def propose_repairs(
                 "source_quote": check.source_quote,
             }
         )
+        contexts.append(
+            f"[{check.claim_id}]\n{_local_context(note, claim.quote)}"
+        )
     if not issues:
-        return note, 0
+        return note, set()
     data = client.chat_json(
         REPAIR_SYSTEM,
         REPAIR_PROMPT.format(
-            note=note[:24000],
+            contexts="\n\n".join(contexts),
             issues=json.dumps(issues, ensure_ascii=False),
         ),
         max_tokens=8000,
@@ -120,7 +137,7 @@ def propose_repairs(
     )
     patches = data.get("patches") if isinstance(data, dict) else data
     if not isinstance(patches, list):
-        return note, 0
+        return note, set()
     allowed = {
         item["claim_id"]: claim_by_id[item["claim_id"]].quote
         for item in issues

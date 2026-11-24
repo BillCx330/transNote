@@ -18,12 +18,14 @@ _ATTR_NEG = re.compile(
     r"(老师|原文|视频里|画面里|讲者)[^。！？!?；;\n]{0,8}(没有|没|未|并没有|不曾)"
 )
 _CORRECTION_START = re.compile(
-    r"^(补充|纠正|更正|修正|更准确地说|实际上|严格来说|作者注)\s*[：:，,]?"
+    r"^(补充|纠正|更正|修正|作者注|更准确地说)\s*[：:，,]?"
 )
 _AUTHOR_START = re.compile(
-    r"^(补充|作者注|学习建议|建议|总结|小结|口诀|提示|注意|说明|我的理解)\s*[：:，,]?"
+    r"^(补充|作者注|学习建议|建议|总结|小结|口诀|我的理解)\s*[：:，,]?"
 )
-_AUTHOR_HEADING = re.compile(r"(补充|作者注|学习建议|小结|总结|口诀|提示)")
+_AUTHOR_HEADING = re.compile(
+    r"^(?:学习建议|小结|总结|记忆口诀|作者补充|延伸阅读)(?:[：:].*)?$"
+)
 _SPECIFIC = re.compile(
     r"(第\s*\d+\s*[行页个章节]"
     r"|\d+(?:\.\d+)*(?:%|℃|°|W|V|A|GB|MB|KB|ms|s|分钟|小时|元|块)"
@@ -45,6 +47,15 @@ _STRONG_SPECIFIC = re.compile(
 )
 
 
+def _heading_title(line: str) -> str:
+    title = re.sub(r"^#+\s*", "", line).strip()
+    title = re.sub(r"^\d+[.、]\s*", "", title)
+    title = re.sub(
+        r"^[\U0001F300-\U0001FAFF\U00002600-\U000027BF\uFE0F\u200D]+\s*", "", title
+    )
+    return title.strip()
+
+
 def _claims_from_note(note: str) -> list[Claim]:
     """抽取高风险事实声明。
 
@@ -63,7 +74,7 @@ def _claims_from_note(note: str) -> list[Claim]:
         if in_fence:
             continue
         if line.startswith("#"):
-            author_section = bool(_AUTHOR_HEADING.search(line.lstrip("#").strip()))
+            author_section = bool(_AUTHOR_HEADING.match(_heading_title(line)))
             continue
         if not line or line.startswith("!["):
             continue
@@ -81,15 +92,14 @@ def _claims_from_note(note: str) -> list[Claim]:
             author = bool(_AUTHOR_START.match(base)) or author_section
             specific = bool(_SPECIFIC.search(base))
             hotkey = bool(_HOTKEY.search(base))
-            if not (attr or correction or author or specific):
+            if not (attr or correction or author or specific or hotkey):
                 continue
             if correction:
                 relation, kind, scope = "author_correction", "fact", "general"
             elif attr:
                 relation, kind, scope = "source_attribution", "attribution", "video"
-            elif author and hotkey:
-                # 小结/学习建议里的快捷键抄表仍然是“工具行为”，不能整体
-                # 当作者观点跳过；按普通事实核查：原文矛盾才阻塞，没提不阻塞。
+            elif hotkey:
+                # 快捷键是“工具行为”，按普通事实核查：原文明确矛盾才阻塞。
                 relation, kind, scope = "general_fact", "api", "general"
             elif author:
                 relation, kind, scope = "author_supplement", "fact", "general"

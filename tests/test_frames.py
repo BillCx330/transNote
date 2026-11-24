@@ -142,6 +142,17 @@ def test_chat_vision_uses_low_reasoning(tmp_path: Path) -> None:
     assert seen["reasoning_effort"] == "low"
 
 
+def test_visual_full_keeps_more_than_prompt_brief() -> None:
+    from transnote.pipeline.stages import _visual_brief, _visual_full
+
+    frame = {"at_ms": 5000, "text": "公式开头 " + "很长的画面细节" * 80}
+    brief = _visual_brief([frame])
+    full = _visual_full([frame])
+    assert len(brief) < 400
+    assert len(full) > len(brief)
+    assert "很长的画面细节" * 20 in full
+
+
 def test_chat_vision_retries_empty_content_once(tmp_path: Path) -> None:
     """偶发空正文要重试一次，不能直接丢掉这一帧的画面文字。"""
     img = tmp_path / "x.jpg"

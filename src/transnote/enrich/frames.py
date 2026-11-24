@@ -192,11 +192,18 @@ def agent_frame_plan(
     def _read(from_ms: int = 0, to_ms: int = 0) -> str:
         return _transcript_lines(segments, int(from_ms), int(to_ms))
 
+    def _near_bucket(at_ms: int) -> int | None:
+        for key, (other_at, _cap, _r) in grabbed.items():
+            if abs(int(other_at) - at_ms) < gap:
+                return key
+        return None
+
     def _grab(at_ms: int, reason: str = "") -> str:
         at = max(0, min(int(at_ms), max(0, duration_ms - 500)))
         bucket = at // gap
-        if bucket in grabbed:
-            return f"这一带已经取过（{_ts(grabbed[bucket][0])}）：{grabbed[bucket][1][:400]}"
+        near = _near_bucket(at)
+        if near is not None:
+            return f"这一带已经取过（{_ts(grabbed[near][0])}）：{grabbed[near][1][:400]}"
         if len(grabbed) >= max_frames:
             return f"ERROR: 已达取帧上限 {max_frames}，请直接用现有画面信息收尾。"
         try:
@@ -231,9 +238,10 @@ def agent_frame_plan(
                 parts.append("ERROR: 有一项缺少合法的 at_ms")
                 continue
             bucket = at // gap
-            if bucket in grabbed:
+            near = _near_bucket(at)
+            if near is not None:
                 parts.append(
-                    f"[{_ts(at)}] 这一带已经取过（{_ts(grabbed[bucket][0])}），跳过。"
+                    f"[{_ts(at)}] 这一带已经取过（{_ts(grabbed[near][0])}），跳过。"
                 )
                 continue
             if len(grabbed) + len(cleaned) >= max_frames:
@@ -246,7 +254,11 @@ def agent_frame_plan(
         if grab_many is not None:
             captions = grab_many(cleaned)
         else:
-            captions = [_grab(at, reason) for at, reason in cleaned]
+            # 单帧回调已经很熟：它自己会更新 grabbed 和内容去重，不能再拿
+            # 返回的 caption 和 grabbed 比一次，否则每帧都会判成“和自己相同”。
+            return "\n\n".join(
+                f"[{_ts(at)}] {_grab(at, reason)}" for at, reason in cleaned
+            )
 
         for (at, reason), caption in zip(cleaned, captions):
             caption = str(caption or "")

@@ -498,10 +498,10 @@ def _strip_h1(md: str) -> str:
 
 
 def _sample_for_plan(segs: list[Segment], max_chars: int) -> list[Segment]:
-    """规划用的转写取样：开头 / 中段 / 结尾各取一块。
+    """规划用的转写取样：全课按时间均分为多个窗口，每窗取一段。
 
-    原来只取前 1/4，结构会偏向"课程介绍"，落在后半段的章节在规划里根本不存在，
-    写正文时自然也就被压缩掉了。
+    旧实现只取开头/中点/最后一句，长课后 1/3 在规划里几乎不可见。
+    现在按时间轴分 8 个窗口，每个窗口取等量字符，保证结尾也进入规划。
     """
     if not segs:
         return []
@@ -509,18 +509,30 @@ def _sample_for_plan(segs: list[Segment], max_chars: int) -> list[Segment]:
     if total <= max_chars:
         return segs
 
-    budget = max(1, max_chars // 3)
+    slots = 8 if len(segs) >= 24 else 3
+    per = max(1, max_chars // slots)
+    # 按“字符位置”均匀取窗口，并强制最后一个窗口贴住全文末尾。
+    # 这样既不会全挤在前半段，也不会只取到最后一句。
+    starts = [int(total * i / slots) for i in range(slots)]
+    starts[-1] = max(0, total - per)
     picked: list[Segment] = []
-    for ratio in (0.0, 0.5, 1.0):
-        i = min(len(segs) - 1, int(len(segs) * ratio))
+    for start_chars in starts:
+        cursor = 0
         chunk = 0
-        for seg in segs[i:]:
-            if chunk and chunk + len(seg.text) > budget:
+        started = False
+        for seg in segs:
+            size = len(seg.text)
+            if not started and cursor + size <= start_chars:
+                cursor += size
+                continue
+            started = True
+            if chunk and chunk + size > per:
                 break
             picked.append(seg)
-            chunk += len(seg.text)
-            if chunk >= budget:
+            chunk += size
+            if chunk >= per:
                 break
+    # 旧时间轴分支删除：字符位置已覆盖全文，且比“每段取开头”更可靠。
 
     seen: set[str] = set()
     out: list[Segment] = []
@@ -734,11 +746,42 @@ def write_part(
     return _strip_h1(_write(client, prompt, tools, max_tokens=12000))
 
 
-def merge_by_headings(parts: list[str]) -> str:
-    """把多段笔记按 `##` 小节归一化合并：同名小节取并集、去重复行。
+def _markdown_blocks(text: str) -> list[str]:
+    """按空行切块，但不切进代码围栏；保留块内空行和重复行。"""
+    blocks: list[str] = []
+    cur: list[str] = []
+    in_fence = False
+    for line in (text or "").splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+        if not in_fence and not line.strip():
+            if cur:
+                blocks.append("\n".join(cur).strip("\n"))
+                cur = []
+            continue
+        cur.append(line)
+    if cur:
+        blocks.append("\n".join(cur).strip("\n"))
+    return [b for b in blocks if b.strip()]
 
-    原来合并失败就直接拼接，长课会写出重复小节。这里做确定性合并：
-    不猜语义，只做标题归一化 + 正文去重，比拼接安全，也比再调一次模型便宜。
+
+def _merge_blocks(bodies: list[str]) -> str:
+    seen: set[str] = set()
+    out: list[str] = []
+    for body in bodies:
+        for block in _markdown_blocks(body):
+            if block in seen:
+                continue
+            seen.add(block)
+            out.append(block)
+    return "\n\n".join(out)
+
+
+def merge_by_headings(parts: list[str]) -> str:
+    """把多段笔记按 `##` 小节归一化合并：同名小节取并集、按段落去重。
+
+    不能对原始行做 `dict.fromkeys`：代码块里的重复行、第二个闭合围栏、
+    表格分隔线都会被误删。这里只按“空行分隔的块”去重，并保证不切进 fence。
     """
     order: list[str] = []
     bodies: dict[str, list[str]] = {}
@@ -751,7 +794,7 @@ def merge_by_headings(parts: list[str]) -> str:
                 if cur is None:
                     prelude.extend(collected)
                 else:
-                    bodies[cur].extend(collected)
+                    bodies[cur].append("\n".join(collected))
                 if ln == "## __END__":
                     break
                 cur = _heading_name(ln)
@@ -762,13 +805,14 @@ def merge_by_headings(parts: list[str]) -> str:
             else:
                 collected.append(ln)
 
-    out: list[str] = [x for x in dict.fromkeys(prelude) if x.strip()]
+    pieces: list[str] = []
+    pre = _merge_blocks(["\n".join(prelude)]) if prelude else ""
+    if pre:
+        pieces.append(pre)
     for title in order:
-        lines = [x for x in dict.fromkeys(bodies[title]) if x.strip()]
-        out.append(f"## {title}")
-        out.extend(lines)
-        out.append("")
-    return "\n".join(out).strip() + "\n"
+        body = _merge_blocks(bodies[title])
+        pieces.append(f"## {title}" + (f"\n\n{body}" if body else ""))
+    return "\n\n".join(pieces).strip() + "\n"
 
 
 def merge_parts(
