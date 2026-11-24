@@ -31,7 +31,7 @@ from ..errors import ErrorCode, FatalError, RetryableError, TransNoteError
 from ..quality import QualityTier
 from ..render.markdown import render_note
 from ..source.bili_api import BiliClient
-from ..source.media import extract_audio, grab_frame
+from ..source.media import extract_audio, frame_dhash, grab_frame
 from ..source.resolve import page_url
 from ..source.subtitle import (
     evaluate,
@@ -685,9 +685,12 @@ def stage_outline(ctx: Ctx) -> None:
             glossary=(ctx.cfg.asr.initial_prompt or "").strip(),
             course_map=course_map,
         )
-        store.write_json(
-            ctx.course.id, ep.idx, FILE_OF_STAGE["outline"], plan.to_dict()
-        )
+        outline = plan.to_dict()
+        # 规划也是付费调用；单独阶段需要自己的成本可见性。
+        usage = getattr(client, "usage", None)
+        if usage is not None:
+            outline["usage"] = usage.to_dict()
+        store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["outline"], outline)
         ctx.log(f"  知识点规划：{len(plan.sections)} 节")
     except Exception as e:
         # 规划失败不阻断：summarize 会再试一次（或走抽取式）。
@@ -786,18 +789,43 @@ def stage_summarize(ctx: Ctx) -> None:
         if grabber is not None:
             grabber.close()
 
-    if grabber is not None and len(grabber.frames) > len(prev_frames):
-        added = len(grabber.frames) - len(prev_frames)
+    old_summary_frames = [
+        f for f in all_frames if str(f.get("origin") or "frames") == "summary"
+    ]
+    added = len(grabber.frames) - len(prev_frames) if grabber is not None else 0
+    # frames.json["usage"] 只记 frames 阶段的视觉开销；写作补帧单独记在
+    # summary_usage。这样重跑 summarize 时丢掉旧补帧，也不会把旧开销留在
+    # 总量里，更不会覆盖 frames 阶段的真实用量。
+    frames_usage = frames_data.get("usage") or {}
+    summary_usage = {}
+    if grabber is not None and added > 0:
+        usage_fn = getattr(grabber, "usage_dict", None)
+        if callable(usage_fn):
+            summary_usage = usage_fn() or {}
+    vision_usage = _merge_usage(frames_usage, summary_usage)
+    if grabber is not None and (added > 0 or old_summary_frames):
         frames_data["frames"] = grabber.frames
-        usage = getattr(grabber, "usage_dict", None)
-        if callable(usage):
-            frames_data["usage"] = usage()
+        frames_data["usage"] = frames_usage
+        frames_data["summary_usage"] = summary_usage
         ctx.store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"], frames_data)
         # frames.json 变了，artifacts 里 frames 阶段的 bytes/sha 也要跟着变。
         # 否则下次启动 is_fresh 会因大小对不上而重跑取帧，重新截图还可能把
         # 这里补取的图清掉，frames.json 与磁盘图片就错位了。
         _refresh_artifact(ctx, "frames")
-        ctx.log(f"  写作时补取 {added} 帧")
+        if added > 0:
+            ctx.log(f"  写作时补取 {added} 帧")
+        kept = {str(f.get("image") or "") for f in grabber.frames}
+        for frame in old_summary_frames:
+            image = str(frame.get("image") or "")
+            if not image or image in kept:
+                continue
+            try:
+                (ctx.store.root / image).unlink(missing_ok=True)
+            except OSError:
+                pass
+        if old_summary_frames:
+            ctx.log(f"  清理上次 summarize 补帧 {len(old_summary_frames)} 帧")
+    summary.usage["vision"] = vision_usage
 
     # 写作模型有时不复制图片行：按规划知识点确定性补一张，保证正文里
     # 至少能看到关键电路图/表格/界面，而不是全堆在文末。
@@ -818,10 +846,6 @@ def stage_summarize(ctx: Ctx) -> None:
         if inlined:
             ctx.log(f"  正文内联 {inlined} 张截图")
 
-    if grabber is not None:
-        usage = getattr(grabber, "usage_dict", None)
-        if callable(usage):
-            summary.usage["vision"] = usage()
     ctx.store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["summarize"], summary.to_dict())
 
 
@@ -874,6 +898,30 @@ _NO_VISUAL_INFO = (
 
 def _no_visual_info(text: str) -> bool:
     return any(text.startswith(p) for p in _NO_VISUAL_INFO)
+
+
+def _same_screen_hash(a: str, b: str, *, threshold: int = 4) -> bool:
+    """64 位 dHash 的汉明距离；阈值取小一些，避免把改了公式的 PPT 误判成同页。"""
+    if not a or not b or len(a) != len(b):
+        return False
+    try:
+        distance = (int(a, 16) ^ int(b, 16)).bit_count()
+    except ValueError:
+        return False
+    return distance <= threshold
+
+
+def _merge_usage(*items: dict | None) -> dict:
+    out = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "retries": 0}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        for key in out:
+            try:
+                out[key] += int(item.get(key) or 0)
+            except (TypeError, ValueError):
+                pass
+    return out
 
 
 def _visual_full(frames: list[dict]) -> str:
@@ -993,6 +1041,23 @@ class FrameGrabber:
                 return f
         return None
 
+    def _similar_frame(self, phash: str) -> dict | None:
+        """在本集已抓到的帧里找视觉上几乎相同的一帧（含旧 frames.json 的帧）。"""
+        if not phash:
+            return None
+        for frame in self.frames:
+            other = str(frame.get("phash") or "")
+            if not other:
+                image = str(frame.get("image") or "")
+                path = self.ctx.store.root / image if image else None
+                if path is not None and path.is_file():
+                    other = frame_dhash(path)
+                    if other:
+                        frame["phash"] = other
+            if _same_screen_hash(phash, other):
+                return frame
+        return None
+
     def _sections(self) -> list[Section]:
         sections_data = self.ctx.store.read_json(
             self.ctx.course.id, self.ctx.episode.idx, FILE_OF_STAGE["segment"]
@@ -1050,27 +1115,30 @@ class FrameGrabber:
             if owned and client is not None:
                 usage = getattr(client, "usage", None)
                 if usage is not None:
-                    self._owned_usage.add(usage)
+                    with self._lock:
+                        self._owned_usage.add(usage)
                 client.close()
         return text, time.monotonic() - started
 
     def _append(
         self, at_ms: int, reason: str, sec: Section | None, out: Path,
         text: str, grab_s: float, vision_s: float, *, include_image: bool,
+        phash: str = "",
     ) -> str:
+        entry = {
+            "at_ms": at_ms,
+            "section_idx": sec.idx if sec else 0,
+            "section_title": sec.title if sec else "",
+            "cue": reason or "模型判断需要看画面",
+            "reason": reason,
+            "image": self.ctx.store.rel(out),
+            "text": text,
+            "origin": self.origin,
+        }
+        if phash:
+            entry["phash"] = phash
         with self._lock:
-            self.frames.append(
-                {
-                    "at_ms": at_ms,
-                    "section_idx": sec.idx if sec else 0,
-                    "section_title": sec.title if sec else "",
-                    "cue": reason or "模型判断需要看画面",
-                    "reason": reason,
-                    "image": self.ctx.store.rel(out),
-                    "text": text,
-                    "origin": self.origin,
-                }
-            )
+            self.frames.append(entry)
             count = len(self.frames)
         self._say(
             f"  取帧 {count}：{ms_to_ts(at_ms)}"
@@ -1123,11 +1191,23 @@ class FrameGrabber:
             proxy=cfg.source.proxy, timeout_s=60,
         )
         grab_s = time.monotonic() - grab_started
+        phash = frame_dhash(out)
+        with self._lock:
+            similar = self._similar_frame(phash)
+        if similar is not None:
+            try:
+                out.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise FrameSkipped(
+                f"这一帧和 {ms_to_ts(int(similar['at_ms']))} 画面几乎相同，"
+                "跳过视觉转写。"
+            )
         sec = section_at(self._sections(), at_ms)
         text, vision_s = self._vision_text(out, at_ms, sec, reason, client=self._client)
         return self._append(
             at_ms, reason, sec, out, text, grab_s, vision_s,
-            include_image=include_image,
+            include_image=include_image, phash=phash,
         )
 
     def capture_many(
@@ -1178,7 +1258,8 @@ class FrameGrabber:
         if len(jobs) > 1:
             self._say(f"  画面转文字并发 {workers} 路")
         executor = ThreadPoolExecutor(max_workers=workers)
-        pending: list[tuple[int, int, str, Path, Section | None, float, object]] = []
+        pending: list[tuple[int, int, str, Path, Section | None, float, object, str]] = []
+        pending_hashes: list[tuple[str, int]] = []
         try:
             for i, at, reason, out, sec in jobs:
                 started = time.monotonic()
@@ -1195,15 +1276,37 @@ class FrameGrabber:
                     )
                     continue
                 grab_s = time.monotonic() - started
+
+                # 先做感知哈希预去重：同一页 PPT / 黑屏在调视觉模型前就跳过。
+                phash = frame_dhash(out)
+                with self._lock:
+                    similar = self._similar_frame(phash)
+                duplicate_at = int(similar["at_ms"]) if similar is not None else None
+                if duplicate_at is None and phash:
+                    for other_hash, other_at in pending_hashes:
+                        if _same_screen_hash(phash, other_hash):
+                            duplicate_at = other_at
+                            break
+                if duplicate_at is not None:
+                    try:
+                        out.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    results[i] = (
+                        f"这一帧和 {ms_to_ts(duplicate_at)} 画面几乎相同，"
+                        "跳过视觉转写。"
+                    )
+                    continue
+                pending_hashes.append((phash, at))
                 future = executor.submit(
                     self._vision_text, out, at, sec, reason, client=None
                 )
-                pending.append((i, at, reason, out, sec, grab_s, future))
-            for i, at, reason, out, sec, grab_s, future in pending:
+                pending.append((i, at, reason, out, sec, grab_s, future, phash))
+            for i, at, reason, out, sec, grab_s, future, phash in pending:
                 text, vision_s = future.result()
                 results[i] = self._append(
                     at, reason, sec, out, text, grab_s, vision_s,
-                    include_image=include_image,
+                    include_image=include_image, phash=phash,
                 )
         finally:
             executor.shutdown(wait=True)
@@ -1229,20 +1332,47 @@ FRAME_CHUNK_MS = 20 * 60 * 1000
 
 
 def _frame_chunks(
-    segments: list[Segment], duration_ms: int
+    segments: list[Segment],
+    duration_ms: int,
+    sections: list[Section] | None = None,
 ) -> list[tuple[list[Segment], int, int]]:
-    """长课按 20 分钟切块选帧；短课保持一次。"""
+    """长课按约 20 分钟切块选帧，并尽量把边界对齐到章节起点。"""
     if not segments or duration_ms <= 45 * 60 * 1000:
         return [(segments, 0, max(0, duration_ms))]
+    section_starts = sorted(
+        {
+            int(s.start_ms)
+            for s in (sections or [])
+            if 0 < int(s.start_ms) < duration_ms
+        }
+    )
     chunks: list[tuple[list[Segment], int, int]] = []
     start = 0
     while start < duration_ms:
-        end = min(duration_ms, start + FRAME_CHUNK_MS)
+        target = start + FRAME_CHUNK_MS
+        end = min(duration_ms, target)
+        if section_starts:
+            # 章首落在目标 ±20% 内时吸附过去，避免一章被硬劈成两半。
+            near = [
+                b for b in section_starts
+                if start + FRAME_CHUNK_MS * 0.8 <= b <= target + FRAME_CHUNK_MS * 0.2
+            ]
+            if near:
+                end = min(near, key=lambda b: abs(b - target))
         part = [s for s in segments if s.end_ms > start and s.start_ms < end]
         if part:
             chunks.append((part, start, end))
         start = end
     return chunks
+
+
+def _share_frame_budget(remaining: int, left: int) -> int:
+    """给当前段分预算，同时给后面的段至少留 1 帧，避免尾段饿死。"""
+    if remaining <= 0 or left <= 0:
+        return 0
+    even = max(1, round(remaining / left))
+    reserve = remaining - (left - 1)
+    return max(1, min(remaining, reserve, even))
 
 
 def stage_frames(ctx: Ctx) -> None:
@@ -1272,7 +1402,7 @@ def stage_frames(ctx: Ctx) -> None:
         requests: list[FrameRequest] | None = None
         if cfg.frames.mode == "agent" and grabber.client is not None and cfg.llm.vision_model:
             try:
-                chunks = _frame_chunks(segments, duration_ms)
+                chunks = _frame_chunks(segments, duration_ms, sections)
                 if len(chunks) == 1:
                     requests = agent_frame_plan(
                         grabber.client,
@@ -1281,6 +1411,9 @@ def stage_frames(ctx: Ctx) -> None:
                         segments=segments,
                         sections=sections,
                         duration_ms=duration_ms,
+                        window_start_ms=0,
+                        window_end_ms=duration_ms,
+                        inline_transcript=True,
                         grab=grabber.capture,
                         grab_many=grabber.capture_many,
                         max_frames=cfg.frames.max_per_episode,
@@ -1289,23 +1422,22 @@ def stage_frames(ctx: Ctx) -> None:
                         log=ctx.log,
                     )
                 else:
-                    # 长课分段选帧：每 20 分钟一块，预算按时长分配。
-                    # 这样单次模型上下文只包含本块转写，不会把全课读 12 遍。
+                    # 长课分段选帧：约 20 分钟一块，优先对齐章节起点。
+                    # 本段转写直接内嵌，避免模型反复 read_transcript 造成
+                    # O(N²) 输入 token 和尾部段落被轮数上限截断。
                     ctx.log(f"  长课分 {len(chunks)} 段选帧")
                     requests = []
                     remaining = cfg.frames.max_per_episode
-                    total = max(1, duration_ms)
+                    unsupported = False
                     for ci, (part, c_start, c_end) in enumerate(chunks, start=1):
                         if remaining <= 0:
                             break
-                        weight = (c_end - c_start) / total
-                        budget = min(
-                            remaining,
-                            max(2, round(cfg.frames.max_per_episode * weight)),
-                        )
+                        left = len(chunks) - ci + 1
+                        budget = _share_frame_budget(remaining, left)
                         part_sections = [
                             s for s in sections if s.end_ms > c_start and s.start_ms < c_end
                         ]
+                        before_ids = {id(f) for f in grabber.frames}
                         sub = agent_frame_plan(
                             grabber.client,
                             course=ctx.course.title,
@@ -1313,6 +1445,9 @@ def stage_frames(ctx: Ctx) -> None:
                             segments=part,
                             sections=part_sections,
                             duration_ms=c_end,
+                            window_start_ms=c_start,
+                            window_end_ms=c_end,
+                            inline_transcript=True,
                             grab=grabber.capture,
                             grab_many=grabber.capture_many,
                             max_frames=budget,
@@ -1320,14 +1455,32 @@ def stage_frames(ctx: Ctx) -> None:
                             max_steps=cfg.frames.agent_max_steps,
                             log=ctx.log,
                         )
+                        if sub is None:
+                            unsupported = True
+                            break
+                        wanted = {int(r.at_ms) for r in sub}
+                        # 本段 agent 抓了但收尾时丢弃的帧，不能占着单集配额；
+                        # 删图和记录，把预算留给后面的章节。
+                        for frame in list(grabber.frames):
+                            if id(frame) in before_ids or int(frame["at_ms"]) in wanted:
+                                continue
+                            path = ctx.store.root / str(frame.get("image") or "")
+                            try:
+                                path.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+                            grabber.frames.remove(frame)
                         if sub:
                             requests.extend(sub)
                             remaining -= len(sub)
                         if ci < len(chunks):
                             ctx.log(
                                 f"  第 {ci}/{len(chunks)} 段选帧："
-                                f"{len(sub or [])} 帧（剩余预算 {remaining}）"
+                                f"{len(sub)} 帧（剩余预算 {remaining}）"
                             )
+                    if unsupported:
+                        requests = None
+                        ctx.log("  分段选帧遇到不支持工具的模型，改用关键词规则")
             except Exception as e:  # 规划失败不该让整集没图，退回词表
                 ctx.log(f"  取帧规划失败（{type(e).__name__}: {str(e)[:100]}），改用关键词规则")
                 requests = None

@@ -78,6 +78,36 @@ def _run(cmd: list[str], timeout: float, proxy: str | None = None) -> None:
         raise RetryableError(ErrorCode.SOURCE_ERROR, f"ffmpeg 失败：{tail}")
 
 
+def frame_dhash(path: Path, *, timeout_s: float = 10.0) -> str:
+    """用 ffmpeg 把图片缩成 9×8 灰度图，算 64 位 dHash。
+
+    不引入 Pillow：抓图本来就要 ffmpeg，这里只多一次本地解码。返回空串表示
+    算不出来（调用方应跳过预去重，不能因此丢帧）。
+    """
+    try:
+        exe = find_ffmpeg()
+    except Exception:
+        return ""
+    cmd = [
+        exe, "-v", "error", "-i", str(path),
+        "-vf", "scale=9:8,format=gray", "-frames:v", "1",
+        "-f", "rawvideo", "-",
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=timeout_s)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    data = proc.stdout
+    if proc.returncode != 0 or len(data) < 72:
+        return ""
+    bits = 0
+    for row in range(8):
+        base = row * 9
+        for col in range(8):
+            bits = (bits << 1) | int(data[base + col] > data[base + col + 1])
+    return f"{bits:016x}"
+
+
 def extract_audio(
     url: str,
     out: Path,

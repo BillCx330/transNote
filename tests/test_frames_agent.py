@@ -76,6 +76,34 @@ def test_agent_grab_then_final_json():
     assert "画面文字@25000" in client.seen[2][-1]["content"]
 
 
+def test_agent_inlines_chunk_transcript_and_window():
+    client = ScriptedClient([
+        {"content": json.dumps({"frames": [], "skipped": "纯口述"})},
+    ])
+    out = agent_frame_plan(
+        client,
+        course="线性代数",
+        episode="第一讲",
+        segments=_segments(),
+        sections=_sections(),
+        duration_ms=60_000,
+        window_start_ms=20_000,
+        window_end_ms=40_000,
+        inline_transcript=True,
+        grab=lambda at_ms, reason="": f"画面文字@{at_ms}",
+        max_frames=4,
+        min_gap_ms=8000,
+        max_steps=4,
+    )
+    assert out == []
+    prompt = client.seen[0][-1]["content"]
+    assert "本段：00:20–00:40" in prompt
+    assert "本段转写" in prompt
+    assert "第2段讲了一个知识点" in prompt
+    assert "第3段讲了一个知识点" in prompt
+    assert "第4段讲了一个知识点" not in prompt
+
+
 def test_agent_can_grab_multiple_frames_in_one_batch():
     captured: list[tuple[int, str]] = []
     client = ScriptedClient([

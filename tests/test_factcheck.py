@@ -245,6 +245,35 @@ def test_teacher_attribution_beats_casual_correction_word():
     assert claims and claims[0].relation == "source_attribution"
 
 
+def test_explicit_supplement_with_teacher_attribution_is_checked():
+    claims = _claims_from_note("补充：老师在课上说过 Ctrl+R 是逐个替换。")
+    assert claims and claims[0].relation == "source_attribution"
+
+
+def test_explicit_correction_with_source_attribution_is_checked():
+    claims = _claims_from_note("更准确地说，原文写的是 Ctrl+R 逐个替换。")
+    assert claims and claims[0].relation == "source_attribution"
+
+
+def test_numeric_local_support_uses_token_boundaries():
+    from transnote.factcheck.verify import _local_supported
+
+    claim = Claim(
+        "c1", "main.py 返回 1", kind="number",
+        scope="video", relation="video_specific",
+    )
+    idx = SourceIndex.from_texts([{"text": "打开 main.py，返回 100。"}])
+    assert not _local_supported(claim, idx)
+
+
+def test_visual_index_keeps_multiline_frame_together():
+    idx = SourceIndex.from_texts(
+        [],
+        visual_text="[00:01] 第一行\n第二行\n第三行\n\n[00:05] 另一帧",
+    )
+    assert idx.has_text("第一行 第二行 第三行")
+
+
 def test_source_index_matches_cross_sentence_quote():
     idx = SourceIndex.from_texts(
         [{"text": "默认超时"}, {"text": "是 120 秒"}, {"text": "超过后会重试"}]

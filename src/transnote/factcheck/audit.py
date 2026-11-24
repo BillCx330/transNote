@@ -13,7 +13,6 @@ from .verify import verify_claims
 def _incremental_recheck(
     client,
     claims: list[Claim],
-    previous_claims: list[Claim],
     previous_report: FactReport,
     index,
     *,
@@ -21,7 +20,9 @@ def _incremental_recheck(
     max_claims: int,
 ) -> FactReport:
     """修复后只重新核查“句子变了/新增”的 claim，未变的沿用上次结论。"""
-    old_claim = {c.quote: c for c in previous_claims}
+    # 只拿上一轮真正进过核查的 claim；被 max_claims 截断的低优先级句
+    # 不应在修复后被当成 pending 重新送模型。
+    old_claim = {c.quote: c for c in previous_report.claims}
     old_check = {c.claim_id: c for c in previous_report.checks}
     reusable: dict[str, ClaimCheck] = {}
     pending: list[Claim] = []
@@ -97,7 +98,7 @@ def audit_note(
     # 只对修复后新增/变更的句子重跑核查；未变 claim 复用上次结论。
     claims2 = extract_claims(client, fixed, course=course, episode=episode)
     report2 = _incremental_recheck(
-        client, claims2, claims, report, index,
+        client, claims2, report, index,
         note=fixed, max_claims=max_claims,
     )
     return report2, fixed

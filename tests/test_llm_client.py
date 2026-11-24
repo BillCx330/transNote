@@ -62,6 +62,42 @@ def test_retries_on_429_then_succeeds(monkeypatch):
     assert c.usage.retries == 1
 
 
+def test_chat_tools_retries_truncated_output(monkeypatch):
+    monkeypatch.setattr(client_mod.time, "sleep", lambda _s: None)
+    truncated = FakeResponse(200, {
+        "choices": [{"message": {"content": "{\"a\":"}, "finish_reason": "length"}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+    })
+    c, http = _client([truncated, _ok()])
+    reply = c.chat_tools([{"role": "user", "content": "x"}], [], max_tokens=100)
+    assert len(http.payloads) == 2
+    assert http.payloads[1]["max_tokens"] == 200
+    assert reply.message.get("content") == '{"a": 1}'
+
+
+def test_chat_vision_only_forces_low_when_thinking_is_enabled(tmp_path):
+    """不显式开思考时别传 reasoning_effort：实测显式 low 反而慢一倍。"""
+    img = tmp_path / "x.jpg"
+    img.write_bytes(b"\xff\xd8\xff\xd9")
+
+    def run(**kwargs) -> dict:
+        client = LlmClient(
+            "https://example.com/v1", "deepseek-flash", "sk-test", **kwargs
+        )
+        seen: dict = {}
+
+        def fake_post(payload: dict) -> dict:
+            seen.update(payload)
+            return {"choices": [{"message": {"content": "42"}}]}
+
+        client._post = fake_post  # type: ignore[method-assign]
+        assert client.chat_vision("sys", "图里是什么", [img]) == "42"
+        return seen
+
+    assert "reasoning_effort" not in run()
+    assert run(reasoning_effort="high")["reasoning_effort"] == "low"
+
+
 def test_retries_on_timeout_then_succeeds(monkeypatch):
     monkeypatch.setattr(client_mod.time, "sleep", lambda _s: None)
     c, http = _client([httpx.ReadTimeout("slow"), _ok()])

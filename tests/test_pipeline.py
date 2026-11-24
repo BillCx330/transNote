@@ -55,6 +55,17 @@ def run_all(ctx, force: bool = False) -> list[bool]:
     ]
 
 
+def test_from_stage_uses_declared_downstream_not_list_order():
+    from transnote.pipeline.runner import _downstream_stages
+
+    frames = _downstream_stages("frames")
+    assert "outline" not in frames
+    assert "summarize" in frames and "render" in frames
+    outline = _downstream_stages("outline")
+    assert "frames" not in outline
+    assert "summarize" in outline
+
+
 def test_stage_keys_follow_declared_dependencies(env):
     """outline 不再被 frames 无关地级联；summarize 仍同时依赖 outline+frames。"""
     ctx, _cfg, _db, _store = env

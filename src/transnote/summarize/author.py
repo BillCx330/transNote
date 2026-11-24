@@ -259,6 +259,18 @@ programming / math / language / tool / general
 - 如果内容本身不适合分节（例如一段访谈），按话题分；不需要为了满足节数模板硬切
 """
 
+TEACHING_DEPTH_RULES = """关于「延伸」内容：
+老师脱离课本自己补充的解释、经验、踩坑，是本讲的精华，要按他讲的细致程度展开，
+不要压缩成一句结论。
+
+**补全边界**（区分“本讲缺口”和“课程外背景”）：
+- **本讲内部跳步/前提缺失**：可以补全，讲清来龙去脉，必要时写详细推导；不要用
+  "众所周知""显然"带过。这是为了让读者学会，不是注水。
+- **本讲之外的新背景/另一门课**：只在理解必需时补，标成「补充」，控制在一两段；
+  不要展开成独立教程，也不要伪装成老师讲过的内容。
+"""
+
+
 WRITE_PROMPT = """按下面的结构，把这一讲写成一份可以独立阅读的笔记。
 
 课程：{course}
@@ -291,15 +303,7 @@ WRITE_PROMPT = """按下面的结构，把这一讲写成一份可以独立阅�
   不设节数、字数、例子数量上限，也不要为了“完整感”堆无关内容
 {emoji_rule}
 
-关于「延伸」内容：
-老师脱离课本自己补充的解释、经验、踩坑，是本讲的精华，要按他讲的细致程度展开，
-不要压缩成一句结论。
-
-**补全边界**（区分“本讲缺口”和“课程外背景”）：
-- **本讲内部跳步/前提缺失**：可以补全，讲清来龙去脉，必要时写详细推导；不要用
-  "众所周知""显然"带过。这是为了让读者学会，不是注水。
-- **本讲之外的新背景/另一门课**：只在理解必需时补，标成「补充」，控制在一两段；
-  不要展开成独立教程，也不要伪装成老师讲过的内容。
+{depth_rules}
 - 结尾可以有一节紧凑的小结：只列真正的结论，不要复述正文细节；作者自己的学习建议、
   记忆口诀可以放在小结或单独小节，保留，但不要冒充老师原话。
 
@@ -543,6 +547,34 @@ def _sample_for_plan(segs: list[Segment], max_chars: int) -> list[Segment]:
     return out
 
 
+def _visual_slice(visual: str, start_ms: int, end_ms: int) -> str:
+    """按 `[MM:SS]` 分块截取画面摘要；没有时间戳时退回全文。"""
+    text = (visual or "").strip()
+    if not text:
+        return ""
+    blocks: list[tuple[int, list[str]]] = []
+    cur: list[str] = []
+    cur_ms: int | None = None
+    for line in text.splitlines():
+        m = re.match(r"^\[(\d{1,2}):(\d{2})\]", line)
+        if m:
+            if cur and cur_ms is not None:
+                blocks.append((cur_ms, cur))
+            cur_ms = int(m.group(1)) * 60_000 + int(m.group(2)) * 1000
+            cur = [line]
+        elif cur:
+            cur.append(line)
+    if cur and cur_ms is not None:
+        blocks.append((cur_ms, cur))
+    if not blocks:
+        return text
+    return "\n".join(
+        "\n".join(lines)
+        for ms, lines in blocks
+        if start_ms - 5_000 <= ms <= end_ms + 5_000
+    )
+
+
 def _visual_block(visual: str) -> str:
     """把截图里读到的文字交给写作者。
 
@@ -639,7 +671,38 @@ _H2_PREFIX = re.compile(
 
 
 def _heading_name(line: str) -> str:
-    return _H2_PREFIX.sub("", line).strip()
+    text = line.strip()
+    if text.startswith("##"):
+        text = text[2:].strip()
+    # 再补回 `## ` 交给编号正则：`## 3.14 与圆周率` 不能被当成“3.”编号。
+    cleaned = _H2_PREFIX.sub("", "## " + text).strip()
+    return cleaned[2:].strip() if cleaned.startswith("##") else cleaned
+
+
+def _title_key(text: str) -> str:
+    """标题比较用的归一化键：去掉编号、标点和空白，忽略大小写。"""
+    raw = str(text or "").strip()
+    if raw.startswith("##"):
+        raw = raw[2:].strip()
+    raw = _heading_name("## " + raw)
+    return re.sub(r"[\s:：,，.。;；、·\-—_()（）【】\[\]]+", "", raw).lower()
+
+
+def _title_is_covered(planned: str, produced: list[str]) -> bool:
+    key = _title_key(planned)
+    if not key:
+        return True
+    for title in produced:
+        other = _title_key(title)
+        if not other:
+            continue
+        if key == other:
+            return True
+        # “内存模型”与“内存模型详解”视为同一节；太短的标题只做精确匹配，
+        # 避免“函数”被“函数极限”误判为已覆盖。
+        if len(key) >= 4 and len(other) >= 4 and (key in other or other in key):
+            return True
+    return False
 
 
 def plan_note(
@@ -707,6 +770,7 @@ def write_note(
         episode=episode,
         type_label=TYPE_LABEL.get(plan.content_type, "通识讲解"),
         goal=plan.learner_goal or "掌握这一讲的知识点",
+        depth_rules=TEACHING_DEPTH_RULES,
         plan_lines=_plan_lines(plan),
         type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
         glossary_block=_glossary_block(glossary),
@@ -750,12 +814,14 @@ SECTION_PROMPT = """这是同一讲课程的第 {idx}/{total} 组知识点。只
 课程：{course}
 本讲：{episode}
 类型：{type_label}
+学完应该能做到：{goal}
 {glossary_block}{written_block}{visual_block}
 本组规划小节：
 {section_lines}
 
 写作要求：
 {type_guide}
+{depth_rules}
 - 每个规划小节写一个 `##` 标题，标题用规划标题，不要加编号
 - 不要重复前文已经写过的小节；需要衔接时一句话带过
 - 每个小节要讲透：定义、步骤、公式、例子按内容需要展开
@@ -770,18 +836,53 @@ SECTION_PROMPT = """这是同一讲课程的第 {idx}/{total} 组知识点。只
 """
 
 
+def _section_time_ranges(
+    plan: NotePlan, plan_segments: list[Segment]
+) -> list[tuple[int, int]]:
+    ranges: list[tuple[int, int] | None] = []
+    for sec in plan.sections:
+        if sec.from_line >= 1 and sec.to_line >= sec.from_line:
+            sampled = plan_segments[sec.from_line - 1 : sec.to_line]
+            if sampled:
+                ranges.append(
+                    (min(s.start_ms for s in sampled), max(s.end_ms for s in sampled))
+                )
+                continue
+        ranges.append(None)
+    valid = [(i, r[0], r[1]) for i, r in enumerate(ranges) if r]
+    if not valid:
+        return []
+    for i, r in enumerate(ranges):
+        if r:
+            continue
+        before = [v for v in valid if v[0] < i]
+        after = [v for v in valid if v[0] > i]
+        if before and after:
+            ranges[i] = (before[-1][2], after[0][1])
+        elif before:
+            ranges[i] = (before[-1][2], before[-1][2] + 1)
+        elif after:
+            ranges[i] = (after[0][1], after[0][1] + 1)
+    return [r for r in ranges if r]
+
+
 def _plan_section_segments(
-    sec: PlanSection, plan_segments: list[Segment], usable: list[Segment]
-) -> list[Segment] | None:
-    if sec.from_line < 1 or sec.to_line < sec.from_line:
-        return None
-    sampled = plan_segments[sec.from_line - 1 : sec.to_line]
-    if not sampled:
-        return None
-    start = min(s.start_ms for s in sampled)
-    end = max(s.end_ms for s in sampled)
-    full = [s for s in usable if s.end_ms > start and s.start_ms < end]
-    return full or None
+    sec: PlanSection,
+    plan_segments: list[Segment],
+    usable: list[Segment],
+    time_range: tuple[int, int] | None = None,
+) -> list[Segment]:
+    if time_range is None:
+        if sec.from_line < 1 or sec.to_line < sec.from_line:
+            return []
+        sampled = plan_segments[sec.from_line - 1 : sec.to_line]
+        if not sampled:
+            return []
+        start = min(s.start_ms for s in sampled)
+        end = max(s.end_ms for s in sampled)
+    else:
+        start, end = time_range
+    return [s for s in usable if s.end_ms > start and s.start_ms < end]
 
 
 def _group_plan_sections(
@@ -790,18 +891,58 @@ def _group_plan_sections(
     usable: list[Segment],
     limit: int,
 ) -> list[list[tuple[int, PlanSection, list[Segment]]]]:
+    if not plan.sections or not usable:
+        return []
+    ranges = _section_time_ranges(plan, plan_segments)
+    if not ranges:
+        return []
+    sections: list[tuple[int, PlanSection, list[Segment]]] = []
+    covered: set[str] = set()
+    for idx, sec in enumerate(plan.sections):
+        segs = _plan_section_segments(sec, plan_segments, usable, ranges[idx])
+        segs.sort(key=lambda s: s.start_ms)
+        if not segs:
+            # 规划给了一个空/越界范围：拿时间中点最近的原文兜底，保证
+            # 该知识点至少有机会被写出来，而不是静默丢节。优先拿还没被
+            # 其它小节覆盖的句子，避免同一段原文被两个知识点重复写。
+            start, end = ranges[idx]
+            mid = (start + end) / 2
+            pool = [s for s in usable if s.id not in covered] or usable
+            segs = [min(pool, key=lambda s: abs(s.start_ms - mid))]
+        for seg in segs:
+            covered.add(seg.id)
+        # 单个知识点过长时先拆成写作块，避免一组 prompt 直接超出预算。
+        if segs and sum(len(s.text) for s in segs) > limit:
+            for chunk in _split_by_chars(segs, limit):
+                sections.append((idx, sec, chunk))
+        elif segs:
+            sections.append((idx, sec, segs))
+    if not sections:
+        return []
+    # 采样窗口之间的空档、规划漏填 from/to 的尾部，按时间就近并入最近小节。
+    for seg in usable:
+        if seg.id in covered:
+            continue
+        best = min(
+            range(len(sections)),
+            key=lambda i: min(
+                abs(seg.start_ms - sections[i][2][0].start_ms),
+                abs(seg.start_ms - sections[i][2][-1].end_ms),
+            ),
+        )
+        sections[best][2].append(seg)
     groups: list[list[tuple[int, PlanSection, list[Segment]]]] = []
     cur: list[tuple[int, PlanSection, list[Segment]]] = []
     size = 0
-    for idx, sec in enumerate(plan.sections):
-        segs = _plan_section_segments(sec, plan_segments, usable)
-        if not segs:
-            return []
-        plen = sum(len(s.text) for s in segs)
+    for item in sections:
+        if not item[2]:
+            continue
+        item[2].sort(key=lambda s: s.start_ms)
+        plen = sum(len(s.text) for s in item[2])
         if cur and size + plen > limit:
             groups.append(cur)
             cur, size = [], 0
-        cur.append((idx, sec, segs))
+        cur.append(item)
         size += plen
     if cur:
         groups.append(cur)
@@ -849,7 +990,9 @@ def write_section_group(
         course=course,
         episode=episode,
         type_label=TYPE_LABEL.get(plan.content_type, "通识讲解"),
+        goal=plan.learner_goal or "学完这一讲的知识点",
         type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
+        depth_rules=TEACHING_DEPTH_RULES,
         glossary_block=_glossary_block(glossary),
         written_block=written_block,
         visual_block=_visual_block(visual),
@@ -866,6 +1009,7 @@ def _write_by_plan_groups(
     episode: str,
     plan: NotePlan,
     groups: list[list[tuple[int, PlanSection, list[Segment]]]],
+    usable: list[Segment],
     *,
     visual: str,
     glossary: str,
@@ -874,49 +1018,118 @@ def _write_by_plan_groups(
     inline_frames: bool,
     write_tools: bool,
     emoji_rule: str,
+    group_limit: int = 15000,
     on_progress,
     log,
-) -> str:
+) -> tuple[str, int, set[str]]:
     parts: list[str] = []
     written: list[str] = []
-    for i, group in enumerate(groups, start=1):
-        if on_progress:
-            frac = 0.15 + 0.55 * (i - 1) / len(groups)
-            on_progress(frac, f"撰写第 {i}/{len(groups)} 组知识点")
+    used: set[str] = set()
+    failures = 0
+    failed: list[tuple[int, PlanSection, list[Segment]]] = []
+
+    def _write_one(
+        group: list[tuple[int, PlanSection, list[Segment]]],
+        num: int,
+        total: int,
+    ) -> bool:
+        nonlocal failures
         group_segs: list[Segment] = []
         seen: set[str] = set()
-        for _pi, _sec, part in group:
-            for seg in part:
+        for _pi, _sec, segs in group:
+            for seg in segs:
                 if seg.id not in seen:
                     seen.add(seg.id)
                     group_segs.append(seg)
+        group_segs.sort(key=lambda s: s.start_ms)
+        start_ms = group_segs[0].start_ms if group_segs else 0
+        end_ms = max((s.end_ms for s in group_segs), default=0)
         tools = WriteTools(
             grab=grab,
             grab_many=grab_many,
-            segments=group_segs,
+            segments=usable,
             inline_frames=inline_frames,
         ) if write_tools else None
         try:
             part = write_section_group(
-                client, course, episode, plan, group, i, len(groups),
-                already=written[-8:], visual=visual, glossary=glossary,
-                tools=tools, emoji_rule=emoji_rule,
+                client, course, episode, plan, group, num, total,
+                already=written[-8:], visual=_visual_slice(visual, start_ms, end_ms),
+                glossary=glossary, tools=tools, emoji_rule=emoji_rule,
             )
         except Exception as e:
             if isinstance(e, TransNoteError) and (
                 e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID
             ):
                 raise
+            failures += 1
             if log:
-                log(f"  第 {i}/{len(groups)} 组撰写失败（{type(e).__name__}: {e}），跳过")
-            continue
+                log(f"  第 {num}/{total} 组撰写失败（{type(e).__name__}: {e}），稍后定向补写")
+            return False
         if not part.strip():
-            continue
+            failures += 1
+            if log:
+                log(f"  第 {num}/{total} 组没有产出，稍后定向补写")
+            return False
         parts.append(part)
         written.extend(_headings(part))
+        if tools is not None:
+            used.update(tools.used)
+        return True
+
+    for i, group in enumerate(groups, start=1):
+        if on_progress:
+            frac = 0.15 + 0.55 * (i - 1) / len(groups)
+            on_progress(frac, f"撰写第 {i}/{len(groups)} 组知识点")
+        if not _write_one(group, i, len(groups)):
+            failed.extend(group)
+
+    # 组间兜底：失败组 + 规划里没有被任何标题覆盖的小节，最多定向补写一轮。
+    # 标题漂移（如模型写成“内存模型详解”）按包含关系视为已覆盖，避免重复写。
+    if parts:
+        planned: dict[tuple[int, str], tuple[int, PlanSection, list[Segment]]] = {}
+        for group in groups:
+            for idx, sec, segs in group:
+                key = (idx, _title_key(sec.title))
+                if key in planned:
+                    planned[key][2].extend(segs)
+                else:
+                    planned[key] = (idx, sec, list(segs))
+        failed_map: dict[tuple[int, str], tuple[int, PlanSection, list[Segment]]] = {}
+        for idx, sec, segs in failed:
+            key = (idx, _title_key(sec.title))
+            if key in failed_map:
+                failed_map[key][2].extend(segs)
+            else:
+                failed_map[key] = (idx, sec, list(segs))
+        missing: list[tuple[int, PlanSection, list[Segment]]] = list(failed_map.values())
+        seen_titles = set(failed_map)
+        for key, item in planned.items():
+            if key in seen_titles or _title_is_covered(item[1].title, written):
+                continue
+            seen_titles.add(key)
+            missing.append(item)
+        if missing:
+            retry_groups: list[list[tuple[int, PlanSection, list[Segment]]]] = []
+            cur: list[tuple[int, PlanSection, list[Segment]]] = []
+            size = 0
+            for item in missing:
+                plen = sum(len(s.text) for s in item[2])
+                if cur and size + plen > group_limit:
+                    retry_groups.append(cur)
+                    cur, size = [], 0
+                cur.append(item)
+                size += plen
+            if cur:
+                retry_groups.append(cur)
+            total = len(groups) + len(retry_groups)
+            if log:
+                log(f"  定向补写 {len(missing)} 个遗漏知识点")
+            for j, group in enumerate(retry_groups, start=len(groups) + 1):
+                _write_one(group, j, total)
+
     if not parts:
-        return ""
-    return merge_by_headings(parts)
+        return "", failures, used
+    return merge_by_headings(parts), failures, used
 
 
 def _markdown_blocks(text: str) -> list[str]:
@@ -924,10 +1137,13 @@ def _markdown_blocks(text: str) -> list[str]:
     blocks: list[str] = []
     cur: list[str] = []
     in_fence = False
+    in_math = False
     for line in (text or "").splitlines():
         if line.lstrip().startswith("```"):
             in_fence = not in_fence
-        if not in_fence and not line.strip():
+        if not in_fence and line.strip() == "$$":
+            in_math = not in_math
+        if not in_fence and not in_math and not line.strip():
             if cur:
                 blocks.append("\n".join(cur).strip("\n"))
                 cur = []
@@ -1349,10 +1565,11 @@ def _write_legacy_long(
     emoji_rule: str,
     on_progress,
     log,
-) -> tuple[str, int, bool]:
+) -> tuple[str, int, bool, set[str]]:
     """旧的长课路径：按章节/字数切段 → 模型合并。仅作为分组撰写失败兜底。"""
     part_failures = 0
     merge_fallback = False
+    used: set[str] = set()
     units = _units_by_sections(usable, sections or [], max(2000, max_chars // 2))
     if log:
         log(f"  转写较长（{sum(len(s.text) for s in usable)} 字），分 {len(units)} 段撰写")
@@ -1389,6 +1606,8 @@ def _write_legacy_long(
             continue
         parts.append(part)
         written.extend(_headings(part))
+        if tools is not None:
+            used.update(tools.used)
     if not parts:
         raise RuntimeError("所有分段撰写均失败")
     if on_progress:
@@ -1418,7 +1637,7 @@ def _write_legacy_long(
         draft = joined
     else:
         draft = merged
-    return draft, part_failures, merge_fallback
+    return draft, part_failures, merge_fallback, used
 
 
 def author_note(
@@ -1458,6 +1677,7 @@ def author_note(
 
     emoji_rule, emoji_check = _emoji_rules(emoji)
     tools: WriteTools | None = None
+    write_used: set[str] = set()
     part_failures = 0
     merge_fallback = False
     if total_chars <= max_chars:
@@ -1489,8 +1709,10 @@ def author_note(
             visual=visual, glossary=glossary, tools=tools, emoji_rule=emoji_rule,
         )
         _say(f"  初稿：{len(draft)} 字（{time.monotonic() - draft_started:.0f}s）")
-        if tools is not None and tools.used:
-            _say(f"  写作时用了工具：{'、'.join(tools.used)}")
+        if tools is not None:
+            write_used.update(tools.used)
+            if tools.used:
+                _say(f"  写作时用了工具：{'、'.join(tools.used)}")
     else:
         plan_segments = _sample_for_plan(usable, plan_budget_chars)
         if plan is None:
@@ -1503,13 +1725,16 @@ def author_note(
         draft = ""
         if plan_groups and len(plan.sections) >= 2:
             _say(f"  按知识点组撰写：{len(plan_groups)} 组（跳过全量合并）")
-            draft = _write_by_plan_groups(
-                client, course, episode, plan, plan_groups,
+            draft, group_failures, group_used = _write_by_plan_groups(
+                client, course, episode, plan, plan_groups, usable,
                 visual=visual, glossary=glossary,
                 grab=grab, grab_many=grab_many,
                 inline_frames=inline_frames, write_tools=write_tools,
-                emoji_rule=emoji_rule, on_progress=on_progress, log=log,
+                emoji_rule=emoji_rule, group_limit=group_limit,
+                on_progress=on_progress, log=log,
             )
+            part_failures += group_failures
+            write_used.update(group_used)
             if draft.strip():
                 if on_progress:
                     on_progress(0.72, "拼接知识点组")
@@ -1517,27 +1742,14 @@ def author_note(
                 _say("  知识点组撰写没有产出，回退旧的分段路径")
         if not draft.strip():
             # 旧路径：分段写作 + 模型合并。只在分组不可用/失败时使用。
-            draft, legacy_failures, legacy_merge_fallback = _write_legacy_long(
+            draft, legacy_failures, legacy_merge_fallback, legacy_used = _write_legacy_long(
                 client, course, episode, plan, usable, sections or [],
                 max_chars, visual, glossary, grab, grab_many,
                 inline_frames, write_tools, emoji_rule, on_progress, _say,
             )
             part_failures += legacy_failures
             merge_fallback = legacy_merge_fallback
-
-    # 事实核查后做一次确定性格式自愈：未闭合围栏、表格、公式定界符等
-    # 不交给模型；render 前再跑一次也无害（sanitize 是幂等的）。
-    if draft.strip():
-        try:
-            from ..render.sanitize import sanitize
-
-            fmt = sanitize(draft)
-            if fmt.text.strip():
-                draft = fmt.text
-            if fmt.fixes:
-                _say("  排版修复：" + "；".join(fmt.fixes[:3]))
-        except Exception as e:
-            _say(f"  排版自愈失败（{type(e).__name__}: {e}），保留原稿")
+            write_used.update(legacy_used)
 
     math_check = MATH_CHECK if plan.content_type == "math" else ""
     score, rounds = 0, 0
@@ -1613,6 +1825,20 @@ def author_note(
                 emoji_check=emoji_check, math_check=math_check,
             )
 
+    # 事实核查/旧审校之后做确定性格式自愈：未闭合围栏、表格、公式定界符等
+    # 不交给模型；render 前再跑一次也无害（sanitize 是幂等的）。
+    if draft.strip():
+        try:
+            from ..render.sanitize import sanitize
+
+            fmt = sanitize(draft)
+            if fmt.text.strip():
+                draft = fmt.text
+            if fmt.fixes:
+                _say("  排版修复：" + "；".join(fmt.fixes[:3]))
+        except Exception as e:
+            _say(f"  排版自愈失败（{type(e).__name__}: {e}），保留原稿")
+
     # 最终稿再算一次：这才是要落盘、要跨版本比较的那份
     quality = analyze(
         draft, sections=sections or [], segments=usable,
@@ -1633,7 +1859,7 @@ def author_note(
         "merge_fallback": merge_fallback,
         "quality": quality.to_dict(),
         "review": {"issues": review_issues[:40], "final_issues": final_review_issues[:20]},
-        "write_tools": sorted(set(tools.used)) if tools else [],
+        "write_tools": sorted(write_used),
     }
     if fact_usage is not None:
         usage["factcheck"] = fact_usage

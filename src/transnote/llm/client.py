@@ -221,6 +221,13 @@ class LlmClient:
             raise
         self._charge(data)
         choice = (data.get("choices") or [{}])[0]
+        if str(choice.get("finish_reason") or "") == "length" and max_tokens < _MAX_TOKENS_CEILING:
+            # 工具调用/收尾 JSON 被截断时，自动放大一次预算再试，和
+            # chat_markdown/chat_vision 的行为保持一致。
+            payload["max_tokens"] = min(_MAX_TOKENS_CEILING, max_tokens * 2)
+            data = self._post(payload)
+            self._charge(data)
+            choice = (data.get("choices") or [{}])[0]
         return ToolReply(
             message=choice.get("message") or {},
             finish_reason=str(choice.get("finish_reason") or ""),
@@ -373,9 +380,11 @@ class LlmClient:
             "temperature": self.temperature,
             "max_tokens": max_tokens,
         }
+        # 视觉只做 OCR。实测本供应商不传该字段约 16s/帧，显式 low 约
+        # 34s/帧——传字段反而会开启思考模式。因此只在用户全局显式配置了
+        # reasoning_effort 时跟随 low；默认不主动开启。供应商不认这个字段
+        # 时 _post 会在 400 后剥离重试。
         if self.reasoning_effort:
-            # 读截图主要是 OCR/看图，不需要 medium/high 的深推理；
-            # 保持 low 能明显缩短每帧等待，也不影响正文质量。
             payload["reasoning_effort"] = "low"
         data = self._post(payload)
         self._charge(data)

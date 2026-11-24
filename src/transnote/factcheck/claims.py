@@ -94,10 +94,12 @@ def _claims_from_note(note: str) -> list[Claim]:
             hotkey = bool(_HOTKEY.search(base))
             if not (attr or correction or author or specific or hotkey):
                 continue
-            if correction:
-                relation, kind, scope = "author_correction", "fact", "general"
-            elif attr:
+            # 只要声称“老师说/原文写了/视频里”，归属核查优先于作者纠错；
+            # 否则一句“补充：老师在课上说过 X”会被当成作者补充直接放行。
+            if attr:
                 relation, kind, scope = "source_attribution", "attribution", "video"
+            elif correction:
+                relation, kind, scope = "author_correction", "fact", "general"
             elif hotkey:
                 # 快捷键是“工具行为”，按普通事实核查：原文明确矛盾才阻塞。
                 relation, kind, scope = "general_fact", "api", "general"

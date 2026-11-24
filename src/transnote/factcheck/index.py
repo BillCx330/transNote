@@ -41,6 +41,26 @@ def _overlap(a: set[str], b: set[str]) -> float:
     return len(a & b) / max(1, len(a))
 
 
+def _visual_chunks(text: str) -> list[str]:
+    """按帧边界/空行切画面文字，保留同一帧内的多行代码和表格。"""
+    chunks: list[str] = []
+    cur: list[str] = []
+    for line in (text or "").splitlines():
+        if re.match(r"^\s*\[\d{1,2}:\d{2}(?::\d{2})?\]", line):
+            if cur:
+                chunks.append("\n".join(cur).strip())
+                cur = []
+        if not line.strip():
+            if cur:
+                chunks.append("\n".join(cur).strip())
+                cur = []
+            continue
+        cur.append(line)
+    if cur:
+        chunks.append("\n".join(cur).strip())
+    return [c for c in chunks if c]
+
+
 @dataclass(slots=True)
 class SourceIndex:
     spans: list[SourceSpan]
@@ -92,21 +112,18 @@ class SourceIndex:
             )
         visual = (visual_text or "").strip()
         if visual:
-            # 画面摘要按帧/行切开，并去掉时间戳：否则整段 6000 字会变成
-            # 一个“强证据”，共享几个常见二元组就能压过真实判定。
-            for i, chunk in enumerate(
-                [p.strip() for p in visual.splitlines() if p.strip()],
-                start=1,
-            ):
-                chunk = re.sub(r"^\s*\[\d{1,2}:\d{2}(?::\d{2})?\]\s*", "", chunk)
-                if not chunk:
+            # 按帧/段落切，而不是按单行切：一张 15 行代码截图不能被拆成
+            # 15 条孤立证据，否则跨行事实永远无法在同一 span 命中。
+            for i, chunk in enumerate(_visual_chunks(visual), start=1):
+                normalized = normalize_text(chunk)
+                if not normalized:
                     continue
                 spans.append(
                     SourceSpan(
                         id=f"v{i:04d}",
                         kind="visual",
                         text=chunk,
-                        normalized=normalize_text(chunk),
+                        normalized=normalized,
                     )
                 )
         return cls.build(spans)
@@ -148,7 +165,23 @@ class SourceIndex:
                     )
                 )
         hits.sort(key=lambda h: (-h.score, h.span.id))
-        return hits[:limit]
+        # 3 句滑窗步长为 1，Top-K 很容易被同一处连续重叠的 t0010/t0011/
+        # t0012 占满；对相邻 transcript span 做 NMS，保留不同时间段。
+        selected: list[SourceHit] = []
+        seen_t: list[int] = []
+        for hit in hits:
+            if hit.span.kind == "transcript" and hit.span.id.startswith("t"):
+                try:
+                    num = int(hit.span.id[1:])
+                except ValueError:
+                    num = -100
+                if any(abs(num - prev) <= 2 for prev in seen_t):
+                    continue
+                seen_t.append(num)
+            selected.append(hit)
+            if len(selected) >= limit:
+                break
+        return selected
 
     def best_score(self, query: str) -> float:
         hits = self.search(query, limit=1)

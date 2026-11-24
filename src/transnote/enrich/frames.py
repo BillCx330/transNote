@@ -157,7 +157,7 @@ def _transcript_lines(segments: list[Segment], from_ms: int, to_ms: int, limit: 
         return "（这个时间段没有内容）"
     body = "\n".join(picked)
     if truncated:
-        body += "\n…（这一段还没显示完，缩小 from_ms/to_ms 再读）"
+        body += "\n…（这一段还没显示完，可按时间段补读）"
     return body
 
 
@@ -169,6 +169,9 @@ def agent_frame_plan(
     segments: list[Segment],
     sections: list[Section],
     duration_ms: int,
+    window_start_ms: int = 0,
+    window_end_ms: int | None = None,
+    inline_transcript: bool = False,
     grab: Callable[..., str],
     grab_many: Callable[[list[tuple[int, str]]], list[str]] | None = None,
     max_frames: int = 6,
@@ -184,6 +187,17 @@ def agent_frame_plan(
     say = log or (lambda _m: None)
     if not segments or max_frames <= 0:
         return []
+
+    window_start = max(0, int(window_start_ms or 0))
+    if window_end_ms is None:
+        window_end = max(window_start, int(duration_ms))
+    else:
+        window_end = max(window_start, min(int(window_end_ms), int(duration_ms)))
+    transcript_block = ""
+    if inline_transcript:
+        transcript_block = _transcript_lines(
+            segments, window_start, window_end, limit=9000
+        )
 
     gap = max(2000, int(min_gap_ms))
     grabbed: dict[int, tuple[int, str, str]] = {}   # bucket -> (at_ms, caption, reason)
@@ -342,11 +356,25 @@ def agent_frame_plan(
         )
 
     user = (
-        f"课程：{course}\n本讲：{episode}\n时长：{_ts(duration_ms)}\n\n"
+        f"课程：{course}\n本讲：{episode}\n"
+        f"本段：{_ts(window_start)}–{_ts(window_end)}"
+        f"（时长 {_ts(max(0, window_end - window_start))}）\n\n"
         f"章节大纲：\n{_section_outline(sections)}\n\n"
-        "先用 read_transcript 读转写（可以按时间段读），需要确认画面时调用 grab_frame；"
-        "如果一次确定多个位置，用 grab_frames 批量取（会并发），最后按约定的 JSON 收尾。"
     )
+    if transcript_block:
+        user += (
+            "本段转写（已直接给出；只有末尾标注还没显示完时，才用 "
+            "read_transcript 补读那一段）：\n"
+            f"{transcript_block}\n\n"
+            "先看上面的本段转写，需要确认画面时调用 grab_frame；"
+            "如果一次确定多个位置，用 grab_frames 批量取（会并发），"
+            "最后按约定的 JSON 收尾。"
+        )
+    else:
+        user += (
+            "先用 read_transcript 读转写（可以按时间段读），需要确认画面时调用 grab_frame；"
+            "如果一次确定多个位置，用 grab_frames 批量取（会并发），最后按约定的 JSON 收尾。"
+        )
     try:
         result = run_agent(
             client,
@@ -375,16 +403,16 @@ def agent_frame_plan(
             data = _json_block(result.text)
             for item in data.get("frames") or []:
                 at = int(item.get("at_ms") or -1)
-                bucket = at // gap
-                if bucket in grabbed and bucket not in chosen:
-                    chosen.append(bucket)
+                near = _near_bucket(at)
+                if near is not None and near not in chosen:
+                    chosen.append(near)
         except (ValueError, TypeError, KeyError, AttributeError):
             # 收尾 JSON 可能被截断/夹了说明文字。只要还能读到 at_ms，
             # 就按模型已经选过的帧继续，不必退回“全部取过”。
             for at in (int(x) for x in re.findall(r'"at_ms"\s*:\s*(\d+)', result.text)):
-                bucket = at // gap
-                if bucket in grabbed and bucket not in chosen:
-                    chosen.append(bucket)
+                near = _near_bucket(at)
+                if near is not None and near not in chosen:
+                    chosen.append(near)
             if chosen:
                 say("  收尾 JSON 不完整，按已识别的帧继续")
             else:

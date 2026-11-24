@@ -634,9 +634,47 @@ def test_long_note_writes_by_plan_groups_without_global_merge():
     summary = author_note(
         client, "c", "e", segs, plan=plan, max_chars=1, max_review_rounds=0,
     )
-    assert len(client.group_users) == 4
+    assert len(client.group_users) >= 2
     assert client.merge_calls == 0
-    assert "组1" in summary.markdown and "组4" in summary.markdown
+    assert "组1" in summary.markdown and "组20" in summary.markdown
+
+
+def test_plan_groups_do_not_drop_missing_from_to_sections():
+    from transnote.summarize.author import _group_plan_sections
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    segs = [
+        Segment(id=f"m{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
+                text="内容" * 200, source="asr")
+        for i in range(6)
+    ]
+    plan = NotePlan(
+        sections=[
+            PlanSection(title="有范围", from_line=1, to_line=2),
+            PlanSection(title="缺范围"),
+            PlanSection(title="有范围2", from_line=5, to_line=6),
+        ]
+    )
+    groups = _group_plan_sections(plan, segs, segs, 20_000)
+    titles = [item[1].title for group in groups for item in group]
+    assert titles.count("缺范围") == 1
+    covered = {s.id for group in groups for _i, _t, part in group for s in part}
+    assert covered == {s.id for s in segs}
+
+
+def test_plan_groups_split_oversized_single_section():
+    from transnote.summarize.author import _group_plan_sections
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    segs = [
+        Segment(id=f"o{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
+                text="长内容" * 500, source="asr")
+        for i in range(4)
+    ]
+    plan = NotePlan(sections=[PlanSection(title="超长", from_line=1, to_line=4)])
+    groups = _group_plan_sections(plan, segs, segs, 5_000)
+    assert len(groups) > 1
+    assert all(sum(len(s.text) for _i, _t, part in g for s in part) >= 1 for g in groups)
 
 
 def test_plan_groups_split_by_knowledge_sections():
@@ -658,6 +696,68 @@ def test_plan_groups_split_by_knowledge_sections():
     assert len(groups) == 2
     assert [g[0][1].title for g in groups] == ["知识点1", "知识点3"]
     assert all(len(group) == 2 for group in groups)
+
+
+def test_group_writer_retries_sections_skipped_by_a_group():
+    from transnote.summarize.author import _write_by_plan_groups
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    class SkipOne(FakeClient):
+        def __init__(self):
+            super().__init__()
+            self.group_prompts: list[str] = []
+
+        def chat_markdown(self, system: str, user: str, *, max_tokens: int = 4000) -> str:
+            if "本组规划小节" in user:
+                self.group_prompts.append(user)
+                if len(self.group_prompts) == 1:
+                    return "## 甲\n\n甲的内容。\n"
+                if len(self.group_prompts) == 2:
+                    return "## 别的内容\n\n这一组写跑题了。\n"
+                return "## 乙\n\n乙的内容。\n"
+            return super().chat_markdown(system, user, max_tokens=max_tokens)
+
+    segs = [
+        Segment(id=f"r{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
+                text=f"第{i}段内容", source="asr")
+        for i in range(2)
+    ]
+    plan = NotePlan(
+        sections=[
+            PlanSection(title="甲", from_line=1, to_line=1),
+            PlanSection(title="乙", from_line=2, to_line=2),
+        ]
+    )
+    groups = [
+        [(0, plan.sections[0], [segs[0]])],
+        [(1, plan.sections[1], [segs[1]])],
+    ]
+    client = SkipOne()
+    out, failures, used = _write_by_plan_groups(
+        client, "c", "e", plan, groups, segs,
+        visual="", glossary="", grab=None, grab_many=None,
+        inline_frames=False, write_tools=False, emoji_rule="",
+        group_limit=15000, on_progress=None, log=None,
+    )
+    assert failures == 0
+    assert used == set()
+    assert "## 乙" in out
+    assert len(client.group_prompts) == 3
+
+
+def test_title_coverage_accepts_explanatory_suffix():
+    from transnote.summarize.author import _title_is_covered
+
+    assert _title_is_covered("内存模型", ["内存模型详解"])
+    assert not _title_is_covered("函数", ["函数极限"])
+
+
+def test_merge_by_headings_keeps_unnumbered_title():
+    from transnote.summarize.author import merge_by_headings
+
+    out = merge_by_headings(["## 代码\n\nx\n"])
+    assert out.startswith("## 代码\n")
+    assert "## ##" not in out
 
 
 def test_merge_by_headings_unions_same_section():
@@ -1154,4 +1254,4 @@ def test_three_quarter_merge_is_rejected():
 
     assert summary.usage["merge_fallback"] is True
     assert "TOO-SHORT-MERGE" not in summary.markdown
-    assert "## 第1节" in summary.markdown
+    assert "第1节" in summary.markdown

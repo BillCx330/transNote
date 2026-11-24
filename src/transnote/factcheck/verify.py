@@ -164,18 +164,27 @@ def _numeric_derivable(claim: str, hits) -> bool:
 
 def _local_supported(claim: Claim, index: SourceIndex) -> bool:
     """字面已经在来源里出现的高风险声明，不必再花模型调用。"""
-    if index.has_text(claim.quote):
-        return True
     if claim.relation != "video_specific":
-        return False
+        return index.has_text(claim.quote)
     tokens = [m.group(0) for m in _LOCAL_SPECIFIC.finditer(claim.quote)]
     if not tokens:
-        return False
+        return index.has_text(claim.quote)
     # 所有具体 token 必须在同一个证据 span 内，不能 A 处的文件名 + B 处的
     # 数字拼出一条“看起来支持”的假证据。
+    def _token_in(token: str, hay: str) -> bool:
+        t = normalize_text(token)
+        if not t:
+            return False
+        if re.fullmatch(r"\d+(?:\.\d+)?", t):
+            # "1" 不能被 "100"/"2021" 子串命中。
+            return re.search(
+                rf"(?<![\d.]){re.escape(t)}(?![\d.])", hay
+            ) is not None
+        return t in hay
+
     for span in index.spans:
         hay = span.normalized
-        if all(normalize_text(token) in hay for token in tokens):
+        if all(_token_in(token, hay) for token in tokens):
             return True
     return False
 

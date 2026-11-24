@@ -102,6 +102,48 @@ def test_long_video_frame_chunks_cover_whole_timeline() -> None:
     assert sum(len(part) for part, _a, _b in chunks) == len(segs)
 
 
+def test_screen_hash_dedupes_only_near_identical_frames() -> None:
+    from transnote.pipeline.stages import _same_screen_hash
+
+    assert _same_screen_hash("0123456789abcdef", "0123456789abcdef")
+    assert _same_screen_hash("0123456789abcdef", "0123456789abcdee")
+    assert not _same_screen_hash("0000000000000000", "ffffffffffffffff")
+    assert not _same_screen_hash("", "0000000000000000")
+
+
+def test_frame_chunks_snap_to_section_boundary() -> None:
+    from transnote.domain.models import Section
+    from transnote.pipeline.stages import _frame_chunks
+
+    segs = [
+        Segment(
+            id=f"s{i}", start_ms=i * 60_000, end_ms=i * 60_000 + 59_000,
+            text="内容", source="asr",
+        )
+        for i in range(180)
+    ]
+    sections = [
+        Section(id="sec_01", idx=1, title="第一章", start_ms=18 * 60_000,
+                end_ms=40 * 60_000, seg_ids=[]),
+    ]
+    chunks = _frame_chunks(segs, 180 * 60_000, sections)
+    assert chunks[0][2] == 18 * 60_000
+
+
+def test_frame_budget_reserves_one_for_each_remaining_chunk() -> None:
+    from transnote.pipeline.stages import _share_frame_budget
+
+    remaining, left = 10, 6
+    allocated = []
+    while left:
+        budget = _share_frame_budget(remaining, left)
+        allocated.append(budget)
+        remaining -= budget
+        left -= 1
+    assert sum(allocated) == 10
+    assert all(budget >= 1 for budget in allocated)
+
+
 def test_visual_brief_can_include_markdown_images() -> None:
     frames = [{"at_ms": 5000, "image": "ep/frames/f.jpg", "text": "电路图"}]
     assert "frames/" not in _visual_brief(frames)

@@ -123,7 +123,24 @@ def stage_plan(ctx: Ctx) -> list[tuple[str, str]]:
     return plan
 
 
-def refresh_glossary_from_acquire(ctx: Ctx) -> None:
+def _downstream_stages(from_stage: str | None) -> set[str]:
+    """沿 StageSpec.requires 求 from_stage 的传递下游（含自身）。"""
+    if not from_stage:
+        return set()
+    forced = {from_stage}
+    changed = True
+    while changed:
+        changed = False
+        for name, spec in STAGE_BY_NAME.items():
+            if name in forced:
+                continue
+            if any(dep in forced for dep in spec.requires):
+                forced.add(name)
+                changed = True
+    return forced
+
+
+def refresh_glossary_from_acquire(ctx: Ctx, *, base_cfg: Config | None = None) -> None:
     """采集到字幕后，把课程专名补进术语表。
 
     字幕是这门课自己的用词，比外部通用表更贴近 ASR 的上下文。
@@ -136,7 +153,8 @@ def refresh_glossary_from_acquire(ctx: Ctx) -> None:
     cues = (manifest.get("subtitle") or {}).get("cues") or []
     if not cues:
         return
-    base = ctx.cfg.asr.initial_prompt or ""
+    base_cfg = base_cfg or ctx.cfg
+    base = base_cfg.asr.initial_prompt or ""
     texts = [str(c.get("text") or "") for c in cues if isinstance(c, dict)]
     from ..course_profile import augment_glossary_from_subtitles
 
@@ -145,8 +163,8 @@ def refresh_glossary_from_acquire(ctx: Ctx) -> None:
     )
     if merged == base:
         return
-    data = ctx.cfg.model_dump()
-    data["base_dir"] = str(ctx.cfg.base_dir)
+    data = base_cfg.model_dump()
+    data["base_dir"] = str(base_cfg.base_dir)
     data["asr"] = {**data["asr"], "initial_prompt": merged}
     ctx.cfg = Config(**data)
     before = len([x for x in base.split("、") if x])
@@ -218,7 +236,11 @@ def run_episode(
     # 整集累计会误杀：83 分钟的课转写+两轮审校就要十几分钟，正常跑完后
     # 只剩秒级的 render，却因为"整集超 900s"被判失败——成果差一步渲染就丢了。
     # 先读一次已有 acquire（断点续跑/从 transcribe 起重跑时也能拿到字幕术语）。
-    refresh_glossary_from_acquire(ctx)
+    # 如果本次会重跑 acquire，不能用旧 acquire 的术语污染新字幕。
+    forced_stages = _downstream_stages(from_stage)
+    base_cfg = ctx.cfg
+    if not force and "acquire" not in forced_stages:
+        refresh_glossary_from_acquire(ctx, base_cfg=base_cfg)
     prev = ""
     keys: dict[str, str] = {}
     for i, stage in enumerate(STAGES):
@@ -242,7 +264,7 @@ def run_episode(
         # --from-stage：该阶段及其下游强制重跑，上游仍然吃缓存。
         # 注意 to 的短路顺序：from_stage 为 None 时必须是 False，
         # 否则 i >= 0 恒真，会把所有阶段都强制重跑。
-        force_this = force or (from_stage is not None and i >= start_idx)
+        force_this = force or (stage in forced_stages)
         attempt = 0
         stage_t0 = time.monotonic()
         ctx.event("stage_start", {"stage": stage, "idx": ep.idx})
@@ -275,7 +297,7 @@ def run_episode(
                 ctx.event("stage_done", payload)
                 done.append(stage)
                 if stage == "acquire":
-                    refresh_glossary_from_acquire(ctx)
+                    refresh_glossary_from_acquire(ctx, base_cfg=base_cfg)
                 break
             except TransNoteError as e:
                 if not e.retryable or attempt >= attempts_allowed:
