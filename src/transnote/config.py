@@ -228,7 +228,7 @@ class LlmConfig(_Section):
     reasoning_effort: Literal["low", "medium", "high"] | None = None
     timeout_s: int = 120
     max_transcript_chars: int = 40000  # 超过这个长度才分段撰写
-    prompt_version: int = 38
+    prompt_version: int = 39
     # 写作阶段允许模型调工具（回看转写 / 补看一眼画面）。关掉就退回单次调用。
     write_tools: bool = True
     # 两套供应商配置，切换时只覆盖上面的扁平字段，不复制整份 config.yaml。
@@ -419,7 +419,7 @@ class Config(_Section):
                 "vision_base_url": self.llm.base_url,
                 "vision_max_tokens": self.frames.vision_max_tokens,
                 # agent 的取帧提示词/工具变了就重选帧；并发数不影响产物，不进来。
-                "agent_version": 3,
+                "agent_version": 4,
             },
             "outline": {
                 "enabled": self.llm.enabled,

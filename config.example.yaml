@@ -97,7 +97,7 @@ llm:
   timeout_s: 120
   max_transcript_chars: 40000  # 转写超过这个长度才分段撰写（约 3 小时课程）
   write_tools: true          # 写作阶段允许模型回看转写/补看画面（关掉=单次调用）
-  prompt_version: 38           # 改提示词时递增，会自动重跑笔记
+  prompt_version: 39           # 改提示词时递增，会自动重跑笔记
 
 # 按需截图（P1）。默认开启；不需要时在网页取消勾选，或用 --no-frames 临时关闭。
 # max_per_episode 是单集上限；视觉模型是思考型，预算给小了会只返回空正文。
