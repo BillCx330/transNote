@@ -28,6 +28,7 @@ from ..factcheck import audit_note
 from ..llm.agent import Tool, ToolsUnsupported, run_agent
 from ..llm.client import _unwrap_outer_fence
 from .quality import analyze
+from .sampling import plan_budget
 from .schema import NotePlan, NoteSummary, PlanSection
 
 WRITE_TOOLS_NOTE = """
@@ -165,9 +166,7 @@ class WriteTools:
 
 # 单次能塞进模型的字符上限。中文约 1 字 1 token，留一半余量给提示词和输出。
 PLAN_MAX_CHARS = 40_000
-# 规划只需要"看清结构"，不需要逐字写作。它的取样预算和写作预算脱钩：
-# 长课如果按写作阈值取样，落在中段的知识点会在规划里直接消失。
-PLAN_SAMPLE_CHARS = 120_000
+# 规划预算由 summarize/sampling.py 统一维护。
 
 EMOJI_ON = (
     "- 标题可以带一个与内容相关的 emoji，也可以不带；不强制每个标题都有，"
@@ -1451,7 +1450,7 @@ def author_note(
     usable = [s for s in segments if "noise" not in s.flags] or segments
     total_chars = sum(len(s.text) for s in usable)
     # 规划看全局结构，取样预算给得比写作宽松；写作仍按 max_chars 分段。
-    plan_budget = min(240_000, max(max_chars * 3, PLAN_SAMPLE_CHARS))
+    plan_budget_chars = plan_budget(max_chars)
 
     def _say(msg: str) -> None:
         if log:
@@ -1493,7 +1492,7 @@ def author_note(
         if tools is not None and tools.used:
             _say(f"  写作时用了工具：{'、'.join(tools.used)}")
     else:
-        plan_segments = _sample_for_plan(usable, plan_budget)
+        plan_segments = _sample_for_plan(usable, plan_budget_chars)
         if plan is None:
             plan = plan_note(
                 client, course, episode, plan_segments, profile_hint=course_profile,

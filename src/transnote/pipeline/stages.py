@@ -643,7 +643,8 @@ def stage_outline(ctx: Ctx) -> None:
         store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["outline"], empty)
         return
 
-    from ..summarize.author import PLAN_SAMPLE_CHARS, _sample_for_plan, plan_note
+    from ..summarize.author import _sample_for_plan, plan_note
+    from ..summarize.sampling import plan_budget
 
     client = build_client(
         ctx.cfg.llm, session_id=f"transnote-{ctx.course.id}-{ep.id}-outline"
@@ -670,7 +671,7 @@ def stage_outline(ctx: Ctx) -> None:
             course_map = ""
         total_chars = sum(len(s.text) for s in usable)
         max_chars = ctx.cfg.llm.max_transcript_chars
-        budget = min(240_000, max(max_chars * 3, PLAN_SAMPLE_CHARS))
+        budget = plan_budget(max_chars)
         plan_segments = (
             usable if total_chars <= max_chars
             else _sample_for_plan(usable, budget)

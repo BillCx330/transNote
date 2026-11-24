@@ -5,9 +5,58 @@ from __future__ import annotations
 from ..domain.models import Segment
 from .claims import extract_claims
 from .index import SourceIndex
-from .models import FactReport
+from .models import Claim, ClaimCheck, FactReport
 from .repair import apply_replacements, propose_repairs
 from .verify import verify_claims
+
+
+def _incremental_recheck(
+    client,
+    claims: list[Claim],
+    previous_claims: list[Claim],
+    previous_report: FactReport,
+    index,
+    *,
+    note: str,
+    max_claims: int,
+) -> FactReport:
+    """修复后只重新核查“句子变了/新增”的 claim，未变的沿用上次结论。"""
+    old_claim = {c.quote: c for c in previous_claims}
+    old_check = {c.claim_id: c for c in previous_report.checks}
+    reusable: dict[str, ClaimCheck] = {}
+    pending: list[Claim] = []
+    for claim in claims:
+        old = old_claim.get(claim.quote)
+        check = old_check.get(old.id) if old is not None else None
+        if check is None:
+            pending.append(claim)
+        else:
+            reusable[claim.id] = ClaimCheck(
+                claim.id,
+                check.status,
+                check.source_quote,
+                check.source_span_ids,
+                check.confidence,
+                check.detail,
+                check.replacement,
+            )
+    fresh = (
+        verify_claims(client, pending, index, note=note, max_claims=max_claims)
+        if pending
+        else FactReport()
+    )
+    fresh_check = {c.claim_id: c for c in fresh.checks}
+    checks = [
+        reusable.get(c.id)
+        or fresh_check.get(c.id)
+        or ClaimCheck(
+            c.id, "uncertain", confidence="low", detail="修复后未重新核查"
+        )
+        for c in claims
+    ]
+    return FactReport(
+        claims=claims, checks=checks, extra_warnings=fresh.extra_warnings
+    )
 
 
 def audit_note(
@@ -45,9 +94,12 @@ def audit_note(
     if not applied:
         return report, note
 
-    # 只对修复后的正文重跑一次；不无限修复。
+    # 只对修复后新增/变更的句子重跑核查；未变 claim 复用上次结论。
     claims2 = extract_claims(client, fixed, course=course, episode=episode)
-    report2 = verify_claims(client, claims2, index, note=fixed, max_claims=max_claims)
+    report2 = _incremental_recheck(
+        client, claims2, claims, report, index,
+        note=fixed, max_claims=max_claims,
+    )
     return report2, fixed
 
 

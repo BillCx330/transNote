@@ -28,9 +28,10 @@ def _plan_input(
     if total > max_chars:
         # 长课规划用的是开头/中段/结尾采样，from/to 对应该采样列表；
         # 这里必须用同一份采样，否则帧会映射到错误的小节。
-        from .author import PLAN_SAMPLE_CHARS, _sample_for_plan
+        from .author import _sample_for_plan
+        from .sampling import plan_budget
 
-        budget = min(240_000, max(max_chars * 3, PLAN_SAMPLE_CHARS))
+        budget = plan_budget(max_chars)
         return _sample_for_plan(usable, budget), True
     return usable, False
 
