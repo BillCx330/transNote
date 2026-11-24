@@ -85,6 +85,23 @@ def test_visual_brief_scales_budget_for_long_videos() -> None:
     assert 6000 < len(brief) <= 24000
 
 
+def test_long_video_frame_chunks_cover_whole_timeline() -> None:
+    from transnote.pipeline.stages import _frame_chunks
+
+    segs = [
+        Segment(
+            id=f"c{i}", start_ms=i * 60_000, end_ms=i * 60_000 + 59_000,
+            text="内容", source="asr",
+        )
+        for i in range(180)
+    ]
+    chunks = _frame_chunks(segs, 180 * 60_000)
+    assert len(chunks) == 9
+    assert chunks[0][2] == 20 * 60_000
+    assert chunks[-1][1] < 180 * 60_000 <= chunks[-1][2]
+    assert sum(len(part) for part, _a, _b in chunks) == len(segs)
+
+
 def test_visual_brief_can_include_markdown_images() -> None:
     frames = [{"at_ms": 5000, "image": "ep/frames/f.jpg", "text": "电路图"}]
     assert "frames/" not in _visual_brief(frames)

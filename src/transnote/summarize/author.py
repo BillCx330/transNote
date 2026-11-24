@@ -746,6 +746,180 @@ def write_part(
     return _strip_h1(_write(client, prompt, tools, max_tokens=12000))
 
 
+SECTION_PROMPT = """这是同一讲课程的第 {idx}/{total} 组知识点。只写下面列出的 `##` 小节，不要写本组之外的内容。
+
+课程：{course}
+本讲：{episode}
+类型：{type_label}
+{glossary_block}{written_block}{visual_block}
+本组规划小节：
+{section_lines}
+
+写作要求：
+{type_guide}
+- 每个规划小节写一个 `##` 标题，标题用规划标题，不要加编号
+- 不要重复前文已经写过的小节；需要衔接时一句话带过
+- 每个小节要讲透：定义、步骤、公式、例子按内容需要展开
+- 数学公式用 LaTeX；代码用 ``` 标注语言
+- 画面信息里给了 `![画面 mm:ss](frames/...)` 时，把与本组相关的截图放进正文
+- 老师讲错时保留原说法并补充纠正；作者补充不要冒充老师原话
+- 不要写本组之外的“总结全文”或目录
+{emoji_rule}
+
+本组对应的原文：
+{lines}
+"""
+
+
+def _plan_section_segments(
+    sec: PlanSection, plan_segments: list[Segment], usable: list[Segment]
+) -> list[Segment] | None:
+    if sec.from_line < 1 or sec.to_line < sec.from_line:
+        return None
+    sampled = plan_segments[sec.from_line - 1 : sec.to_line]
+    if not sampled:
+        return None
+    start = min(s.start_ms for s in sampled)
+    end = max(s.end_ms for s in sampled)
+    full = [s for s in usable if s.end_ms > start and s.start_ms < end]
+    return full or None
+
+
+def _group_plan_sections(
+    plan: NotePlan,
+    plan_segments: list[Segment],
+    usable: list[Segment],
+    limit: int,
+) -> list[list[tuple[int, PlanSection, list[Segment]]]]:
+    groups: list[list[tuple[int, PlanSection, list[Segment]]]] = []
+    cur: list[tuple[int, PlanSection, list[Segment]]] = []
+    size = 0
+    for idx, sec in enumerate(plan.sections):
+        segs = _plan_section_segments(sec, plan_segments, usable)
+        if not segs:
+            return []
+        plen = sum(len(s.text) for s in segs)
+        if cur and size + plen > limit:
+            groups.append(cur)
+            cur, size = [], 0
+        cur.append((idx, sec, segs))
+        size += plen
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def write_section_group(
+    client,
+    course: str,
+    episode: str,
+    plan: NotePlan,
+    group: list[tuple[int, PlanSection, list[Segment]]],
+    idx: int,
+    total: int,
+    *,
+    already: list[str] | None = None,
+    visual: str = "",
+    glossary: str = "",
+    tools: WriteTools | None = None,
+    emoji_rule: str = EMOJI_ON,
+) -> str:
+    written_block = ""
+    if already:
+        written_block = (
+            "\n已经写过的小节（不要重复；需要衔接时一句话带过）：\n"
+            + "\n".join(f"- {t}" for t in already)
+            + "\n"
+        )
+    section_lines = "\n".join(
+        f"{i}. {sec.title}［{sec.role or '内容'}］{('：' + sec.hint) if sec.hint else ''}"
+        for i, (_pi, sec, _segs) in enumerate(group, start=1)
+    )
+    segs: list[Segment] = []
+    seen: set[str] = set()
+    for _pi, _sec, part in group:
+        for seg in part:
+            if seg.id in seen:
+                continue
+            seen.add(seg.id)
+            segs.append(seg)
+    segs.sort(key=lambda s: s.start_ms)
+    prompt = SECTION_PROMPT.format(
+        idx=idx,
+        total=total,
+        course=course,
+        episode=episode,
+        type_label=TYPE_LABEL.get(plan.content_type, "通识讲解"),
+        type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
+        glossary_block=_glossary_block(glossary),
+        written_block=written_block,
+        visual_block=_visual_block(visual),
+        section_lines=section_lines,
+        emoji_rule=emoji_rule,
+        lines=_fmt(segs),
+    )
+    return _strip_h1(_write(client, prompt, tools, max_tokens=12000))
+
+
+def _write_by_plan_groups(
+    client,
+    course: str,
+    episode: str,
+    plan: NotePlan,
+    groups: list[list[tuple[int, PlanSection, list[Segment]]]],
+    *,
+    visual: str,
+    glossary: str,
+    grab,
+    grab_many,
+    inline_frames: bool,
+    write_tools: bool,
+    emoji_rule: str,
+    on_progress,
+    log,
+) -> str:
+    parts: list[str] = []
+    written: list[str] = []
+    for i, group in enumerate(groups, start=1):
+        if on_progress:
+            frac = 0.15 + 0.55 * (i - 1) / len(groups)
+            on_progress(frac, f"撰写第 {i}/{len(groups)} 组知识点")
+        group_segs: list[Segment] = []
+        seen: set[str] = set()
+        for _pi, _sec, part in group:
+            for seg in part:
+                if seg.id not in seen:
+                    seen.add(seg.id)
+                    group_segs.append(seg)
+        tools = WriteTools(
+            grab=grab,
+            grab_many=grab_many,
+            segments=group_segs,
+            inline_frames=inline_frames,
+        ) if write_tools else None
+        try:
+            part = write_section_group(
+                client, course, episode, plan, group, i, len(groups),
+                already=written[-8:], visual=visual, glossary=glossary,
+                tools=tools, emoji_rule=emoji_rule,
+            )
+        except Exception as e:
+            if isinstance(e, TransNoteError) and (
+                e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID
+            ):
+                raise
+            if log:
+                log(f"  第 {i}/{len(groups)} 组撰写失败（{type(e).__name__}: {e}），跳过")
+            continue
+        if not part.strip():
+            continue
+        parts.append(part)
+        written.extend(_headings(part))
+    if not parts:
+        return ""
+    return merge_by_headings(parts)
+
+
 def _markdown_blocks(text: str) -> list[str]:
     """按空行切块，但不切进代码围栏；保留块内空行和重复行。"""
     blocks: list[str] = []
@@ -1159,6 +1333,95 @@ def refine(
     return draft, score, rounds
 
 
+def _write_legacy_long(
+    client,
+    course: str,
+    episode: str,
+    plan: NotePlan,
+    usable: list[Segment],
+    sections: list,
+    max_chars: int,
+    visual: str,
+    glossary: str,
+    grab,
+    grab_many,
+    inline_frames: bool,
+    write_tools: bool,
+    emoji_rule: str,
+    on_progress,
+    log,
+) -> tuple[str, int, bool]:
+    """旧的长课路径：按章节/字数切段 → 模型合并。仅作为分组撰写失败兜底。"""
+    part_failures = 0
+    merge_fallback = False
+    units = _units_by_sections(usable, sections or [], max(2000, max_chars // 2))
+    if log:
+        log(f"  转写较长（{sum(len(s.text) for s in usable)} 字），分 {len(units)} 段撰写")
+    if on_progress:
+        on_progress(0.1, "规划结构")
+    parts = []
+    written: list[str] = []
+    tools = WriteTools(
+        grab=grab, grab_many=grab_many, segments=usable, inline_frames=inline_frames
+    ) if write_tools else None
+    for i, unit in enumerate(units, start=1):
+        if on_progress:
+            frac = 0.15 + 0.55 * (i - 1) / len(units)
+            on_progress(frac, f"撰写第 {i}/{len(units)} 段")
+        try:
+            part = write_part(
+                client, course, episode, plan, unit, i, len(units),
+                already=written[-8:], visual=visual, glossary=glossary,
+                tools=tools, emoji_rule=emoji_rule,
+            )
+        except Exception as e:
+            if isinstance(e, TransNoteError) and (
+                e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID
+            ):
+                raise
+            part_failures += 1
+            if log:
+                log(f"  第 {i}/{len(units)} 段撰写失败（{type(e).__name__}: {e}），跳过该段")
+            continue
+        if not part.strip():
+            part_failures += 1
+            if log:
+                log(f"  第 {i}/{len(units)} 段没有产出正文，跳过该段")
+            continue
+        parts.append(part)
+        written.extend(_headings(part))
+    if not parts:
+        raise RuntimeError("所有分段撰写均失败")
+    if on_progress:
+        on_progress(0.72, "合并各段")
+    joined = merge_by_headings(parts)
+    try:
+        merged = merge_parts(
+            client, course, episode, plan, parts, glossary=glossary,
+        )
+    except Exception as e:
+        if isinstance(e, TransNoteError) and (
+            e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID
+        ):
+            raise
+        merge_fallback = True
+        if log:
+            log(f"  合并调用失败（{type(e).__name__}: {e}），改用各段标题合并")
+        merged = ""
+    if (
+        not merged
+        or not _usable_revision(joined, merged)
+        or len(merged) < len(joined) * 0.8
+    ):
+        if merged and log:
+            log(f"  合并稿疑似丢内容（{len(merged)}/{len(joined)} 字），改用各段拼接")
+        merge_fallback = True
+        draft = joined
+    else:
+        draft = merged
+    return draft, part_failures, merge_fallback
+
+
 def author_note(
     client,
     course: str,
@@ -1230,79 +1493,52 @@ def author_note(
         if tools is not None and tools.used:
             _say(f"  写作时用了工具：{'、'.join(tools.used)}")
     else:
-        units = _units_by_sections(usable, sections or [], max(2000, max_chars // 2))
-        _say(f"  转写较长（{total_chars} 字），分 {len(units)} 段撰写")
-        if on_progress:
-            on_progress(0.1, "规划结构")
         plan_segments = _sample_for_plan(usable, plan_budget)
         if plan is None:
             plan = plan_note(
                 client, course, episode, plan_segments, profile_hint=course_profile,
                 glossary=glossary, course_map=course_map,
             )
-        parts = []
-        written: list[str] = []
-        # 分段撰写时，每一段都看不到别的段：read_transcript 让模型能回看全文
-        tools = WriteTools(
-            grab=grab, grab_many=grab_many, segments=usable, inline_frames=inline_frames
-        ) if write_tools else None
-        for i, unit in enumerate(units, start=1):
-            if on_progress:
-                frac = 0.15 + 0.55 * (i - 1) / len(units)
-                on_progress(frac, f"撰写第 {i}/{len(units)} 段")
-            try:
-                part = write_part(
-                    client, course, episode, plan, unit, i, len(units),
-                    already=written[-8:], visual=visual, glossary=glossary,
-                    tools=tools, emoji_rule=emoji_rule,
-                )
-            except Exception as e:
-                # 登录/配置错误必须上抛，让队列熔断；其余单段失败只损失这一段。
-                if isinstance(e, TransNoteError) and (
-                    e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID
-                ):
-                    raise
-                part_failures += 1
-                _say(f"  第 {i}/{len(units)} 段撰写失败（{type(e).__name__}: {e}），跳过该段")
-                continue
-            if not part.strip():
-                part_failures += 1
-                _say(f"  第 {i}/{len(units)} 段没有产出正文，跳过该段")
-                continue
-            parts.append(part)
-            written.extend(_headings(part))
-        if not parts:
-            # 一段都没写成：交给 summarize 的既有降级路径（抽取式），
-            # 而不是在长课分支里留下一份空稿。
-            raise RuntimeError("所有分段撰写均失败")
-        if on_progress:
-            on_progress(0.72, "合并各段")
-        joined = merge_by_headings(parts)
-        try:
-            merged = merge_parts(
-                client, course, episode, plan, parts, glossary=glossary,
+        group_limit = min(15000, max(6000, max_chars // 2))
+        plan_groups = _group_plan_sections(plan, plan_segments, usable, group_limit)
+        draft = ""
+        if plan_groups and len(plan.sections) >= 2:
+            _say(f"  按知识点组撰写：{len(plan_groups)} 组（跳过全量合并）")
+            draft = _write_by_plan_groups(
+                client, course, episode, plan, plan_groups,
+                visual=visual, glossary=glossary,
+                grab=grab, grab_many=grab_many,
+                inline_frames=inline_frames, write_tools=write_tools,
+                emoji_rule=emoji_rule, on_progress=on_progress, log=log,
             )
+            if draft.strip():
+                if on_progress:
+                    on_progress(0.72, "拼接知识点组")
+            else:
+                _say("  知识点组撰写没有产出，回退旧的分段路径")
+        if not draft.strip():
+            # 旧路径：分段写作 + 模型合并。只在分组不可用/失败时使用。
+            draft, legacy_failures, legacy_merge_fallback = _write_legacy_long(
+                client, course, episode, plan, usable, sections or [],
+                max_chars, visual, glossary, grab, grab_many,
+                inline_frames, write_tools, emoji_rule, on_progress, _say,
+            )
+            part_failures += legacy_failures
+            merge_fallback = legacy_merge_fallback
+
+    # 事实核查后做一次确定性格式自愈：未闭合围栏、表格、公式定界符等
+    # 不交给模型；render 前再跑一次也无害（sanitize 是幂等的）。
+    if draft.strip():
+        try:
+            from ..render.sanitize import sanitize
+
+            fmt = sanitize(draft)
+            if fmt.text.strip():
+                draft = fmt.text
+            if fmt.fixes:
+                _say("  排版修复：" + "；".join(fmt.fixes[:3]))
         except Exception as e:
-            if isinstance(e, TransNoteError) and (
-                e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID
-            ):
-                raise
-            merge_fallback = True
-            _say(f"  合并调用失败（{type(e).__name__}: {e}），改用各段标题合并")
-            merged = ""
-        # 合并是一次额外调用，可能把内容压掉或截断；以前直接采信。
-        # 现在跟"各段原样拼接"比一下：掉 20% 以上或没有小节标题，就用拼接稿。
-        if (
-            not merged
-            or not _usable_revision(joined, merged)
-            or len(merged) < len(joined) * 0.8
-        ):
-            if merged:
-                _say(f"  合并稿疑似丢内容（{len(merged)}/{len(joined)} 字），改用各段拼接")
-            merge_fallback = True
-            draft = joined
-        else:
-            draft = merged
+            _say(f"  排版自愈失败（{type(e).__name__}: {e}），保留原稿")
 
     math_check = MATH_CHECK if plan.content_type == "math" else ""
     score, rounds = 0, 0

@@ -602,6 +602,64 @@ def test_merge_by_headings_keeps_code_blocks_and_blank_lines():
     assert "\n\n" in out
 
 
+def test_long_note_writes_by_plan_groups_without_global_merge():
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    class GroupClient(FakeClient):
+        def __init__(self, plan):
+            super().__init__(plan=plan)
+            self.group_users: list[str] = []
+            self.merge_calls = 0
+
+        def chat_markdown(self, system, user, *, max_tokens=4000):
+            if "本组规划小节" in user:
+                self.group_users.append(user)
+                return f"## 组{len(self.group_users)}\n\n这是第 {len(self.group_users)} 组的内容。\n"
+            if "合并成一份完整笔记" in user:
+                self.merge_calls += 1
+            return super().chat_markdown(system, user, max_tokens=max_tokens)
+
+    segs = [
+        Segment(id=f"L{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
+                text="长课内容" * 125, source="asr")
+        for i in range(200)
+    ]
+    plan = NotePlan(
+        sections=[
+            PlanSection(title=f"知识点{i + 1}", from_line=i * 50 + 1, to_line=(i + 1) * 50)
+            for i in range(4)
+        ]
+    )
+    client = GroupClient(plan)
+    summary = author_note(
+        client, "c", "e", segs, plan=plan, max_chars=1, max_review_rounds=0,
+    )
+    assert len(client.group_users) == 4
+    assert client.merge_calls == 0
+    assert "组1" in summary.markdown and "组4" in summary.markdown
+
+
+def test_plan_groups_split_by_knowledge_sections():
+    from transnote.summarize.author import _group_plan_sections
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    segs = [
+        Segment(id=f"g{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
+                text="内容" * 500, source="asr")
+        for i in range(4)
+    ]
+    plan = NotePlan(
+        sections=[
+            PlanSection(title=f"知识点{i + 1}", from_line=i + 1, to_line=i + 1)
+            for i in range(4)
+        ]
+    )
+    groups = _group_plan_sections(plan, segs, segs, 2500)
+    assert len(groups) == 2
+    assert [g[0][1].title for g in groups] == ["知识点1", "知识点3"]
+    assert all(len(group) == 2 for group in groups)
+
+
 def test_merge_by_headings_unions_same_section():
     from transnote.summarize.author import merge_by_headings
 
@@ -717,7 +775,10 @@ def test_factcheck_replaces_legacy_review_loop():
     assert summary.usage["review_rounds"] == 0
     assert client.review_users == []
     assert summary.usage["factcheck"]["blocking_count"] == 1
-    assert summary.markdown == draft.strip()
+    # 事实核查后允许 sanitize 调整空行；内容不能被旧审校重写。
+    assert "\n".join(
+        line for line in summary.markdown.splitlines() if line.strip()
+    ) == "\n".join(line for line in draft.splitlines() if line.strip())
 
 
 def test_last_unreviewed_revision_is_not_returned():

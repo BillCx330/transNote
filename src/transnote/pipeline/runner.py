@@ -23,6 +23,7 @@ from ..store.artifacts import ArtifactStore, artifact_key
 from ..store.db import Database
 from ..util.ratelimit import Backoff, RateLimiter
 from .stages import FILE_OF_STAGE, HANDLERS, STAGES, Ctx
+from .spec import STAGE_BY_NAME
 
 LogFn = Callable[[str], None]
 ProgressFn = Callable[[float, str], None]
@@ -81,8 +82,10 @@ def _make_episodes(course: Course) -> list[Episode]:
     return eps
 
 
-def stage_key(ctx: Ctx, stage: str, prev: str) -> str:
-    """算一个阶段的幂等键；下游键包含上游键。"""
+def stage_key(
+    ctx: Ctx, stage: str, prev: str, dep_keys: dict[str, str] | None = None
+) -> str:
+    """算一个阶段的幂等键；下游键包含 `requires` 声明的上游键。"""
     fp = _fp(ctx.cfg, stage)
     # 手动导入的字幕必须参与指纹：否则先用 --subtitle-file 跑过一遍，
     # 之后直接抓取时会误判"已存在"而复用旧产物。
@@ -96,25 +99,27 @@ def stage_key(ctx: Ctx, stage: str, prev: str) -> str:
     # 抽取式摘要是"降级产物"，不能冒充大模型结果被长期缓存
     if stage == "summarize":
         fp += f"|extractive={ctx.force_extractive}"
-    return artifact_key(ctx.episode.bvid, ctx.episode.cid, stage, f"{fp}|{prev}")
+    if dep_keys is not None:
+        spec = STAGE_BY_NAME[stage]
+        upstream = "|".join(dep_keys.get(dep, "") for dep in spec.requires)
+    else:
+        # 旧调用/测试仍可传单个 prev；保留兼容。
+        upstream = prev
+    return artifact_key(ctx.episode.bvid, ctx.episode.cid, stage, f"{fp}|{upstream}")
 
 
 def stage_plan(ctx: Ctx) -> list[tuple[str, str]]:
     """按依赖顺序串出每个阶段的幂等键（测试/诊断用）。
 
-    下游的键包含上游的键，所以上游一变（配置或产物），下游自动失效。
-    这样不需要"清缓存"这种手动操作，也不会出现"用了旧字幕的新笔记"。
-
-    `run_episode` 不走这里：它在每阶段之间可能因 acquire 补充术语表而改
-    `ctx.cfg`，键必须边跑边算。保留本函数是给离线测试和诊断脚本复用同一套
-    键规则，删掉会让测试重复实现一遍依赖链。
+    下游的键只包含 `spec.requires` 声明的上游键，不再无脑包含前一个阶段：
+    只改 frames 不会让 outline 失效，只改 outline 不会让 frames 失效。
     """
     plan: list[tuple[str, str]] = []
-    prev = ""
+    keys: dict[str, str] = {}
     for stage in STAGES:
-        key = stage_key(ctx, stage, prev)
+        key = stage_key(ctx, stage, "", keys)
+        keys[stage] = key
         plan.append((stage, key))
-        prev = key
     return plan
 
 
@@ -215,8 +220,10 @@ def run_episode(
     # 先读一次已有 acquire（断点续跑/从 transcribe 起重跑时也能拿到字幕术语）。
     refresh_glossary_from_acquire(ctx)
     prev = ""
+    keys: dict[str, str] = {}
     for i, stage in enumerate(STAGES):
-        key = stage_key(ctx, stage, prev)
+        key = stage_key(ctx, stage, prev, keys)
+        keys[stage] = key
         prev = key
         if i < start_idx:
             continue

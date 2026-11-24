@@ -24,7 +24,7 @@ STAGE_SPECS: tuple[StageSpec, ...] = (
     # frames 先跑，避免只改规划提示词时无谓地重新抓帧。
     StageSpec("frames", "frames.json", ("segment",)),
     # outline 是知识点结构；segment 保留为时间轴/导航结构。
-    StageSpec("outline", "outline.json", ("segment", "frames")),
+    StageSpec("outline", "outline.json", ("segment",)),
     StageSpec("summarize", "summary.json", ("outline", "frames")),
     StageSpec("render", "note.md", ("summarize",)),
 )

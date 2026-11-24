@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
+import random
 import re
 import threading
 import time
@@ -176,7 +177,17 @@ class LlmClient:
                 if attempt >= self.max_retries:
                     break
                 self.usage.retries += 1
-                time.sleep(2 ** attempt)
+                wait = float(2 ** attempt)
+                response = getattr(e, "response", None)
+                if response is not None:
+                    headers = getattr(response, "headers", None)
+                    raw = headers.get("Retry-After", "") if hasattr(headers, "get") else ""
+                    try:
+                        wait = max(wait, min(60.0, float(raw)))
+                    except (TypeError, ValueError):
+                        pass
+                # 抖动避免同批视觉请求在同一秒一起重试。
+                time.sleep(wait + random.uniform(0, 0.5))
         raise FatalError(ErrorCode.LLM_FAILED, f"{type(last).__name__}: {last}") from last
 
     def chat_tools(

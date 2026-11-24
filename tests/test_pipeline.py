@@ -9,7 +9,7 @@ import pytest
 
 from transnote.config import Config
 from transnote.domain.models import Course, Episode, Page
-from transnote.pipeline.runner import _fp, _run_stage, stage_plan
+from transnote.pipeline.runner import _fp, _run_stage, stage_key, stage_plan
 from transnote.pipeline.stages import FILE_OF_STAGE, STAGES, Ctx
 from transnote.store.artifacts import ArtifactStore
 from transnote.store.db import Database
@@ -53,6 +53,26 @@ def run_all(ctx, force: bool = False) -> list[bool]:
         _run_stage(ctx, stage, key, force=force)
         for stage, key in stage_plan(ctx)
     ]
+
+
+def test_stage_keys_follow_declared_dependencies(env):
+    """outline 不再被 frames 无关地级联；summarize 仍同时依赖 outline+frames。"""
+    ctx, _cfg, _db, _store = env
+    keys = dict(stage_plan(ctx))
+    outline_a = stage_key(
+        ctx, "outline", "", {"segment": keys["segment"], "frames": "frames-a"}
+    )
+    outline_b = stage_key(
+        ctx, "outline", "", {"segment": keys["segment"], "frames": "frames-b"}
+    )
+    assert outline_a == outline_b
+    sum_a = stage_key(
+        ctx, "summarize", "", {"outline": keys["outline"], "frames": "frames-a"}
+    )
+    sum_b = stage_key(
+        ctx, "summarize", "", {"outline": keys["outline"], "frames": "frames-b"}
+    )
+    assert sum_a != sum_b
 
 
 def test_full_pipeline_offline(env):

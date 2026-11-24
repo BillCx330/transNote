@@ -41,7 +41,7 @@ from ..source.subtitle import (
     pick_subtitle_candidates,
 )
 from ..source.ytdlp_adapter import get_streams
-from ..llm.client import build_client
+from ..llm.client import Usage, build_client
 from ..summarize import NoteSummary, summarize
 from ..util.timefmt import ms_to_ts
 from ..store.artifacts import ArtifactStore
@@ -788,6 +788,9 @@ def stage_summarize(ctx: Ctx) -> None:
     if grabber is not None and len(grabber.frames) > len(prev_frames):
         added = len(grabber.frames) - len(prev_frames)
         frames_data["frames"] = grabber.frames
+        usage = getattr(grabber, "usage_dict", None)
+        if callable(usage):
+            frames_data["usage"] = usage()
         ctx.store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"], frames_data)
         # frames.json 变了，artifacts 里 frames 阶段的 bytes/sha 也要跟着变。
         # 否则下次启动 is_fresh 会因大小对不上而重跑取帧，重新截图还可能把
@@ -814,6 +817,10 @@ def stage_summarize(ctx: Ctx) -> None:
         if inlined:
             ctx.log(f"  正文内联 {inlined} 张截图")
 
+    if grabber is not None:
+        usage = getattr(grabber, "usage_dict", None)
+        if callable(usage):
+            summary.usage["vision"] = usage()
     ctx.store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["summarize"], summary.to_dict())
 
 
@@ -939,6 +946,7 @@ class FrameGrabber:
         self._lock = threading.Lock()
         self._log_lock = threading.Lock()
         self._vision_seq = 0
+        self._owned_usage = Usage()
         # 测试里常用 SimpleNamespace，未必带 id；退到 idx 即可，session 只要求稳定。
         course_key = getattr(ctx.course, "id", "course")
         episode_key = getattr(ctx.episode, "id", None) or getattr(ctx.episode, "idx", "ep")
@@ -957,6 +965,14 @@ class FrameGrabber:
     def close(self) -> None:
         if self._client is not None:
             self._client.close()
+
+    def usage_dict(self) -> dict:
+        total = Usage()
+        usage = getattr(self._client, "usage", None) if self._client is not None else None
+        if usage is not None:
+            total.add(usage)
+        total.add(self._owned_usage)
+        return total.to_dict()
 
     def _say(self, msg: str) -> None:
         # 并发视觉调用会同时写日志：加锁避免两行日志互相插进对方。
@@ -1031,6 +1047,9 @@ class FrameGrabber:
             )
         finally:
             if owned and client is not None:
+                usage = getattr(client, "usage", None)
+                if usage is not None:
+                    self._owned_usage.add(usage)
                 client.close()
         return text, time.monotonic() - started
 
@@ -1205,6 +1224,26 @@ VISION_PROMPT = """这是课程视频在 {ts} 的截图，所属章节「{sectio
 如果画面没有有效信息（例如纯人脸、空白 PPT），只回答：无有效画面信息。"""
 
 
+FRAME_CHUNK_MS = 20 * 60 * 1000
+
+
+def _frame_chunks(
+    segments: list[Segment], duration_ms: int
+) -> list[tuple[list[Segment], int, int]]:
+    """长课按 20 分钟切块选帧；短课保持一次。"""
+    if not segments or duration_ms <= 45 * 60 * 1000:
+        return [(segments, 0, max(0, duration_ms))]
+    chunks: list[tuple[list[Segment], int, int]] = []
+    start = 0
+    while start < duration_ms:
+        end = min(duration_ms, start + FRAME_CHUNK_MS)
+        part = [s for s in segments if s.end_ms > start and s.start_ms < end]
+        if part:
+            chunks.append((part, start, end))
+        start = end
+    return chunks
+
+
 def stage_frames(ctx: Ctx) -> None:
     """按需截取画面并转成文字；失败不影响整集，最差只是没有截图。
 
@@ -1232,20 +1271,62 @@ def stage_frames(ctx: Ctx) -> None:
         requests: list[FrameRequest] | None = None
         if cfg.frames.mode == "agent" and grabber.client is not None and cfg.llm.vision_model:
             try:
-                requests = agent_frame_plan(
-                    grabber.client,
-                    course=ctx.course.title,
-                    episode=ep.title,
-                    segments=segments,
-                    sections=sections,
-                    duration_ms=duration_ms,
-                    grab=grabber.capture,
-                    grab_many=grabber.capture_many,
-                    max_frames=cfg.frames.max_per_episode,
-                    min_gap_ms=cfg.frames.min_gap_ms,
-                    max_steps=cfg.frames.agent_max_steps,
-                    log=ctx.log,
-                )
+                chunks = _frame_chunks(segments, duration_ms)
+                if len(chunks) == 1:
+                    requests = agent_frame_plan(
+                        grabber.client,
+                        course=ctx.course.title,
+                        episode=ep.title,
+                        segments=segments,
+                        sections=sections,
+                        duration_ms=duration_ms,
+                        grab=grabber.capture,
+                        grab_many=grabber.capture_many,
+                        max_frames=cfg.frames.max_per_episode,
+                        min_gap_ms=cfg.frames.min_gap_ms,
+                        max_steps=cfg.frames.agent_max_steps,
+                        log=ctx.log,
+                    )
+                else:
+                    # 长课分段选帧：每 20 分钟一块，预算按时长分配。
+                    # 这样单次模型上下文只包含本块转写，不会把全课读 12 遍。
+                    ctx.log(f"  长课分 {len(chunks)} 段选帧")
+                    requests = []
+                    remaining = cfg.frames.max_per_episode
+                    total = max(1, duration_ms)
+                    for ci, (part, c_start, c_end) in enumerate(chunks, start=1):
+                        if remaining <= 0:
+                            break
+                        weight = (c_end - c_start) / total
+                        budget = min(
+                            remaining,
+                            max(2, round(cfg.frames.max_per_episode * weight)),
+                        )
+                        part_sections = [
+                            s for s in sections if s.end_ms > c_start and s.start_ms < c_end
+                        ]
+                        sub = agent_frame_plan(
+                            grabber.client,
+                            course=ctx.course.title,
+                            episode=ep.title,
+                            segments=part,
+                            sections=part_sections,
+                            duration_ms=c_end,
+                            grab=grabber.capture,
+                            grab_many=grabber.capture_many,
+                            max_frames=budget,
+                            min_gap_ms=cfg.frames.min_gap_ms,
+                            max_steps=cfg.frames.agent_max_steps,
+                            log=ctx.log,
+                        )
+                        if sub:
+                            requests.extend(sub)
+                            remaining -= len(sub)
+                        if ci < len(chunks):
+                            ctx.log(
+                                f"  第 {ci}/{len(chunks)} 段选帧："
+                                f"{len(sub or [])} 帧（剩余预算 {remaining}）"
+                            )
             except Exception as e:  # 规划失败不该让整集没图，退回词表
                 ctx.log(f"  取帧规划失败（{type(e).__name__}: {str(e)[:100]}），改用关键词规则")
                 requests = None
@@ -1295,6 +1376,7 @@ def stage_frames(ctx: Ctx) -> None:
             img.unlink(missing_ok=True)
 
     data["frames"] = frames
+    data["usage"] = grabber.usage_dict()
     store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["frames"], data)
 
 
