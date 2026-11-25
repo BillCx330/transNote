@@ -462,6 +462,8 @@ body.reader-immersive .note-paper h2, body.reader-immersive .note-paper h3 { scr
 .note-paper img { max-width: 100%; border: 1px solid var(--stroke); border-radius: 6px; margin: 10px 0; }
 .note-paper .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
 .note-paper .katex { max-width: 100%; }
+/* 复制时不要同时拿到视觉层和 MathML 两份文本；MathML 保留给读屏。 */
+.note-paper .katex-html { user-select: none; }
 
 .reader-topbar {
   display: flex;

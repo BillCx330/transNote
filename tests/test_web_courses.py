@@ -116,7 +116,11 @@ def test_delete_course_data_and_notes(tmp_path, monkeypatch):
 
 
 def test_delete_episode_note_only_keeps_record_and_artifacts(tmp_path, monkeypatch):
-    cfg, _folder, ep_dir, note_dir = _setup(tmp_path)
+    cfg, folder, ep_dir, note_dir = _setup(tmp_path)
+    exports = cfg.data_dir / "exports"
+    exports.mkdir(parents=True, exist_ok=True)
+    single_docx = exports / f"{folder}-p001.docx"
+    single_docx.write_bytes(b"docx")
     client, _ = _client(monkeypatch, cfg)
     with client:
         r = client.request(
@@ -126,6 +130,7 @@ def test_delete_episode_note_only_keeps_record_and_artifacts(tmp_path, monkeypat
         assert r.status_code == 200, r.text
     assert ep_dir.exists()
     assert not (note_dir / "001-第一讲.md").exists()
+    assert not single_docx.exists()
     db = Database(cfg.data_dir / "transnote.db")
     try:
         assert db.get_episode("BVtest", 1) is not None

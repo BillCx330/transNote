@@ -14,6 +14,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import statistics
 import sys
 import tempfile
@@ -35,6 +36,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from ..config import Config, config_path, WEB_SETTINGS_FILE
 from ..errors import TransNoteError
@@ -1528,7 +1530,10 @@ def delete_course(course_id: str, req: DeleteCourseReq) -> dict:
             if req.notes and cfg.render.export_dir:
                 base = Path(cfg.render.export_dir)
                 paths.append((base / folder, f"notes/{folder}"))
-                paths.append((cfg.data_dir / "exports" / f"{folder}.docx", f"exports/{folder}.docx"))
+                exports = cfg.data_dir / "exports"
+                paths.append((exports / f"{folder}.docx", f"exports/{folder}.docx"))
+                for docx in sorted(exports.glob(f"{folder}-p*.docx")):
+                    paths.append((docx, f"exports/{docx.name}"))
             trash_id = _make_trash_entry(
                 cfg, db,
                 kind="course", course_id=course_id, episode_idx=None,
@@ -1577,6 +1582,10 @@ def delete_episode(course_id: str, idx: int, req: DeleteEpisodeReq) -> dict:
                 note_name = note_basename(fake)
                 paths.append((base / note_name, f"notes/{folder}/{note_name}"))
                 paths.append((base / "assets" / ep["id"], f"notes/{folder}/assets/{ep['id']}"))
+                paths.append((
+                    cfg.data_dir / "exports" / f"{folder}-p{int(idx):03d}.docx",
+                    f"exports/{folder}-p{int(idx):03d}.docx",
+                ))
             trash_id = _make_trash_entry(
                 cfg, db,
                 kind="episode", course_id=course_id, episode_idx=idx,
@@ -2257,7 +2266,7 @@ def export_docx(
         raise HTTPException(400, "配置里没有 render.export_dir")
     folder = course_folder_name(row["title"], row["course_id"])
     base = Path(cfg.render.export_dir) / folder
-    files = sorted(base.glob("[0-9][0-9][0-9]-*.md"))
+    files = sorted(base.glob("[0-9]*-*.md"))
     if not files:
         raise HTTPException(404, "这门课还没有生成笔记")
     single = idx is not None
@@ -2265,9 +2274,11 @@ def export_docx(
         if idx <= 0:
             raise HTTPException(400, "分集编号不合法")
         prefix = f"{idx:03d}-"
-        files = [f for f in files if f.name.startswith(prefix)]
-        if not files:
+        matches = [f for f in files if f.name.startswith(prefix)]
+        if not matches:
             raise HTTPException(404, "这一集还没有生成笔记")
+        # 同一集可能残留旧标题文件；只取最新一份，不能把两份合并。
+        files = [max(matches, key=lambda p: p.stat().st_mtime)]
         out_name = f"{folder}-p{idx:03d}.docx"
     else:
         out_name = f"{folder}.docx"
@@ -2279,6 +2290,7 @@ def export_docx(
     out.parent.mkdir(parents=True, exist_ok=True)
     # merge_to_docx 直接 doc.save(out)，两个请求同时导出会互相写坏。
     # 进程内串行 + 先写同目录临时文件再原子 replace：失败时旧文件仍可用。
+    resp_path: Path | None = None
     with _export_lock:
         fd, tmp_name = tempfile.mkstemp(prefix=f".{out.stem}.", suffix=".docx", dir=out.parent)
         os.close(fd)
@@ -2290,18 +2302,34 @@ def export_docx(
                 items, tmp,
                 course_title="" if single else row["title"],
             )
+            # 每次下载用独立文件，避免 Windows 上 A 还在流式读取时，
+            # B 的 os.replace 覆盖同一个 out 触发 PermissionError。
+            rfd, resp_name = tempfile.mkstemp(
+                prefix=f".{out.stem}.download.", suffix=".docx", dir=out.parent
+            )
+            os.close(rfd)
+            resp_path = Path(resp_name)
+            shutil.copyfile(tmp, resp_path)
             os.replace(tmp, out)
         except RuntimeError as e:
+            if resp_path is not None:
+                resp_path.unlink(missing_ok=True)
             raise HTTPException(400, str(e)) from e
+        except Exception:
+            if resp_path is not None:
+                resp_path.unlink(missing_ok=True)
+            raise
         finally:
             try:
                 tmp.unlink(missing_ok=True)
             except OSError:
                 pass
+    assert resp_path is not None
     return FileResponse(
-        out,
+        resp_path,
         filename=out_name,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        background=BackgroundTask(lambda: resp_path.unlink(missing_ok=True)),
     )
 
 

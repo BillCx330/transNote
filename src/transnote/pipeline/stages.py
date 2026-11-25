@@ -789,6 +789,11 @@ def stage_summarize(ctx: Ctx) -> None:
                 lambda: _visual_full(grabber.frames if grabber else prev_frames)
             ),
             plan=plan,
+            partial_dir=ctx.store.episode_dir(ctx.course.id, ep.idx, create=True),
+            partial_salt=(
+                f"{ctx.cfg.llm.prompt_version}|{ctx.cfg.llm.model}|"
+                f"{ctx.cfg.llm.write_tools}|{ctx.cfg.render.emoji_headings}"
+            ),
         )
     finally:
         if grabber is not None:
@@ -852,6 +857,13 @@ def stage_summarize(ctx: Ctx) -> None:
             ctx.log(f"  正文内联 {inlined} 张截图")
 
     ctx.store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["summarize"], summary.to_dict())
+    # 只有整集成功后清组级断点；中途失败/被杀时保留，下一次可从已完成组续跑。
+    try:
+        (ctx.store.episode_dir(ctx.course.id, ep.idx) / "summary.groups.json").unlink(
+            missing_ok=True
+        )
+    except OSError:
+        pass
 
 
 def _refresh_artifact(ctx: Ctx, stage: str) -> None:

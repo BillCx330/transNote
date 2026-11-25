@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -304,6 +306,9 @@ def test_export_docx_with_idx_only_includes_that_episode(tmp_path, monkeypatch):
     base.mkdir(parents=True)
     (base / "001-第一讲.md").write_text("# 第一讲\n\n第一讲正文。\n", encoding="utf-8")
     (base / "002-第二讲.md").write_text("# 第二讲\n\n第二讲正文。\n", encoding="utf-8")
+    stale = base / "002-旧标题.md"
+    stale.write_text("# 旧标题\n\n旧内容。\n", encoding="utf-8")
+    os.utime(stale, (1, 1))
 
     with TestClient(web_app.app) as client:
         r = client.get("/api/export/docx", params={"course_id": "BVx", "idx": 2})
@@ -313,6 +318,7 @@ def test_export_docx_with_idx_only_includes_that_episode(tmp_path, monkeypatch):
         text = "\n".join(p.text for p in Document(out).paragraphs)
         assert "第二讲正文" in text
         assert "第一讲正文" not in text
+        assert "旧内容" not in text
 
         missing = client.get("/api/export/docx", params={"course_id": "BVx", "idx": 99})
         assert missing.status_code == 404

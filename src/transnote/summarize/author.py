@@ -15,10 +15,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import time
-
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 from ..domain.models import Segment
@@ -612,6 +614,54 @@ def write_section_group(
     return _strip_h1(_write(client, prompt, tools, max_tokens=12000))
 
 
+def _group_cache_signature(group: list[tuple[int, PlanSection, list[Segment]]]) -> str:
+    items = [
+        [
+            idx, sec.title, sec.from_line, sec.to_line,
+            segs[0].id if segs else "", segs[-1].id if segs else "", len(segs),
+            hashlib.sha1(
+                "".join(s.text for s in segs).encode("utf-8")
+            ).hexdigest(),
+        ]
+        for idx, sec, segs in group
+    ]
+    return hashlib.sha1(
+        json.dumps(items, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+
+
+def _plan_cache_signature(plan: NotePlan, salt: str) -> str:
+    items = [[s.title, s.from_line, s.to_line] for s in plan.sections]
+    payload = json.dumps([salt, items], ensure_ascii=False, sort_keys=True)
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
+
+
+def _load_group_cache(path: Path | None, plan_sig: str) -> tuple[Path | None, dict]:
+    empty = {"plan": plan_sig, "groups": {}}
+    if path is None:
+        return None, empty
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return path, empty
+    if not isinstance(data, dict) or data.get("plan") != plan_sig:
+        return path, empty
+    if not isinstance(data.get("groups"), dict):
+        data["groups"] = {}
+    return path, data
+
+
+def _save_group_cache(path: Path | None, cache: dict) -> None:
+    if path is None:
+        return
+    try:
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
 def _write_by_plan_groups(
     client,
     course: str,
@@ -628,6 +678,8 @@ def _write_by_plan_groups(
     write_tools: bool,
     emoji_rule: str,
     group_limit: int = 15000,
+    partial_dir: Path | None = None,
+    partial_salt: str = "",
     on_progress,
     log,
 ) -> tuple[str, int, set[str]]:
@@ -636,6 +688,11 @@ def _write_by_plan_groups(
     used: set[str] = set()
     failures = 0
     failed: list[tuple[int, PlanSection, list[Segment]]] = []
+    cache_path = (
+        partial_dir / "summary.groups.json" if partial_dir is not None else None
+    )
+    plan_sig = _plan_cache_signature(plan, partial_salt)
+    cache_path, group_cache = _load_group_cache(cache_path, plan_sig)
 
     def _write_one(
         group: list[tuple[int, PlanSection, list[Segment]]],
@@ -689,7 +746,40 @@ def _write_by_plan_groups(
         if on_progress:
             frac = 0.15 + 0.55 * (i - 1) / len(groups)
             on_progress(frac, f"撰写第 {i}/{len(groups)} 组知识点")
-        if not _write_one(group, i, len(groups)):
+        group_key = _group_cache_signature(group)
+        cached = group_cache["groups"].get(str(i))
+        if (
+            isinstance(cached, dict)
+            and cached.get("key") == group_key
+            and isinstance(cached.get("part"), str)
+            and cached["part"].strip()
+        ):
+            part = cached["part"]
+            parts.append(part)
+            written.extend(_headings(part))
+            used.update(str(x) for x in (cached.get("used") or []))
+            if log:
+                log(f"  第 {i}/{len(groups)} 组复用上次完成稿")
+            continue
+        source_chars = sum(
+            len(seg.text) for _idx, _sec, segs in group for seg in segs
+        )
+        started = time.monotonic()
+        before_used = set(used)
+        ok = _write_one(group, i, len(groups))
+        if ok and parts:
+            group_cache["groups"][str(i)] = {
+                "key": group_key,
+                "part": parts[-1],
+                "used": sorted(used - before_used),
+            }
+            _save_group_cache(cache_path, group_cache)
+            if log:
+                log(
+                    f"  第 {i}/{len(groups)} 组完成：源文 {source_chars} 字，"
+                    f"{time.monotonic() - started:.0f}s"
+                )
+        elif not ok:
             failed.extend(group)
 
     # 组间兜底：失败组 + 规划里没有被任何标题覆盖的小节，最多定向补写一轮。
@@ -747,8 +837,13 @@ def _split_h2_blocks(md: str) -> tuple[list[str], list[tuple[str, str]]]:
     blocks: list[tuple[str, str]] = []
     cur_key: str | None = None
     buf: list[str] = []
+    in_fence = False
     for line in (md or "").splitlines():
-        if line.startswith("## "):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            buf.append(line)
+            continue
+        if not in_fence and line.startswith("## "):
             if cur_key is None:
                 prelude = buf
             else:
@@ -771,11 +866,22 @@ def _insert_h2_sections(draft: str, extra: str, plan: NotePlan) -> str:
     if not extra_blocks:
         return draft
     order = {_title_key(sec.title): i for i, sec in enumerate(plan.sections)}
+
+    def _order_of(title_key: str) -> int:
+        if title_key in order:
+            return order[title_key]
+        for plan_key, i in order.items():
+            if _title_is_covered(title_key, [plan_key]) or _title_is_covered(plan_key, [title_key]):
+                return i
+        return len(plan.sections)
+
     for key, block in extra_blocks:
-        target = order.get(key, len(plan.sections))
+        if any(_title_is_covered(key, [other_key]) for other_key, _body in blocks):
+            continue
+        target = _order_of(key)
         at = len(blocks)
         for i, (other_key, _body) in enumerate(blocks):
-            if order.get(other_key, len(plan.sections)) > target:
+            if _order_of(other_key) > target:
                 at = i
                 break
         blocks.insert(at, (key, block))
@@ -867,12 +973,8 @@ def _replace_h2_section(draft: str, extra: str, title: str) -> str:
     if not extra_blocks:
         return draft
     key = _title_key(title)
-    replacement = next((body for k, body in extra_blocks if k == key), None)
-    if replacement is None:
-        replacement = next(
-            (body for k, body in extra_blocks if _title_is_covered(title, [k])),
-            extra_blocks[0][1],
-        )
+    # 模型偶尔会把一个知识点拆成两个 ##；内容全部保留，不能只取第一块。
+    replacement = "\n\n".join(body for _k, body in extra_blocks)
     for i, (other_key, _body) in enumerate(blocks):
         if other_key == key or _title_is_covered(title, [other_key]):
             blocks[i] = (other_key, replacement)
@@ -920,20 +1022,30 @@ def _repair_thin_sections(
         if source_chars < min_source:
             continue
         body = _block_body(draft, title)
-        if not body:
+        if not body or len(body) >= 1600:
             continue
         ratio = len(body) / max(1, source_chars)
-        if ratio >= thin_ratio:
+        # 开场/导学/课程定位多为口语铺垫，允许更短；核心知识点要求更高。
+        background = (
+            (sec.role or "") == "背景"
+            or any(x in title for x in ("课程定位", "开场", "导学", "学习建议"))
+        )
+        threshold = min(thin_ratio, 0.18) if background else thin_ratio
+        if ratio >= threshold:
             continue
         candidates.append((ratio, idx, sec, segs, body))
     candidates.sort(key=lambda x: x[0])
     repaired: list[str] = []
+    image_ref = re.compile(r"!\[[^\]]*\]\([^)]+\)")
     for _ratio, idx, sec, segs, body in candidates[:limit]:
         start_ms = segs[0].start_ms
         end_ms = max(s.end_ms for s in segs)
+        prompt_segs = segs
+        if sum(len(s.text) for s in segs) > 15000:
+            prompt_segs = _sample_for_plan(segs, 15000)
         try:
             part = write_section_group(
-                client, course, episode, plan, [(idx, sec, segs)], 1, 1,
+                client, course, episode, plan, [(idx, sec, prompt_segs)], 1, 1,
                 visual=_visual_slice(visual, start_ms, end_ms),
                 glossary=glossary, tools=None, emoji_rule=emoji_rule,
                 existing=body,
@@ -946,11 +1058,22 @@ def _repair_thin_sections(
             if log:
                 log(f"  深度补写失败（{type(e).__name__}: {e}），跳过")
             continue
-        if part.strip() and "## " in part:
-            updated = _replace_h2_section(draft, part, sec.title)
-            if updated != draft:
-                draft = updated
-                repaired.append(sec.title)
+        if not part.strip() or "## " not in part:
+            continue
+        # 不退化护栏：新稿必须明显更长，且不能丢掉原有截图引用。
+        missing_images = [
+            ref for ref in image_ref.findall(body) if ref not in part
+        ]
+        if missing_images:
+            part = part.rstrip() + "\n\n" + "\n".join(missing_images)
+        if len(part) < len(body) * 1.15:
+            if log:
+                log(f"  深度补写稿没有变长（{len(body)}→{len(part)} 字），保留原稿")
+            continue
+        updated = _replace_h2_section(draft, part, sec.title)
+        if updated != draft:
+            draft = updated
+            repaired.append(sec.title)
     if repaired and log:
         log("  深度扩写：" + "、".join(repaired))
     return draft
@@ -1002,14 +1125,17 @@ def merge_by_headings(parts: list[str]) -> str:
     for part in parts:
         cur: str | None = None
         collected: list[str] = []
-        for ln in part.splitlines() + ["## __END__"]:
-            if ln.startswith("## "):
+        in_fence = False
+        for ln in part.splitlines():
+            if ln.lstrip().startswith("```"):
+                in_fence = not in_fence
+                collected.append(ln)
+                continue
+            if not in_fence and ln.startswith("## "):
                 if cur is None:
                     prelude.extend(collected)
                 else:
                     bodies[cur].append("\n".join(collected))
-                if ln == "## __END__":
-                    break
                 cur = _heading_name(ln)
                 collected = []
                 if cur not in bodies:
@@ -1017,6 +1143,10 @@ def merge_by_headings(parts: list[str]) -> str:
                     order.append(cur)
             else:
                 collected.append(ln)
+        if cur is None:
+            prelude.extend(collected)
+        else:
+            bodies[cur].append("\n".join(collected))
 
     pieces: list[str] = []
     pre = _merge_blocks(["\n".join(prelude)]) if prelude else ""
@@ -1165,6 +1295,8 @@ def author_note(
     factcheck_max_claims: int = 60,
     visual_getter: Callable[[], str] | None = None,
     plan: NotePlan | None = None,
+    partial_dir: Path | None = None,
+    partial_salt: str = "",
     log=None,
     on_progress=None,
 ) -> NoteSummary:
@@ -1233,6 +1365,7 @@ def author_note(
                 grab=grab, grab_many=grab_many,
                 inline_frames=inline_frames, write_tools=write_tools,
                 emoji_rule=emoji_rule, group_limit=group_limit,
+                partial_dir=partial_dir, partial_salt=partial_salt,
                 on_progress=on_progress, log=log,
             )
             part_failures += group_failures

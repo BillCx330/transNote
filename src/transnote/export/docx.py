@@ -92,11 +92,16 @@ def _add_heading(doc, text: str, level: int):
     return p
 
 
-def _set_cell_text(cell, text: str, bold: bool = False) -> None:
-    cell.text = ""
+def _set_cell_text(
+    cell, text: str, bold: bool = False, base_dir: Path | None = None
+) -> None:
     p = cell.paragraphs[0]
-    run = p.add_run(render_math_text(text))
-    run.bold = bold
+    for run in list(p.runs):
+        run._element.getparent().remove(run._element)
+    _add_inline(p, text, base_dir)
+    if bold:
+        for run in p.runs:
+            run.bold = True
 
 
 _JFIF = bytes.fromhex("FFE000104A46494600010100000100010000")
@@ -110,7 +115,9 @@ def _image_blob(path: Path) -> bytes:
     docx 的截图都变成“[图片：...]”占位符。
     """
     data = path.read_bytes()
-    if data[:2] == b"\xff\xd8" and b"JFIF" not in data[:32] and b"Exif" not in data[:32]:
+    # 标准 JPEG 紧跟 SOI 的应是 APP0(JFIF) 或 APP1(Exif)；ffmpeg 的裸 JPEG
+    # 以 COM 段开头，需要补 APP0。不要靠“前 32 字节是否含 JFIF”做魔术判断。
+    if data[:2] == b"\xff\xd8" and data[2:4] not in (b"\xff\xe0", b"\xff\xe1"):
         data = data[:2] + _JFIF + data[2:]
     return data
 
@@ -312,6 +319,7 @@ def markdown_to_docx(md: str, out: Path, *, document=None, base_dir: Path | None
                             cells[ci],
                             row[ci] if ci < len(row) else "",
                             bold=ri == 0,
+                            base_dir=base_dir,
                         )
             continue
 

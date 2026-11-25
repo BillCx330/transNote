@@ -79,12 +79,20 @@ function auditHtml(audit, fm) {
 
 function protectMath(md) {
   const store = [];
+  const codeStore = [];
   const re = /\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<!\\)\$(?!\$)[^$\n]+?(?<!\\)\$/g;
-  const text = String(md ?? '').replace(re, (m) => {
+  // 先保护围栏代码和行内代码：编程课里的 `$a` / `$b` 不能被跨反引号拼成公式。
+  let text = String(md ?? '').replace(/(`{3,}[\s\S]*?`{3,}|`[^`\n]*`)/g, (m) => {
+    const i = codeStore.length;
+    codeStore.push(m);
+    return `@@TRANSNOTE_CODE_${i}@@`;
+  });
+  text = text.replace(re, (m) => {
     const i = store.length;
     store.push(m);
     return `@@TRANSNOTE_MATH_${i}@@`;
   });
+  text = text.replace(/@@TRANSNOTE_CODE_(\d+)@@/g, (_, i) => codeStore[Number(i)] ?? '');
   return { text, store };
 }
 
@@ -136,10 +144,34 @@ function stripHeadingEmoji(root) {
   });
 }
 
+function simplifyTex(tex) {
+  let t = String(tex || '');
+  const rules = [
+    [/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, '$1/$2'],
+    [/\\sqrt\{([^{}]*)\}/g, '√($1)'],
+    [/\\sum/g, '∑'], [/\\prod/g, '∏'], [/\\int/g, '∫'],
+    [/\\le(q)?/g, '≤'], [/\\ge(q)?/g, '≥'], [/\\ne(q)?/g, '≠'],
+    [/\\times/g, '×'], [/\\cdot/g, '·'], [/\\in/g, '∈'],
+    [/\\[a-zA-Z]+\*?/g, ''],
+    [/[{}]/g, ''],
+    [/\s+/g, ' '],
+  ];
+  for (const [re, to] of rules) t = t.replace(re, to);
+  return t.trim();
+}
+
 function headingText(h) {
   // KaTeX 会同时塞 MathML、视觉 HTML 和原始 LaTeX annotation；
-  // textContent 会把同一个公式读三遍。TOC 只取视觉层。
+  // textContent 会把同一个公式读三遍。TOC 优先用 annotation，复杂公式
+  // 至少给出 a/b、∑ 这类可读文本，而不是视觉层黏成 ab。
   const clone = h.cloneNode(true);
+  clone.querySelectorAll('.katex').forEach((k) => {
+    const ann = k.querySelector('annotation[encoding="application/x-tex"]');
+    const label = simplifyTex(
+      ann?.textContent || k.querySelector('.katex-html')?.textContent || '',
+    );
+    k.replaceWith(document.createTextNode(label ? ` ${label} ` : ' '));
+  });
   clone.querySelectorAll('.katex-mathml').forEach((n) => n.remove());
   return clone.textContent
     .replace(HEADING_EMOJI, '')
@@ -382,13 +414,32 @@ export default async function reader({ params, query }) {
   }
 
   function clearSearchMarks() {
-    const marks = [...paper.querySelectorAll('mark.search-hit')];
+    const marks = [...paper.querySelectorAll('.search-hit')];
     marks.forEach((mark) => {
+      if (mark.tagName !== 'MARK') {
+        mark.remove();
+        return;
+      }
       const parent = mark.parentNode;
       if (!parent) return;
       parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
       parent.normalize();
     });
+  }
+
+  function markMathMatches(needle) {
+    const lower = needle.toLocaleLowerCase();
+    const hits = [];
+    paper.querySelectorAll('.katex annotation[encoding="application/x-tex"]').forEach((ann) => {
+      if (!(ann.textContent || '').toLocaleLowerCase().includes(lower)) return;
+      const marker = document.createElement('span');
+      marker.className = 'search-hit math-search-hit';
+      marker.setAttribute('aria-hidden', 'true');
+      marker.style.cssText = 'display:inline-block;width:0;height:1em;vertical-align:middle';
+      ann.closest('.katex')?.before(marker);
+      hits.push(marker);
+    });
+    return hits;
   }
 
   function markMatches(needle) {
@@ -458,7 +509,10 @@ export default async function reader({ params, query }) {
       setMatchUi();
       return;
     }
-    searchHits = markMatches(needle);
+    searchHits = [...markMatches(needle), ...markMathMatches(needle)];
+    searchHits.sort((a, b) => (
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
+    ));
     if (!searchHits.length) {
       setMatchUi();
       if (toastEmpty) toast('没有找到', 'error');

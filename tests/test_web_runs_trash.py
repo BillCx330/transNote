@@ -227,6 +227,20 @@ def test_episode_delete_goes_to_trash_and_restores(tmp_path, monkeypatch):
         db.close()
 
 
+def test_single_episode_docx_is_not_an_orphan(tmp_path, monkeypatch):
+    cfg, folder, _ep_dir, _note_dir = _setup(tmp_path)
+    exports = cfg.data_dir / "exports"
+    exports.mkdir(parents=True)
+    single = exports / f"{folder}-p001.docx"
+    single.write_bytes(b"docx")
+
+    client, _ = _client(monkeypatch, cfg)
+    with client:
+        usage = client.get("/api/data/usage").json()
+        paths = {x["path"] for x in usage["orphans"]["items"]}
+        assert str(single) not in paths
+
+
 def test_data_usage_and_orphan_cleanup(tmp_path, monkeypatch):
     cfg, *_ = _setup(tmp_path)
     orphan = cfg.data_dir / "courses" / "BVorphan" / "episodes" / "p001"

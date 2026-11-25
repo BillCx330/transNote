@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 from typing import Callable
 
 from ..config import Config
@@ -68,6 +69,8 @@ def summarize(
     grab_many=None,
     visual_getter: Callable[[], str] | None = None,
     plan: NotePlan | None = None,
+    partial_dir: Path | None = None,
+    partial_salt: str = "",
 ) -> NoteSummary:
     """`visual` 是从视频截图提取的文字（有的话）。写正文时会用它纠正听错的产品名/公式。"""
     profile_label = {
@@ -125,6 +128,8 @@ def summarize(
             factcheck_max_claims=cfg.factcheck.max_claims,
             visual_getter=visual_getter,
             plan=plan,
+            partial_dir=partial_dir,
+            partial_salt=partial_salt,
             log=log,
             on_progress=on_progress,
         )

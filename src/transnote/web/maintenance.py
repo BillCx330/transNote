@@ -132,6 +132,11 @@ def scan_orphans(cfg: Config, db: Database) -> list[dict]:
     known_folders = {
         course_folder_name(c["title"], c["id"]) for c in courses.values()
     }
+    known_exports = {f"{folder}.docx" for folder in known_folders}
+    for course in courses.values():
+        folder = course_folder_name(course["title"], course["id"])
+        for ep in db.list_episodes(course["id"]):
+            known_exports.add(f"{folder}-p{int(ep['idx']):03d}.docx")
     out: list[dict] = []
     root = cfg.data_dir / "courses"
     if root.is_dir():
@@ -162,7 +167,7 @@ def scan_orphans(cfg: Config, db: Database) -> list[dict]:
         exports = cfg.data_dir / "exports"
         if exports.is_dir():
             for docx in sorted(p for p in exports.glob("*.docx")):
-                if docx.stem not in known_folders:
+                if docx.name not in known_exports:
                     out.append({"kind": "export", "course_id": "", "path": str(docx), "bytes": path_size(docx)})
     return out
 

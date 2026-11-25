@@ -698,6 +698,60 @@ def test_plan_groups_split_by_knowledge_sections():
     assert all(len(group) == 2 for group in groups)
 
 
+def test_group_writer_resumes_completed_groups(tmp_path):
+    from transnote.summarize.author import _write_by_plan_groups
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    class GroupClient(FakeClient):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def chat_markdown(self, system: str, user: str, *, max_tokens: int = 4000) -> str:
+            if "本组规划小节" in user:
+                self.calls += 1
+                title = "甲" if self.calls == 1 else "乙"
+                return f"## {title}\n\n这是第 {self.calls} 节。\n"
+            return super().chat_markdown(system, user, max_tokens=max_tokens)
+
+    class NoCallClient(GroupClient):
+        def chat_markdown(self, system: str, user: str, *, max_tokens: int = 4000) -> str:
+            raise AssertionError("已完成组不应再调模型")
+
+    segs = [
+        Segment(id=f"c{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
+                text=f"第{i}段内容", source="asr")
+        for i in range(2)
+    ]
+    plan = NotePlan(
+        sections=[
+            PlanSection(title="甲", from_line=1, to_line=1),
+            PlanSection(title="乙", from_line=2, to_line=2),
+        ]
+    )
+    groups = [
+        [(0, plan.sections[0], [segs[0]])],
+        [(1, plan.sections[1], [segs[1]])],
+    ]
+    kwargs = dict(
+        visual="", glossary="", grab=None, grab_many=None,
+        inline_frames=False, write_tools=False, emoji_rule="",
+        group_limit=15000, partial_dir=tmp_path, partial_salt="v1",
+        on_progress=None, log=None,
+    )
+    first = GroupClient()
+    out1, failures, _used = _write_by_plan_groups(
+        first, "c", "e", plan, groups, segs, **kwargs
+    )
+    assert first.calls == 2 and failures == 0
+    out2, failures2, used2 = _write_by_plan_groups(
+        NoCallClient(), "c", "e", plan, groups, segs, **kwargs
+    )
+    assert failures2 == 0
+    assert out2 == out1
+    assert used2 == set()
+
+
 def test_group_writer_retries_sections_skipped_by_a_group():
     from transnote.summarize.author import _write_by_plan_groups
     from transnote.summarize.schema import NotePlan, PlanSection
@@ -784,6 +838,77 @@ def test_repair_plan_coverage_inserts_missing_section_in_plan_order():
     assert out.index("## 甲") < out.index("## 乙") < out.index("## 丙")
     assert "橙子柠檬" in out
     assert len(client.prompts) == 1
+
+
+def test_final_review_does_not_enable_thinking_by_default():
+    class CaptureClient(FakeClient):
+        def __init__(self):
+            super().__init__()
+            self.efforts: list[str | None] = []
+
+        def chat_json(self, system: str, user: str, *, max_tokens: int = 3000,
+                      reasoning_effort: str | None = None) -> dict:
+            self.efforts.append(reasoning_effort)
+            return {"score": 90, "issues": [], "verdict": "pass", "revised": ""}
+
+    client = CaptureClient()
+    review_once(client, DRAFT, _segs(), revise=False)
+    assert client.efforts == [None]
+
+
+def test_h2_block_split_and_merge_ignore_code_fences():
+    from transnote.summarize.author import _split_h2_blocks, merge_by_headings
+
+    md = "## 甲\n\n```python\n## Step 1\nprint(1)\n```\n\n## 乙\n\n正文。\n"
+    _prelude, blocks = _split_h2_blocks(md)
+    assert [key for key, _body in blocks] == ["甲", "乙"]
+    assert "## Step 1" in blocks[0][1]
+
+    out = merge_by_headings([md])
+    assert "## Step 1" in out
+    assert out.count("## 甲") == 1 and out.count("## 乙") == 1
+
+
+def test_thin_repair_rejects_shorter_replacement_and_keeps_images():
+    from transnote.summarize.author import _repair_thin_sections
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    class ShortClient(FakeClient):
+        def chat_markdown(self, system: str, user: str, *, max_tokens: int = 4000) -> str:
+            if "本组规划小节" in user:
+                return "## 长节\n\n短稿。\n"
+            return super().chat_markdown(system, user, max_tokens=max_tokens)
+
+    seg = Segment(
+        id="s1", start_ms=0, end_ms=60_000,
+        text="老师展开的原文内容。" * 200, source="asr",
+    )
+    plan = NotePlan(sections=[PlanSection(title="长节", from_line=1, to_line=1)])
+    draft = "## 长节\n\n旧稿保留。\n\n![画面 01:00](frames/a.jpg)\n"
+    out = _repair_thin_sections(
+        ShortClient(), "c", "e", plan, [seg], [seg], draft,
+        visual="", glossary="", emoji_rule="", log=None,
+    )
+    assert "旧稿保留" in out
+    assert "![画面 01:00](frames/a.jpg)" in out
+
+
+def test_missing_tail_section_range_reaches_video_end():
+    from transnote.summarize.author import _section_time_ranges
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    segs = [
+        Segment(id="a", start_ms=0, end_ms=10_000, text="前", source="asr"),
+        Segment(id="b", start_ms=10_000, end_ms=90_000, text="后", source="asr"),
+    ]
+    plan = NotePlan(
+        sections=[
+            PlanSection(title="前", from_line=1, to_line=1),
+            PlanSection(title="尾节"),
+        ]
+    )
+    ranges = _section_time_ranges(plan, segs)
+    assert ranges[-1][1] == 90_000
 
 
 def test_thin_source_section_is_expanded_and_replaced():

@@ -41,6 +41,8 @@ def _section_time_ranges(
     valid = [(i, r[0], r[1]) for i, r in enumerate(ranges) if r]
     if not valid:
         return []
+    all_start = min(s.start_ms for s in plan_segments)
+    all_end = max(s.end_ms for s in plan_segments)
     for i, r in enumerate(ranges):
         if r:
             continue
@@ -49,9 +51,11 @@ def _section_time_ranges(
         if before and after:
             ranges[i] = (before[-1][2], after[0][1])
         elif before:
-            ranges[i] = (before[-1][2], before[-1][2] + 1)
+            # 尾节没有 after：一直补到全片末尾，不能只给 1ms 空区间。
+            ranges[i] = (before[-1][2], max(before[-1][2] + 1, all_end))
         elif after:
-            ranges[i] = (after[0][1], after[0][1] + 1)
+            # 首节没有 before：从全片开头补到下一节起点。
+            ranges[i] = (min(after[0][1] - 1, all_start), after[0][1])
     return [r for r in ranges if r]
 
 

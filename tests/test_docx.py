@@ -227,6 +227,19 @@ def test_latex_math_is_converted_to_readable_text(tmp_path: Path) -> None:
     assert "$" not in text and "\\frac" not in text and "\\cdots" not in text
 
 
+def test_table_cells_keep_math_and_bold_formatting(tmp_path: Path) -> None:
+    md = "| 公式 | 说明 |\n|---|---|\n| `$0,1$` | **加粗** |\n"
+    out = tmp_path / "table-math.docx"
+    markdown_to_docx(md, out, base_dir=tmp_path)
+
+    from docx import Document
+
+    cell = Document(out).tables[0].rows[1].cells
+    assert cell[0].text == "0,1"
+    assert cell[1].text == "加粗"
+    assert cell[1].paragraphs[0].runs[0].bold is True
+
+
 def test_math_inside_inline_code_does_not_export_as_symbols(tmp_path: Path) -> None:
     md = "## 公式\n\n计算机存储 `$0,1$` 串，成绩 `$10\\%$`。\n"
     out = tmp_path / "code-math.docx"

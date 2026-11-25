@@ -47,20 +47,28 @@ _BLACKBOARD = {
     "F": "𝔽", "H": "ℍ",
 }
 
+_CAL = {
+    char: script
+    for char, script in zip(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵",
+    )
+}
+
 _SUPER = str.maketrans(
-    "0123456789+-=()ni",
-    "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ",
+    "0123456789+-=()niT",
+    "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱᵀ",
 )
 _SUB = str.maketrans(
-    "0123456789+-=()",
-    "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎",
+    "0123456789+-=()ijknmx",
+    "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ᵢⱼₖₙₘₓ",
 )
 
 _MATH_SPAN = re.compile(
     r"\$\$[\s\S]+?\$\$"
     r"|\\\[[\s\S]+?\\\]"
     r"|\\\([\s\S]+?\\\)"
-    r"|(?<!\\)\$(?!\$)[^$\n]+?(?<!\\)\$"
+    r"|(?<!\\)\$(?!\$)[^$\n]+?(?<!\\)\$(?!\d)"
 )
 
 
@@ -131,7 +139,8 @@ def _convert_commands(text: str) -> str:
         if name in {"mathbb", "mathcal"}:
             if j < n and text[j] == "{":
                 inner, j = _read_group(text, j)
-                mapped = "".join(_BLACKBOARD.get(c, c) for c in inner.strip())
+                table = _BLACKBOARD if name == "mathbb" else _CAL
+                mapped = "".join(table.get(c, c) for c in inner.strip())
                 out.append(mapped)
             i = j
             continue
@@ -152,13 +161,21 @@ def _convert_commands(text: str) -> str:
             i = j
             continue
         if name in {"sqrt"}:
+            index = ""
             if j < n and text[j] == "[":
                 close = text.find("]", j + 1)
                 if close != -1:
+                    index = text[j + 1 : close].strip()
                     j = close + 1
             if j < n and text[j] == "{":
                 inner, j = _read_group(text, j)
-                out.append(f"√({_convert_commands(inner)})")
+                body = _convert_commands(inner)
+                if index == "3":
+                    out.append(f"∛({body})")
+                elif index:
+                    out.append(f"root({index}, {body})")
+                else:
+                    out.append(f"√({body})")
             i = j
             continue
         if name in {"overline", "bar", "hat", "vec", "dot", "ddot", "tilde", "widehat", "widetilde"}:
@@ -176,17 +193,25 @@ def _convert_commands(text: str) -> str:
         if name in {"underbrace", "overbrace"}:
             if j < n and text[j] == "{":
                 inner, j = _read_group(text, j)
-                out.append(_convert_commands(inner))
-                # 吃掉可选的 _{说明}
-                if j < n and text[j] == "_" and j + 1 < n and text[j + 1] == "{":
-                    _label, j = _read_group(text, j + 1)
+                body = _convert_commands(inner)
+                label = ""
+                if j < n and text[j] in {"_", "^"} and j + 1 < n and text[j + 1] == "{":
+                    label, j = _read_group(text, j + 1)
+                out.append(body + (f"（{_convert_commands(label)}）" if label else ""))
             i = j
             continue
         if name in {"begin", "end"}:
             if j < n and text[j] == "{":
                 kind, j = _read_group(text, j)
-                if kind.strip() in {"cases", "matrix", "pmatrix", "bmatrix", "aligned"}:
-                    out.append("")
+                kind = kind.strip()
+                delimiters = {
+                    "pmatrix": ("(", ")"),
+                    "bmatrix": ("[", "]"),
+                    "vmatrix": ("|", "|"),
+                    "Vmatrix": ("‖", "‖"),
+                }
+                if kind in delimiters:
+                    out.append(delimiters[kind][0 if name == "begin" else 1])
             i = j
             continue
         if name in {"left", "right", "middle", "big", "Big", "bigg", "Bigg"}:
@@ -195,6 +220,9 @@ def _convert_commands(text: str) -> str:
         if name in {"color", "textcolor"}:
             if j < n and text[j] == "{":
                 _color, j = _read_group(text, j)
+            if name == "textcolor" and j < n and text[j] == "{":
+                inner, j = _read_group(text, j)
+                out.append(_convert_commands(inner))
             i = j
             continue
         if name in {"pmod"}:
@@ -239,8 +267,13 @@ def latex_to_text(text: str) -> str:
     def _sub(m: re.Match) -> str:
         return _script(m.group(1), _SUB, "_")
 
-    t = re.sub(r"\^\{([^{}]*)\}", _sup, t)
-    t = re.sub(r"_\{([^{}]*)\}", _sub, t)
+    # 嵌套上下标 e^{x^{2}} 需要多轮从内向外处理。
+    for _ in range(3):
+        new = re.sub(r"\^\{([^{}]*)\}", _sup, t)
+        new = re.sub(r"_\{([^{}]*)\}", _sub, new)
+        if new == t:
+            break
+        t = new
     # 不要吞掉 fallback 生成的 ^(...) / _(...)。
     t = re.sub(r"\^([0-9A-Za-z+\-=])", lambda m: _script(m.group(1), _SUPER, "^"), t)
     t = re.sub(r"_([0-9A-Za-z+\-=])", lambda m: _script(m.group(1), _SUB, "_"), t)
@@ -249,7 +282,7 @@ def latex_to_text(text: str) -> str:
     t = re.sub(r"[ \t]{2,}", " ", t)
     t = re.sub(r"\(\s*\)", "", t)
     t = re.sub(r"\s+([，。；：、])", r"\1", t)
-    t = re.sub(r"([|≤≥≠≈∈∉⊂⊆⊃⊇])\s+", r"\1", t)
+    t = re.sub(r"\s*([|≤≥≠≈∈∉⊂⊆⊃⊇])\s*", r"\1", t)
     return t.strip()
 
 

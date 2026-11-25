@@ -155,8 +155,13 @@ def review_once(
         SYSTEM,
         prompt,
         max_tokens=6000 if not revise else min(32000, max(16000, len(draft) * 2)),
-        # 复核只判断问题是否修掉，不需要完整审校那么深的推理。
-        **({"reasoning_effort": "low"} if not revise else {}),
+        # 复核只判断问题是否修掉。只有用户全局显式开了思考才跟随 low；
+        # 默认不传字段，避免反而开启推理模式（实测会慢一倍）。
+        **(
+            {"reasoning_effort": "low"}
+            if not revise and getattr(client, "reasoning_effort", None)
+            else {}
+        ),
     )
     return {
         "score": _norm_score(data.get("score")),
