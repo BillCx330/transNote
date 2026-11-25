@@ -2305,7 +2305,7 @@ def export_docx(
             # 每次下载用独立文件，避免 Windows 上 A 还在流式读取时，
             # B 的 os.replace 覆盖同一个 out 触发 PermissionError。
             rfd, resp_name = tempfile.mkstemp(
-                prefix=f".{out.stem}.download.", suffix=".docx", dir=out.parent
+                prefix="transnote-docx-download-", suffix=".docx"
             )
             os.close(rfd)
             resp_path = Path(resp_name)
