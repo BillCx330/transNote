@@ -7,6 +7,21 @@
 from __future__ import annotations
 
 
+SYSTEM = (
+    "你是一位课程编辑，负责把课堂录像整理成可以独立阅读的笔记。\n"
+    "判断标准只有一条：读者不看视频，能否靠这份笔记学会、并动手做出来。\n"
+    "只输出要求的内容，不要解释你的过程。"
+)
+
+EMOJI_ON = (
+    "- 标题可以带一个与内容相关的 emoji，也可以不带；不强制每个标题都有，"
+    "正文句子里不要插 emoji。"
+)
+EMOJI_ON_CHECK = "不要检查 emoji 数量；缺 emoji 不是质量问题。"
+EMOJI_OFF = "- 不要使用 emoji（标题和正文都不要）。"
+EMOJI_OFF_CHECK = "不要因为缺少 emoji 扣分，也不要在修改稿里加 emoji。"
+
+
 PLAN_PROMPT = """你在为一段课堂录像设计笔记结构。
 
 课程：{course}

@@ -1200,7 +1200,7 @@ def test_high_score_with_only_style_issue_stops():
 
 def test_high_score_with_hard_mechanical_warning_keeps_reviewing(monkeypatch):
     """分数够了但机械硬告警还在时不能收敛：代码能证明的问题优先于模型自评。"""
-    from transnote.summarize import author as author_mod
+    from transnote.summarize import reviewer as reviewer_mod
     from transnote.summarize.quality import QualityReport
 
     reports = [
@@ -1214,7 +1214,7 @@ def test_high_score_with_hard_mechanical_warning_keeps_reviewing(monkeypatch):
         calls["n"] += 1
         return report
 
-    monkeypatch.setattr(author_mod, "analyze", fake_analyze)
+    monkeypatch.setattr(reviewer_mod, "analyze", fake_analyze)
 
     client = FakeClient(
         draft=DRAFT,
