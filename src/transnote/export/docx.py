@@ -12,7 +12,7 @@ from io import BytesIO
 from pathlib import Path
 
 from ..render.latex_text import protect_math, render_math_text, restore_math
-from ..render.sanitize import FENCE_RE
+from ..render.sanitize import FENCE_RE, _looks_like_math_code
 
 # 链接目标允许一层成对括号（维基链接等）；原来 [^)]+ 会在第一个 ) 截断。
 _LINK_TARGET = r"\(((?:[^()]|\([^()]*\))+)\)"
@@ -139,8 +139,12 @@ def _add_inline(paragraph, text: str, base_dir: Path | None = None) -> None:
         if part.startswith("**") and part.endswith("**") and len(part) > 4:
             paragraph.add_run(render_math_text(part[2:-2])).bold = True
         elif part.startswith("`") and part.endswith("`") and len(part) > 2:
-            run = paragraph.add_run(part[1:-1])
-            run.font.name = "Consolas"
+            code = part[1:-1]
+            if _looks_like_math_code(code):
+                paragraph.add_run(render_math_text(code))
+            else:
+                run = paragraph.add_run(code)
+                run.font.name = "Consolas"
         elif part.startswith("*") and part.endswith("*") and len(part) > 2:
             paragraph.add_run(render_math_text(part[1:-1])).italic = True
         elif part.startswith("!["):

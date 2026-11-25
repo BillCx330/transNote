@@ -227,6 +227,19 @@ def test_latex_math_is_converted_to_readable_text(tmp_path: Path) -> None:
     assert "$" not in text and "\\frac" not in text and "\\cdots" not in text
 
 
+def test_math_inside_inline_code_does_not_export_as_symbols(tmp_path: Path) -> None:
+    md = "## 公式\n\n计算机存储 `$0,1$` 串，成绩 `$10\\%$`。\n"
+    out = tmp_path / "code-math.docx"
+    markdown_to_docx(md, out, base_dir=tmp_path)
+
+    from docx import Document
+
+    text = "\n".join(p.text for p in Document(out).paragraphs)
+    assert "0,1" in text and "10%" in text
+    assert "$" not in text
+    assert "\\%" not in text
+
+
 def test_narrow_image_is_not_force_upscaled(tmp_path: Path) -> None:
     _tiny_png(tmp_path / "frames" / "narrow.png", width=32, height=32)
     md = "## 1. 图\n\n![窄图](frames/narrow.png)\n"

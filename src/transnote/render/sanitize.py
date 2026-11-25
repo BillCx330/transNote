@@ -103,6 +103,45 @@ class SanitizeReport:
     warnings: list[str] = field(default_factory=list)
 
 
+_MATH_CODE = re.compile(r"`(\$[^`\n]+\$)`")
+_TEMPLATE_PLACEHOLDERS = {"END", "SEL", "CURSOR", "TM_FILENAME", "TM_DIRECTORY"}
+
+
+def _looks_like_math_code(inner: str) -> bool:
+    """判断行内代码里包的是不是公式，而不是 shell 变量/模板占位符。"""
+    body = inner.strip("$").strip()
+    if not body or body.startswith("{") or body in _TEMPLATE_PLACEHOLDERS:
+        return False
+    # $HOME$ / $PATH$ 更像模板变量；$A$、$x$、$0,1$ 更像公式。
+    if body.isupper() and len(body) >= 3:
+        return False
+    return True
+
+
+def _unwrap_math_code(md: str, fixes: list[str]) -> str:
+    """模型偶尔把公式写成 `` `$0,1$` ``；行内代码会让 KaTeX/docx 都按原文显示。"""
+    out: list[str] = []
+    in_fence = False
+    changed = 0
+    for line in md.splitlines():
+        if _is_fence(line):
+            in_fence = not in_fence
+        if not in_fence:
+            def repl(m: re.Match) -> str:
+                nonlocal changed
+                inner = m.group(1)
+                if not _looks_like_math_code(inner):
+                    return m.group(0)
+                changed += 1
+                return inner
+
+            line = _MATH_CODE.sub(repl, line)
+        out.append(line)
+    if changed:
+        fixes.append(f"拆掉公式外多余的行内代码（{changed} 处）")
+    return "\n".join(out)
+
+
 def normalize_math(text: str) -> str:
     r"""`\(...\)` / `\[...\]` → `$...$` / `$$...$$`。
 
@@ -343,6 +382,7 @@ def sanitize(md: str, *, timestamps: bool = False) -> SanitizeReport:
 
     front, body = _split_frontmatter(md)
     text = _strip_noise(body, fixes, timestamps=timestamps)
+    text = _unwrap_math_code(text, fixes)
     text = normalize_math(text)
     text = _fix_code_fences(text, fixes, warnings)
     text = _fix_tables(text, fixes, warnings)

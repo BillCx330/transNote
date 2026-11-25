@@ -9,6 +9,18 @@ from __future__ import annotations
 from transnote.render.sanitize import normalize_math, sanitize
 
 
+def test_math_wrapped_in_inline_code_is_unwrapped():
+    r = sanitize("- 计算机存储的是离散的 `$0,1$` 串。\n- 成绩 `$10\\%$`。\n")
+    assert "`$0,1$`" not in r.text and "$0,1$" in r.text
+    assert "`$10\\%$`" not in r.text
+    assert any("行内代码" in x for x in r.fixes)
+
+
+def test_template_placeholder_in_inline_code_is_kept():
+    r = sanitize("- 输入 `$END$` 结束。\n")
+    assert "`$END$`" in r.text
+
+
 def test_math_delimiters_normalized():
     r = sanitize(r"设 \(a_{ij}\) 是元素，\[a_{ij}=b_{ij}\] 成立。")
     assert "\\(" not in r.text and "\\[" not in r.text
