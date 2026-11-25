@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from transnote.config import Config
 from transnote.domain.models import Course, Episode, Page, Section, Segment
+from transnote.enrich import vision
 from transnote.pipeline import stages
 from transnote.pipeline.stages import Ctx, FrameGrabber
 from transnote.store.artifacts import ArtifactStore
@@ -69,16 +70,16 @@ def test_frame_filename_uses_timestamp_and_does_not_overwrite_existing(
         episode=SimpleNamespace(id="BVx_p001", idx=1),
         log=lambda _m: None,
     )
-    monkeypatch.setattr(stages, "build_client", lambda *_a, **_k: None)
-    monkeypatch.setattr(stages, "page_url", lambda *_a, **_k: "https://example/v")
+    monkeypatch.setattr(vision, "build_client", lambda *_a, **_k: None)
+    monkeypatch.setattr(vision, "page_url", lambda *_a, **_k: "https://example/v")
     monkeypatch.setattr(
-        stages, "get_streams", lambda *_a, **_k: SimpleNamespace(video_url="v")
+        vision, "get_streams", lambda *_a, **_k: SimpleNamespace(video_url="v")
     )
 
     def fake_grab(_url, _at_ms, out, **_kw) -> None:
         out.write_bytes(b"new")
 
-    monkeypatch.setattr(stages, "grab_frame", fake_grab)
+    monkeypatch.setattr(vision, "grab_frame", fake_grab)
 
     existing = [
         {"at_ms": 1_000, "image": "courses/BVx/episodes/p001/frames/frame_01.jpg", "text": "一"},
@@ -134,15 +135,15 @@ def test_capture_many_runs_vision_concurrently(tmp_path, monkeypatch) -> None:
         episode=SimpleNamespace(id="BVx_p001", idx=1),
         log=lambda _m: None,
     )
-    monkeypatch.setattr(stages, "page_url", lambda *_a, **_k: "https://example/v")
+    monkeypatch.setattr(vision, "page_url", lambda *_a, **_k: "https://example/v")
     monkeypatch.setattr(
-        stages, "get_streams", lambda *_a, **_k: SimpleNamespace(video_url="v")
+        vision, "get_streams", lambda *_a, **_k: SimpleNamespace(video_url="v")
     )
 
     def fake_grab(_url, _at_ms, out, **_kw) -> None:
         out.write_bytes(b"jpg")
 
-    monkeypatch.setattr(stages, "grab_frame", fake_grab)
+    monkeypatch.setattr(vision, "grab_frame", fake_grab)
 
     barrier = threading.Barrier(3, timeout=3)
     errors: list[str] = []
@@ -158,7 +159,7 @@ def test_capture_many_runs_vision_concurrently(tmp_path, monkeypatch) -> None:
         def close(self) -> None:
             pass
 
-    monkeypatch.setattr(stages, "build_client", lambda *_a, **_k: FakeVision())
+    monkeypatch.setattr(vision, "build_client", lambda *_a, **_k: FakeVision())
 
     grabber = FrameGrabber(ctx)
     try:

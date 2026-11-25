@@ -745,6 +745,81 @@ def test_group_writer_retries_sections_skipped_by_a_group():
     assert len(client.group_prompts) == 3
 
 
+def test_repair_plan_coverage_inserts_missing_section_in_plan_order():
+    from transnote.summarize.author import _repair_plan_coverage
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    class RepairClient(FakeClient):
+        def __init__(self):
+            super().__init__()
+            self.prompts: list[str] = []
+
+        def chat_markdown(self, system: str, user: str, *, max_tokens: int = 4000) -> str:
+            if "本组规划小节" in user:
+                self.prompts.append(user)
+                return "## 乙\n\n橙子柠檬橙子柠檬。\n"
+            return super().chat_markdown(system, user, max_tokens=max_tokens)
+
+    segs = [
+        Segment(id="a", start_ms=0, end_ms=10_000,
+                text="苹果香蕉苹果香蕉苹果香蕉", source="asr"),
+        Segment(id="b", start_ms=10_000, end_ms=20_000,
+                text="橙子柠檬橙子柠檬橙子柠檬", source="asr"),
+        Segment(id="c", start_ms=20_000, end_ms=30_000,
+                text="葡萄西瓜葡萄西瓜葡萄西瓜", source="asr"),
+    ]
+    plan = NotePlan(
+        sections=[
+            PlanSection(title="甲", from_line=1, to_line=1),
+            PlanSection(title="乙", from_line=2, to_line=2),
+            PlanSection(title="丙", from_line=3, to_line=3),
+        ]
+    )
+    draft = "## 甲\n\n苹果香蕉苹果香蕉。\n\n## 丙\n\n葡萄西瓜葡萄西瓜。\n"
+    client = RepairClient()
+    out = _repair_plan_coverage(
+        client, "c", "e", plan, segs, segs, draft,
+        visual="", glossary="", emoji_rule="", log=None,
+    )
+    assert out.index("## 甲") < out.index("## 乙") < out.index("## 丙")
+    assert "橙子柠檬" in out
+    assert len(client.prompts) == 1
+
+
+def test_thin_source_section_is_expanded_and_replaced():
+    from transnote.summarize.author import _repair_thin_sections
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    class ExpandClient(FakeClient):
+        def __init__(self):
+            super().__init__()
+            self.prompts: list[str] = []
+
+        def chat_markdown(self, system: str, user: str, *, max_tokens: int = 4000) -> str:
+            if "本组规划小节" in user:
+                self.prompts.append(user)
+                return "## 长节\n\n" + "补足后的老师延伸内容。" * 120 + "\n"
+            return super().chat_markdown(system, user, max_tokens=max_tokens)
+
+    seg = Segment(
+        id="s1", start_ms=0, end_ms=60_000,
+        text="老师展开的原文内容。" * 200, source="asr",
+    )
+    plan = NotePlan(
+        sections=[PlanSection(title="长节", from_line=1, to_line=1)]
+    )
+    draft = "## 长节\n\n旧的一小段。\n"
+    client = ExpandClient()
+    out = _repair_thin_sections(
+        client, "c", "e", plan, [seg], [seg], draft,
+        visual="", glossary="", emoji_rule="", log=None,
+    )
+    assert "旧的一小段" not in out
+    assert "补足后的老师延伸内容" in out
+    assert len(client.prompts) == 1
+    assert "已有草稿" in client.prompts[0]
+
+
 def test_title_coverage_accepts_explanatory_suffix():
     from transnote.summarize.author import _title_is_covered
 

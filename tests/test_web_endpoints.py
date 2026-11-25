@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from transnote.config import Config
@@ -282,3 +283,36 @@ def test_export_docx_builds_a_file(tmp_path, monkeypatch):
             "application/vnd.openxmlformats-officedocument"
         )
         assert (tmp_path / "exports" / f"{folder}.docx").is_file()
+
+
+def test_export_docx_with_idx_only_includes_that_episode(tmp_path, monkeypatch):
+    import transnote.web.app as web_app
+    from transnote.render.markdown import course_folder_name
+
+    pytest.importorskip("docx")
+    from docx import Document
+
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(web_app, "_cfg", lambda: cfg)
+    monkeypatch.setattr(
+        web_app,
+        "course_status",
+        lambda _cfg: [{"course_id": "BVx", "title": "测试课", "source_url": "u"}],
+    )
+    folder = course_folder_name("测试课", "BVx")
+    base = tmp_path / "notes" / folder
+    base.mkdir(parents=True)
+    (base / "001-第一讲.md").write_text("# 第一讲\n\n第一讲正文。\n", encoding="utf-8")
+    (base / "002-第二讲.md").write_text("# 第二讲\n\n第二讲正文。\n", encoding="utf-8")
+
+    with TestClient(web_app.app) as client:
+        r = client.get("/api/export/docx", params={"course_id": "BVx", "idx": 2})
+        assert r.status_code == 200, r.text
+        out = tmp_path / "exports" / f"{folder}-p002.docx"
+        assert out.is_file()
+        text = "\n".join(p.text for p in Document(out).paragraphs)
+        assert "第二讲正文" in text
+        assert "第一讲正文" not in text
+
+        missing = client.get("/api/export/docx", params={"course_id": "BVx", "idx": 99})
+        assert missing.status_code == 404

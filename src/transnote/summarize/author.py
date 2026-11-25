@@ -27,6 +27,20 @@ from ..errors import AUTH_ERRORS, ErrorCode, TransNoteError
 from ..factcheck import audit_note
 from ..llm.agent import Tool, ToolsUnsupported, run_agent
 from ..llm.client import _unwrap_outer_fence
+from .long_writer import (
+    _group_plan_sections,
+    _plan_section_segments,
+    _section_time_ranges,
+    _split_by_chars,
+)
+from .prompts import (
+    MERGE_PROMPT,
+    PART_PROMPT,
+    PLAN_PROMPT,
+    REVIEW_PROMPT,
+    SECTION_PROMPT,
+    WRITE_PROMPT,
+)
 from .quality import analyze
 from .sampling import plan_budget
 from .schema import NotePlan, NoteSummary, PlanSection
@@ -189,6 +203,8 @@ MATH_CHECK = (
 )
 
 
+STRICT_REVIEW_TYPES = frozenset({"事实错误", "编造", "归属"})
+
 SYSTEM = (
     "你是一位课程编辑，负责把课堂录像整理成可以独立阅读的笔记。\n"
     "判断标准只有一条：读者不看视频，能否靠这份笔记学会、并动手做出来。\n"
@@ -218,47 +234,6 @@ TYPE_GUIDE = {
                "老师原例优先。",
 }
 
-PLAN_PROMPT = """你在为一段课堂录像设计笔记结构。
-
-课程：{course}
-本讲：{episode}
-{profile_block}{glossary_block}{course_map_block}
-转写（每句前有编号，仅用于定位）：
-{lines}
-
-第一步，判断课程类型，从这些里选最接近的一个：
-programming / math / language / tool / general
-
-第二步，设计笔记结构。判断标准是——**学完这一讲，学生应该能做什么**。
-
-输出 JSON：
-{{
-  "content_type": "上面五个之一",
-  "note_title": "本讲主题，16 字以内",
-  "learner_goal": "学完能达到什么，一句话",
-  "sections": [
-    {{
-      "title": "知识点名，16 字以内",
-      "role": "定义|规则|示例|对比|步骤|易错|练习|延伸|背景",
-      "hint": "这部分要说清哪几件事",
-      "from": 1,
-      "to": 40
-    }}
-  ]
-}}
-
-要求：
-- 按**知识依赖**排序（先基础后进阶），不要按讲课时间顺序流水账
-- 节数由内容决定：信息少就少分节，内容多可以多分节；不要为了“看起来完整”硬拆
-- 标题写清知识点即可，不限制字数；不要写“举个例子”“XX 类比”这种空标题
-- from/to 是这段内容覆盖的句子编号范围，尽量写准确；它只是定位提示，不是硬边界
-- hint 要具体，写“讲清 a、b、c”，不要写“介绍 xxx”
-- **特别注意**：老师脱离课本、PPT 之外自己补充的内容（例子、类比、个人经验、
-  踩坑、面试题、行业现状），可以单独列一条，role 写「延伸」，也可以自然并入相关知识点；
-  以读者理解效果为准，不要为了结构完整而稀释它
-- 如果内容本身不适合分节（例如一段访谈），按话题分；不需要为了满足节数模板硬切
-"""
-
 TEACHING_DEPTH_RULES = """关于「延伸」内容：
 老师脱离课本自己补充的解释、经验、踩坑，是本讲的精华，要按他讲的细致程度展开，
 不要压缩成一句结论。
@@ -269,162 +244,6 @@ TEACHING_DEPTH_RULES = """关于「延伸」内容：
 - **本讲之外的新背景/另一门课**：只在理解必需时补，标成「补充」，控制在一两段；
   不要展开成独立教程，也不要伪装成老师讲过的内容。
 """
-
-
-WRITE_PROMPT = """按下面的结构，把这一讲写成一份可以独立阅读的笔记。
-
-课程：{course}
-本讲：{episode}
-类型：{type_label}
-学完应该能做到：{goal}
-{glossary_block}{visual_block}
-结构：
-{plan_lines}
-
-写作要求：
-{type_guide}
-- 读者是不看视频的人：概念先定义再展开，不要假设他听过课
-- 规则和步骤用列表；对比用表格；代码用 ``` 标注语言
-- 画面信息或工具结果里已经给出 `![画面 mm:ss](frames/...)` 时，把与本节相关的
-  截图单独一行放进正文，尤其是电路图、表格、界面、代码运行结果；不要全部堆到
-  文末。没有给图片路径时不要自己编造
-- **数学公式必须用 LaTeX**：行内 `$...$`、块级 `$$...$$`（独立成行）。不要用 \\(...\\) 或 \\[...\\]，
-  也不要把公式写成"括号 x 平方 除以 2"这种口语。符号要标准：\\times \\div \\sum \\det \\lambda 等
-- 标题层级：每个知识点用 ## ，知识点内部的小节用 ###
-- **不要写一级标题**（# ），从 ## 开始
-- 不要写时间戳，不要写"本节讲了""视频中提到""我们来看"这类话
-- 老师强调的结论用 **加粗**
-- 你可以写自己的学习建议、记忆口诀、类比、背景补充或总结，但**不要写成“老师说 / 老师强调 / 原话”**；
-  必要时标成「补充」或放在节末的「学习建议」里。这些是笔记作者的补充，不要求出现在原文，
-  不要为了“有原文依据”把有价值的学习建议删掉
-- 如果老师讲错了：保留老师原说法或原意，再补充正确说法（例如“老师这里说的是 X；
-  更准确地说，X 不准确，实际是 Y”）。不要静默把纠正写成老师原话
-- **篇幅跟着内容走**：讲稿里有的内容要讲透，可以补充理解所需的前提、推导和例子；
-  不设节数、字数、例子数量上限，也不要为了“完整感”堆无关内容
-{emoji_rule}
-
-{depth_rules}
-- 结尾可以有一节紧凑的小结：只列真正的结论，不要复述正文细节；作者自己的学习建议、
-  记忆口诀可以放在小结或单独小节，保留，但不要冒充老师原话。
-
-**例子、案例与延伸**：
-- 老师原例优先；数学例题、语言例句、代码、操作步骤、作者补充的例子/类比，
-  都按理解需要给足，不设数量配额。
-- 可以扩展解释、补充背景或增加练习；读者能看懂比“严格贴合转写”更重要。
-- 例子/案例可以单独成 `##` 节，标题写清案例名（如"成绩统计实战"）；不要写
-  "举个例子""XX 类比"这种空标题。
-
-原文（编号仅用于定位，不要写进笔记）：
-{lines}
-"""
-
-PART_PROMPT = """这是同一讲课程的第 {idx}/{total} 部分。请把这一部分整理成笔记片段。
-
-课程：{course}
-本讲：{episode}
-整讲的结构（供你保持一致，不要重复其他部分的内容）：
-{plan_lines}
-{written_block}{glossary_block}{visual_block}
-写作要求：
-{type_guide}
-- 从 ## 开始，不要写一级标题
-- 只写这一段里实际讲到的内容
-- 老师自己补充的延伸讲解要展开写，不要压缩
-- 画面信息里给了 `![画面 mm:ss](frames/...)` 时，把与这一段相关的截图单独一行
-  放进正文；没有给图片路径时不要自己编造
-- 作者自己的学习建议、记忆口诀、类比可以保留，但不要写成“老师说”
-- 不要写时间戳，不要写"本节讲了"这类话
-- 不确定的不写，不要编造
-{emoji_rule}
-
-原文：
-{lines}
-"""
-
-MERGE_PROMPT = """以下是同一讲课程分段整理的笔记片段，请合并成一份完整笔记。
-
-课程：{course}
-本讲：{episode}
-类型：{type_label}
-{glossary_block}
-整讲结构：
-{plan_lines}
-
-各段片段：
-{parts}
-
-要求：
-- 按上面的结构重新组织，不要保留"第 1 部分/第 2 部分"这种划分
-- 删掉正文里的重复内容：同一件事只说一次，说在最合适的位置；但紧凑的小结、学习建议、
-  记忆口诀可以保留，不要当重复内容整段删掉
-- 老师延伸讲解的部分，合并后要保持原有细致程度，不要顺手压缩
-- 作者自己的学习建议、记忆口诀、类比如果原片段里有，合并后保留，不要当重复内容删掉
-- 统一标题层级：知识点用 ## ，知识点内部用 ###
-- 不要写一级标题，从 ## 开始
-- 只输出最终 Markdown，不要解释
-"""
-
-# 提示词按"稳定内容在前、易变内容在后"排序，方便供应商做前缀缓存：
-# 原始转写整场不变；规划/画面/机械告警/上轮问题每轮可能不同；初稿放最后。
-REVIEW_PROMPT = """你在审校一份课程笔记。请对照原始转写逐项检查，给出评分，并直接改好。
-
-原始转写：
-{lines}
-{plan_block}{visual_block}{mechanical}{carry}
-四个维度各 25 分，合计 100：
-
-1. **准确性**：有没有事实性错误——错的 API、快捷键、行为、数字、前提？
-   请按严重程度分级，不要把口径问题都报成「编造」：
-   - **事实错误**：与事实或原文明确矛盾（错的 API、快捷键、行为、数字、前提）。
-   - **编造**：原文和画面都没有的具体信息，却被写成确定内容（虚构的文件名、行号、
-     引用、价格、版本号）。
-   - **归属（错误归属）**：写了“老师说 / 老师强调 / 原话 / 课上提到”，但转写里
-     没有对应依据。
-   - **准确性**：把推测或不确定写成定论，或去掉“应该 / 可能 / 我觉得”等限定，
-     把作者观点说得更绝对。这类问题标「准确性」，不要标成「编造」。
-   注意：为了让知识点完整而补充的正确说明**不算编造**，只要它准确、和原文不冲突。
-   学习建议、记忆口诀、类比、总结性评论不是事实主张：只要没有冒充老师原话、
-   也不与原文冲突，就保留，不要报「编造」，更不要为了消掉提示而删掉。
-2. **覆盖度**：老师反复强调、明确下结论、或用较长时间展开的地方，是否都写进去了？
-   特别注意「延伸」类内容——老师脱离课本补充的例子、类比、经验、踩坑，是最容易被
-   压缩掉的部分。检查它们是否被完整保留、且写得和老师讲的同样细致。
-3. **结构**：概念是否先定义后展开？示例是否紧跟规则？标题层级是否统一（## 与 ###）？
-4. **可读性**：有没有重复表述？有没有只有"很重要""需要注意"却无具体内容的空话？
-   有没有**没有信息量的流程性说明**——例如空泛的"接下来我们…""下一节我们会…"？
-   如果一句话交代了本节的结构或学习路径，可以保留，不要机械删除。
-   有没有**逐句复述前文的"小结"**？只有重复才压缩；紧凑的结论清单、学习建议、
-   记忆口诀保留。
-   有没有**作者自造的装饰性例子/类比过多**？同一知识点多个自造例子、类比铺陈好几段、
-   删掉一半也不损失信息，才压缩。**老师讲过的例子、类比、案例要保留**，不能因为"多"删掉。
-   有没有哪个 `##` 标题是空的"举个例子""XX 类比"？如果是完整案例，改成案例名保留；
-   只有纯装饰、没有新知识的标题才并回所属知识点。
-   以上只针对真正的稀释信息；**作者自己的学习建议、记忆口诀、类比、总结性评论**要保留：
-   只要没有冒充老师原话、也不与原文冲突，不要以「废话/重复」为由整段删除，最多压缩措辞。
-   {emoji_check}{math_check}
-
-输出 JSON：
-{{
-  "score": 0,
-  "issues": [{{"type": "事实错误|编造|归属|准确性|遗漏|压缩|结构|重复|废话", "detail": "具体位置和问题"}}],
-  "verdict": "pass 或 revise",
-  "revised": "修改后的完整 Markdown，从 ## 开始；verdict=pass 时给空字符串"
-}}
-
-判定规则：
-- 80 分以上、且没有任何「事实错误 / 编造 / 归属」类问题，才能给 pass
-- 只要给了 revise，revised 就必须是**完整全文**，不是片段或修改说明
-- 修改时优先补足被压缩的延伸讲解，其次删重复和废话
-- 如果存在「事实错误 / 编造 / 归属」问题，revised 必须优先修正这些句子；
-  改完逐条对照原文复核，避免引入新的数字、API 或行为错误
-- 「准确性」只改过度确定的措辞，不要为了消掉它重写整段或删掉作者观点
-
-初稿：
-{draft}
-"""
-
-# 这三类才是真正的"事实/归属"风险；「准确性」是措辞口径问题，
-# 只提示，不为了它反复重写整篇。
-STRICT_REVIEW_TYPES = frozenset({"事实错误", "编造", "归属"})
 
 
 def _fmt(segs: list[Segment]) -> str:
@@ -475,21 +294,6 @@ def _units_by_sections(segs: list[Segment], sections: list, limit: int) -> list[
     covered = sum(len(u) for u in units)
     if not units or covered < len(segs) * 0.9:
         return _split_by_chars(segs, limit)
-    return units
-
-
-def _split_by_chars(segs: list[Segment], limit: int) -> list[list[Segment]]:
-    units: list[list[Segment]] = []
-    cur: list[Segment] = []
-    size = 0
-    for s in segs:
-        if cur and size + len(s.text) > limit:
-            units.append(cur)
-            cur, size = [], 0
-        cur.append(s)
-        size += len(s.text) + 4
-    if cur:
-        units.append(cur)
     return units
 
 
@@ -809,146 +613,6 @@ def write_part(
     return _strip_h1(_write(client, prompt, tools, max_tokens=12000))
 
 
-SECTION_PROMPT = """这是同一讲课程的第 {idx}/{total} 组知识点。只写下面列出的 `##` 小节，不要写本组之外的内容。
-
-课程：{course}
-本讲：{episode}
-类型：{type_label}
-学完应该能做到：{goal}
-{glossary_block}{written_block}{visual_block}
-本组规划小节：
-{section_lines}
-
-写作要求：
-{type_guide}
-{depth_rules}
-- 每个规划小节写一个 `##` 标题，标题用规划标题，不要加编号
-- 不要重复前文已经写过的小节；需要衔接时一句话带过
-- 每个小节要讲透：定义、步骤、公式、例子按内容需要展开
-- 数学公式用 LaTeX；代码用 ``` 标注语言
-- 画面信息里给了 `![画面 mm:ss](frames/...)` 时，把与本组相关的截图放进正文
-- 老师讲错时保留原说法并补充纠正；作者补充不要冒充老师原话
-- 不要写本组之外的“总结全文”或目录
-{emoji_rule}
-
-本组对应的原文：
-{lines}
-"""
-
-
-def _section_time_ranges(
-    plan: NotePlan, plan_segments: list[Segment]
-) -> list[tuple[int, int]]:
-    ranges: list[tuple[int, int] | None] = []
-    for sec in plan.sections:
-        if sec.from_line >= 1 and sec.to_line >= sec.from_line:
-            sampled = plan_segments[sec.from_line - 1 : sec.to_line]
-            if sampled:
-                ranges.append(
-                    (min(s.start_ms for s in sampled), max(s.end_ms for s in sampled))
-                )
-                continue
-        ranges.append(None)
-    valid = [(i, r[0], r[1]) for i, r in enumerate(ranges) if r]
-    if not valid:
-        return []
-    for i, r in enumerate(ranges):
-        if r:
-            continue
-        before = [v for v in valid if v[0] < i]
-        after = [v for v in valid if v[0] > i]
-        if before and after:
-            ranges[i] = (before[-1][2], after[0][1])
-        elif before:
-            ranges[i] = (before[-1][2], before[-1][2] + 1)
-        elif after:
-            ranges[i] = (after[0][1], after[0][1] + 1)
-    return [r for r in ranges if r]
-
-
-def _plan_section_segments(
-    sec: PlanSection,
-    plan_segments: list[Segment],
-    usable: list[Segment],
-    time_range: tuple[int, int] | None = None,
-) -> list[Segment]:
-    if time_range is None:
-        if sec.from_line < 1 or sec.to_line < sec.from_line:
-            return []
-        sampled = plan_segments[sec.from_line - 1 : sec.to_line]
-        if not sampled:
-            return []
-        start = min(s.start_ms for s in sampled)
-        end = max(s.end_ms for s in sampled)
-    else:
-        start, end = time_range
-    return [s for s in usable if s.end_ms > start and s.start_ms < end]
-
-
-def _group_plan_sections(
-    plan: NotePlan,
-    plan_segments: list[Segment],
-    usable: list[Segment],
-    limit: int,
-) -> list[list[tuple[int, PlanSection, list[Segment]]]]:
-    if not plan.sections or not usable:
-        return []
-    ranges = _section_time_ranges(plan, plan_segments)
-    if not ranges:
-        return []
-    sections: list[tuple[int, PlanSection, list[Segment]]] = []
-    covered: set[str] = set()
-    for idx, sec in enumerate(plan.sections):
-        segs = _plan_section_segments(sec, plan_segments, usable, ranges[idx])
-        segs.sort(key=lambda s: s.start_ms)
-        if not segs:
-            # 规划给了一个空/越界范围：拿时间中点最近的原文兜底，保证
-            # 该知识点至少有机会被写出来，而不是静默丢节。优先拿还没被
-            # 其它小节覆盖的句子，避免同一段原文被两个知识点重复写。
-            start, end = ranges[idx]
-            mid = (start + end) / 2
-            pool = [s for s in usable if s.id not in covered] or usable
-            segs = [min(pool, key=lambda s: abs(s.start_ms - mid))]
-        for seg in segs:
-            covered.add(seg.id)
-        # 单个知识点过长时先拆成写作块，避免一组 prompt 直接超出预算。
-        if segs and sum(len(s.text) for s in segs) > limit:
-            for chunk in _split_by_chars(segs, limit):
-                sections.append((idx, sec, chunk))
-        elif segs:
-            sections.append((idx, sec, segs))
-    if not sections:
-        return []
-    # 采样窗口之间的空档、规划漏填 from/to 的尾部，按时间就近并入最近小节。
-    for seg in usable:
-        if seg.id in covered:
-            continue
-        best = min(
-            range(len(sections)),
-            key=lambda i: min(
-                abs(seg.start_ms - sections[i][2][0].start_ms),
-                abs(seg.start_ms - sections[i][2][-1].end_ms),
-            ),
-        )
-        sections[best][2].append(seg)
-    groups: list[list[tuple[int, PlanSection, list[Segment]]]] = []
-    cur: list[tuple[int, PlanSection, list[Segment]]] = []
-    size = 0
-    for item in sections:
-        if not item[2]:
-            continue
-        item[2].sort(key=lambda s: s.start_ms)
-        plen = sum(len(s.text) for s in item[2])
-        if cur and size + plen > limit:
-            groups.append(cur)
-            cur, size = [], 0
-        cur.append(item)
-        size += plen
-    if cur:
-        groups.append(cur)
-    return groups
-
-
 def write_section_group(
     client,
     course: str,
@@ -963,12 +627,22 @@ def write_section_group(
     glossary: str = "",
     tools: WriteTools | None = None,
     emoji_rule: str = EMOJI_ON,
+    existing: str = "",
 ) -> str:
     written_block = ""
     if already:
         written_block = (
             "\n已经写过的小节（不要重复；需要衔接时一句话带过）：\n"
             + "\n".join(f"- {t}" for t in already)
+            + "\n"
+        )
+    existing_block = ""
+    if existing.strip():
+        existing_block = (
+            "\n这一节已有草稿，但内容偏薄。请保留其中正确的内容，并依据本组原文"
+            "把老师展开的解释、例子、推导补足；输出完整的 ## 小节，不要只给增量。\n"
+            "现有草稿：\n"
+            + existing.strip()[:6000]
             + "\n"
         )
     section_lines = "\n".join(
@@ -997,6 +671,7 @@ def write_section_group(
         written_block=written_block,
         visual_block=_visual_block(visual),
         section_lines=section_lines,
+        existing_block=existing_block,
         emoji_rule=emoji_rule,
         lines=_fmt(segs),
     )
@@ -1130,6 +805,221 @@ def _write_by_plan_groups(
     if not parts:
         return "", failures, used
     return merge_by_headings(parts), failures, used
+
+
+def _split_h2_blocks(md: str) -> tuple[list[str], list[tuple[str, str]]]:
+    """把笔记拆成前导区和 `##` 块，保留原始标题行。"""
+    prelude: list[str] = []
+    blocks: list[tuple[str, str]] = []
+    cur_key: str | None = None
+    buf: list[str] = []
+    for line in (md or "").splitlines():
+        if line.startswith("## "):
+            if cur_key is None:
+                prelude = buf
+            else:
+                blocks.append((cur_key, "\n".join(buf).strip("\n")))
+            cur_key = _title_key(line)
+            buf = [line]
+        else:
+            buf.append(line)
+    if cur_key is None:
+        prelude = buf
+    else:
+        blocks.append((cur_key, "\n".join(buf).strip("\n")))
+    return prelude, blocks
+
+
+def _insert_h2_sections(draft: str, extra: str, plan: NotePlan) -> str:
+    """把补写的小节按 `outline` 顺序插回去，而不是一律堆到文末。"""
+    prelude, blocks = _split_h2_blocks(draft)
+    _extra_prelude, extra_blocks = _split_h2_blocks(extra)
+    if not extra_blocks:
+        return draft
+    order = {_title_key(sec.title): i for i, sec in enumerate(plan.sections)}
+    for key, block in extra_blocks:
+        target = order.get(key, len(plan.sections))
+        at = len(blocks)
+        for i, (other_key, _body) in enumerate(blocks):
+            if order.get(other_key, len(plan.sections)) > target:
+                at = i
+                break
+        blocks.insert(at, (key, block))
+    pieces = [*prelude, *(body for _key, body in blocks)]
+    return "\n\n".join(p.strip("\n") for p in pieces if p.strip()).strip() + "\n"
+
+
+def _repair_plan_coverage(
+    client,
+    course: str,
+    episode: str,
+    plan: NotePlan,
+    plan_segments: list[Segment],
+    usable: list[Segment],
+    draft: str,
+    *,
+    visual: str,
+    glossary: str,
+    emoji_rule: str,
+    log=None,
+    limit: int = 2,
+) -> str:
+    """确定性覆盖兜底：只补规划里明确漏掉的 1–2 个小节。
+
+    不做全篇审校：先用 `analyze` 判断规划知识点是否真的没写，再对缺失小节
+    做一次定向写作，并按 outline 顺序插回。成本最多两次调用。
+    """
+    if not draft.strip() or not plan.sections:
+        return draft
+    report = analyze(
+        draft, sections=[], segments=usable,
+        plan=plan, plan_segments=plan_segments,
+        plan_sections=len(plan.sections), require_emoji=False,
+        content_type=plan.content_type, visual=visual,
+    )
+    missing = [t for t in report.missing_plan_sections if t][:limit]
+    if not missing:
+        return draft
+    by_title = {_title_key(sec.title): (i, sec) for i, sec in enumerate(plan.sections)}
+    ranges = _section_time_ranges(plan, plan_segments)
+    repaired: list[str] = []
+    for title in missing:
+        item = by_title.get(_title_key(title))
+        if item is None:
+            continue
+        idx, sec = item
+        time_range = ranges[idx] if idx < len(ranges) else None
+        segs = _plan_section_segments(sec, plan_segments, usable, time_range)
+        segs.sort(key=lambda s: s.start_ms)
+        if not segs:
+            continue
+        start_ms = segs[0].start_ms
+        end_ms = max(s.end_ms for s in segs)
+        try:
+            part = write_section_group(
+                client, course, episode, plan, [(idx, sec, segs)], 1, 1,
+                already=_headings(draft)[-8:],
+                visual=_visual_slice(visual, start_ms, end_ms),
+                glossary=glossary, tools=None, emoji_rule=emoji_rule,
+            )
+        except Exception as e:
+            if isinstance(e, TransNoteError) and (
+                e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID
+            ):
+                raise
+            if log:
+                log(f"  覆盖补写失败（{type(e).__name__}: {e}），跳过")
+            continue
+        if part.strip() and "## " in part:
+            draft = _insert_h2_sections(draft, part, plan)
+            repaired.append(sec.title)
+    if repaired and log:
+        log("  覆盖补写：" + "、".join(repaired))
+    return draft
+
+
+def _block_body(draft: str, title: str) -> str:
+    _prelude, blocks = _split_h2_blocks(draft)
+    for key, body in blocks:
+        if key == _title_key(title) or _title_is_covered(title, [key]):
+            return body
+    return ""
+
+
+def _replace_h2_section(draft: str, extra: str, title: str) -> str:
+    """用补写稿替换同名小节；标题漂移时用包含匹配，找不到就保持原稿。"""
+    prelude, blocks = _split_h2_blocks(draft)
+    _extra_prelude, extra_blocks = _split_h2_blocks(extra)
+    if not extra_blocks:
+        return draft
+    key = _title_key(title)
+    replacement = next((body for k, body in extra_blocks if k == key), None)
+    if replacement is None:
+        replacement = next(
+            (body for k, body in extra_blocks if _title_is_covered(title, [k])),
+            extra_blocks[0][1],
+        )
+    for i, (other_key, _body) in enumerate(blocks):
+        if other_key == key or _title_is_covered(title, [other_key]):
+            blocks[i] = (other_key, replacement)
+            break
+    else:
+        return draft
+    pieces = [*prelude, *(body for _key, body in blocks)]
+    return "\n\n".join(p.strip("\n") for p in pieces if p.strip()).strip() + "\n"
+
+
+def _repair_thin_sections(
+    client,
+    course: str,
+    episode: str,
+    plan: NotePlan,
+    plan_segments: list[Segment],
+    usable: list[Segment],
+    draft: str,
+    *,
+    visual: str,
+    glossary: str,
+    emoji_rule: str,
+    log=None,
+    limit: int = 2,
+    min_source: int = 1500,
+    thin_ratio: float = 0.30,
+) -> str:
+    """A3 深度兜底：原文很长、笔记却只压成一两段的小节，定向扩写。
+
+    只处理“源转写 >= 1500 字且笔记/原文 < 30%”的小节，最多两节；扩写请求
+    会带上现有草稿，要求保留正确内容、补足老师展开的细节，输出完整小节。
+    """
+    if not draft.strip() or not plan.sections:
+        return draft
+    ranges = _section_time_ranges(plan, plan_segments)
+    candidates: list[tuple[float, int, PlanSection, list[Segment], str]] = []
+    for idx, sec in enumerate(plan.sections):
+        title = (sec.title or "").strip()
+        if not title or any(x in title for x in ("小结", "总结", "记忆口诀")):
+            continue
+        time_range = ranges[idx] if idx < len(ranges) else None
+        segs = _plan_section_segments(sec, plan_segments, usable, time_range)
+        segs.sort(key=lambda s: s.start_ms)
+        source_chars = sum(len(s.text) for s in segs)
+        if source_chars < min_source:
+            continue
+        body = _block_body(draft, title)
+        if not body:
+            continue
+        ratio = len(body) / max(1, source_chars)
+        if ratio >= thin_ratio:
+            continue
+        candidates.append((ratio, idx, sec, segs, body))
+    candidates.sort(key=lambda x: x[0])
+    repaired: list[str] = []
+    for _ratio, idx, sec, segs, body in candidates[:limit]:
+        start_ms = segs[0].start_ms
+        end_ms = max(s.end_ms for s in segs)
+        try:
+            part = write_section_group(
+                client, course, episode, plan, [(idx, sec, segs)], 1, 1,
+                visual=_visual_slice(visual, start_ms, end_ms),
+                glossary=glossary, tools=None, emoji_rule=emoji_rule,
+                existing=body,
+            )
+        except Exception as e:
+            if isinstance(e, TransNoteError) and (
+                e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID
+            ):
+                raise
+            if log:
+                log(f"  深度补写失败（{type(e).__name__}: {e}），跳过")
+            continue
+        if part.strip() and "## " in part:
+            updated = _replace_h2_section(draft, part, sec.title)
+            if updated != draft:
+                draft = updated
+                repaired.append(sec.title)
+    if repaired and log:
+        log("  深度扩写：" + "、".join(repaired))
+    return draft
 
 
 def _markdown_blocks(text: str) -> list[str]:
@@ -1750,6 +1640,18 @@ def author_note(
             part_failures += legacy_failures
             merge_fallback = legacy_merge_fallback
             write_used.update(legacy_used)
+
+    # 覆盖兜底：事实核查/格式自愈之前，先补规划里真正漏掉的小节。
+    # 只做确定性判断 + 最多两次定向写作，不做整篇重审。
+    if draft.strip():
+        draft = _repair_plan_coverage(
+            client, course, episode, plan, plan_segments, usable, draft,
+            visual=visual, glossary=glossary, emoji_rule=emoji_rule, log=_say,
+        )
+        draft = _repair_thin_sections(
+            client, course, episode, plan, plan_segments, usable, draft,
+            visual=visual, glossary=glossary, emoji_rule=emoji_rule, log=_say,
+        )
 
     math_check = MATH_CHECK if plan.content_type == "math" else ""
     score, rounds = 0, 0

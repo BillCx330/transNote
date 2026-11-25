@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import struct
 import zlib
 from pathlib import Path
@@ -178,6 +179,52 @@ def test_link_destination_with_parentheses_is_not_truncated(tmp_path: Path) -> N
 
     text = "\n".join(p.text for p in Document(out).paragraphs)
     assert "https://en.wikipedia.org/wiki/Python_(programming_language)" in text
+
+
+_TINY_JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAgAAAQABAAD//gAPTGF2YzYzLjEuMTAyAP/bAEMACAQEBAQEBQUFBQUFBgYGBgYGBgYGBgYGBgcHBwgICAcHBwYGBwcICAgICQkJCAgICAkJCgoKDAwLCw4ODhERFP/EAEwAAQEAAAAAAAAAAAAAAAAAAAAGAQEBAAAAAAAAAAAAAAAAAAAGBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AIsATX9//9k="
+)
+
+
+def test_ffmpeg_jpeg_without_jfif_is_still_embedded(tmp_path: Path) -> None:
+    """ffmpeg 的 JPEG 以 COM 段开头，python-docx 会拒收；导出层要补 JFIF。"""
+    from transnote.export.docx import _image_blob
+
+    # 去掉标准 JFIF APP0，只留 SOI + ffmpeg 的 COM 段 + 图像数据。
+    bare = _TINY_JPEG[:2] + _TINY_JPEG[20:]
+    path = tmp_path / "frames" / "bare.jpg"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(bare)
+    assert _image_blob(path)[2:6] == b"\xff\xe0\x00\x10"
+    assert b"JFIF" in _image_blob(path)[:12]
+
+    md = "## 1. 图\n\n![画面](frames/bare.jpg)\n"
+    out = tmp_path / "bare.docx"
+    markdown_to_docx(md, out, base_dir=tmp_path)
+
+    from docx import Document
+
+    assert len(Document(out).inline_shapes) == 1
+
+
+def test_latex_math_is_converted_to_readable_text(tmp_path: Path) -> None:
+    md = (
+        "## 1. 推广到 $k$ 类\n\n"
+        "当 $n<r$ 时无解，组合数 $C(n,r)=\\frac{n!}{r!(n-r)!}$。\n\n"
+        "$$P(n,r)=n(n-1)\\cdots(n-r+1)$$\n"
+    )
+    out = tmp_path / "math.docx"
+    markdown_to_docx(md, out, base_dir=tmp_path)
+
+    from docx import Document
+
+    doc = Document(out)
+    text = "\n".join(p.text for p in doc.paragraphs)
+    headings = [p.text for p in doc.paragraphs if p.style.name.startswith("Heading")]
+    assert any("推广到 k 类" in h for h in headings)
+    assert "n<r" in text
+    assert "C(n,r)" in text and "(n!)" in text
+    assert "$" not in text and "\\frac" not in text and "\\cdots" not in text
 
 
 def test_narrow_image_is_not_force_upscaled(tmp_path: Path) -> None:

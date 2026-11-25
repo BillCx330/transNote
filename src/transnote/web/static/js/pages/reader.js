@@ -85,7 +85,30 @@ function protectMath(md) {
     store.push(m);
     return `@@TRANSNOTE_MATH_${i}@@`;
   });
-  return { text, restore: (html) => html.replace(/@@TRANSNOTE_MATH_(\d+)@@/g, (_, i) => store[+i] ?? '') };
+  return { text, store };
+}
+
+// 还原公式必须在 DOMPurify 之后、以文本节点形式插回：$n<r$ 里的 `<r`
+// 如果走 innerHTML，会被浏览器当成标签，整段正文直接被吞掉。
+function restoreMathDom(root, store) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  let node = walker.nextNode();
+  while (node) {
+    if (node.nodeValue.includes('@@TRANSNOTE_MATH_')) nodes.push(node);
+    node = walker.nextNode();
+  }
+  for (const textNode of nodes) {
+    const parts = textNode.nodeValue.split(/(@@TRANSNOTE_MATH_\d+@@)/g);
+    if (parts.length === 1) continue;
+    const frag = document.createDocumentFragment();
+    for (const part of parts) {
+      const m = part.match(/^@@TRANSNOTE_MATH_(\d+)@@$/);
+      if (m) frag.appendChild(document.createTextNode(store[Number(m[1])] || ''));
+      else frag.appendChild(document.createTextNode(part));
+    }
+    textNode.replaceWith(frag);
+  }
 }
 
 function splitFrontmatter(md) {
@@ -113,12 +136,25 @@ function stripHeadingEmoji(root) {
   });
 }
 
+function headingText(h) {
+  // KaTeX 会同时塞 MathML、视觉 HTML 和原始 LaTeX annotation；
+  // textContent 会把同一个公式读三遍。TOC 只取视觉层。
+  const clone = h.cloneNode(true);
+  clone.querySelectorAll('.katex-mathml').forEach((n) => n.remove());
+  return clone.textContent
+    .replace(HEADING_EMOJI, '')
+    .replace(/\${1,2}([^$]+)\${1,2}/g, '$1')
+    .replace(/\\\((.+?)\\\)|\\\[(.+?)\\\]/g, '$1$2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function addHeadingIds(root) {
   const toc = [];
   root.querySelectorAll('h2, h3').forEach((h, i) => {
     const id = `sec-${i + 1}`;
     h.id = id;
-    toc.push({ id, level: h.tagName === 'H2' ? 2 : 3, text: h.textContent.replace(HEADING_EMOJI, '').replace(/\s+/g, ' ').trim() });
+    toc.push({ id, level: h.tagName === 'H2' ? 2 : 3, text: headingText(h) });
   });
   return toc;
 }
@@ -164,13 +200,13 @@ export default async function reader({ params, query }) {
   let noteContent;
   if (window.marked) {
     const p = protectMath(body);
-    noteContent = sanitizeHtml(p.restore(marked.parse(p.text)));
+    noteContent = sanitizeHtml(marked.parse(p.text));
+    restoreMathDom(noteContent, p.store);
   } else {
     const fallback = document.createElement('template');
     fallback.innerHTML = `<pre>${esc(body)}</pre>`;
     noteContent = fallback.content;
   }
-  const toc = addHeadingIds(noteContent);
   const typeMap = { programming: '编程', math: '数学', language: '语言', tool: '工具', general: '通识', other: '信息型' };
   const solo = eps.length === 1 && ep?.title && ep.title.trim() !== course.title.trim();
   const displayTitle = solo ? course.title : (ep?.title || fm.title || `P${idx}`);
@@ -183,7 +219,7 @@ export default async function reader({ params, query }) {
       <button class="btn small subtle" id="font-dec" title="减小字号" aria-label="减小字号">A−</button>
       <button class="btn small subtle" id="font-inc" title="增大字号" aria-label="增大字号">A+</button>
       <a class="btn small" href="/api/note?course_id=${encodeURIComponent(courseId)}&idx=${idx}&download=1" download="p${String(idx).padStart(3, '0')}.md">下载 .md</a>
-      <button class="btn small" id="reader-docx">整课 docx</button>
+      <button class="btn small" id="reader-docx">本集 docx</button>
       <button class="btn small subtle" id="reader-rerun">重跑此集</button>
       <button class="btn small danger" id="reader-delete">删除笔记</button>
     </div>
@@ -191,7 +227,7 @@ export default async function reader({ params, query }) {
     <div class="reader-layout">
       <aside class="reader-toc" aria-label="目录">
         <div class="toc-title">目录</div>
-        ${toc.map((t) => `<a class="toc-link ${t.level === 3 ? 'l3' : ''}" href="#${t.id}" data-toc="${t.id}">${esc(t.text)}</a>`).join('') || '<div class="mini">没有小节</div>'}
+        <div id="reader-toc-links"><div class="mini">正在整理目录…</div></div>
       </aside>
       <article class="note-paper" id="note-paper"></article>
       <aside class="reader-meta">
@@ -241,6 +277,14 @@ export default async function reader({ params, query }) {
       });
     } catch { /* ignore */ }
   }
+  // 目录必须在公式渲染之后生成：否则标题里的 $k$ 会以 LaTeX 原文出现，
+  // 而 KaTeX 的输出有 MathML/视觉层两份，直接 textContent 又会重复。
+  const toc = addHeadingIds(paper);
+  const tocHost = page.querySelector('#reader-toc-links');
+  if (tocHost) {
+    tocHost.innerHTML = toc.map((t) => `<a class="toc-link ${t.level === 3 ? 'l3' : ''}" href="#${t.id}" data-toc="${t.id}">${esc(t.text)}</a>`).join('')
+      || '<div class="mini">没有小节</div>';
+  }
   paper.querySelectorAll('img').forEach((img) => {
     const src = img.getAttribute('src') || '';
     if (src.startsWith('frames/')) {
@@ -251,7 +295,7 @@ export default async function reader({ params, query }) {
     page.querySelector('#reader-prev')?.addEventListener('click', () => { if (pos > 0) navigate(`/courses/${encodeURIComponent(courseId)}/episodes/${eps[pos - 1].idx}`); });
     page.querySelector('#reader-next')?.addEventListener('click', () => { if (pos < eps.length - 1) navigate(`/courses/${encodeURIComponent(courseId)}/episodes/${eps[pos + 1].idx}`); });
   }
-  page.querySelector('#reader-docx')?.addEventListener('click', () => window.open(`/api/export/docx?course_id=${encodeURIComponent(courseId)}`, '_blank'));
+  page.querySelector('#reader-docx')?.addEventListener('click', () => window.open(`/api/export/docx?course_id=${encodeURIComponent(courseId)}&idx=${idx}`, '_blank'));
   page.querySelector('#reader-rerun')?.addEventListener('click', async () => {
     if (!await confirmDialog({ title: '重跑这一集？', body: '<div class="mini">会忽略缓存，重新采集/转写/生成，耗时和费用都会增加。</div>', confirmText: '重跑', danger: true })) return;
     try { await api.post('/api/grab', savedGrabConfig({ url: ep?.page_url || course.source_url, all_pages: false, force: true, p: null, limit: null, from_stage: null })); toast('已开始重跑'); navigate('/runs'); }

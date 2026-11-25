@@ -2233,8 +2233,10 @@ def note(course_id: str, idx: int, download: bool = False) -> str:
 
 
 @app.get("/api/export/docx")
-def export_docx(course_id: str, request: Request) -> FileResponse:
-    """把整个课程的笔记合并成一份 docx 下载。"""
+def export_docx(
+    course_id: str, request: Request, idx: int | None = None
+) -> FileResponse:
+    """导出 docx：不带 idx 导出整课，带 idx 只导出该集。"""
     from ..render.markdown import course_folder_name
 
     # GET 会写盘并合并整课；拒绝被外站 <img>/<iframe> 当作资源加载。
@@ -2258,22 +2260,36 @@ def export_docx(course_id: str, request: Request) -> FileResponse:
     files = sorted(base.glob("[0-9][0-9][0-9]-*.md"))
     if not files:
         raise HTTPException(404, "这门课还没有生成笔记")
+    single = idx is not None
+    if single:
+        if idx <= 0:
+            raise HTTPException(400, "分集编号不合法")
+        prefix = f"{idx:03d}-"
+        files = [f for f in files if f.name.startswith(prefix)]
+        if not files:
+            raise HTTPException(404, "这一集还没有生成笔记")
+        out_name = f"{folder}-p{idx:03d}.docx"
+    else:
+        out_name = f"{folder}.docx"
     items = [
         (f.stem.split("-", 1)[-1], f.read_text(encoding="utf-8", errors="replace"), f.parent)
         for f in files
     ]
-    out = cfg.data_dir / "exports" / f"{folder}.docx"
+    out = cfg.data_dir / "exports" / out_name
     out.parent.mkdir(parents=True, exist_ok=True)
     # merge_to_docx 直接 doc.save(out)，两个请求同时导出会互相写坏。
     # 进程内串行 + 先写同目录临时文件再原子 replace：失败时旧文件仍可用。
     with _export_lock:
-        fd, tmp_name = tempfile.mkstemp(prefix=f".{folder}.", suffix=".docx", dir=out.parent)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{out.stem}.", suffix=".docx", dir=out.parent)
         os.close(fd)
         tmp = Path(tmp_name)
         try:
             from ..export.docx import merge_to_docx
 
-            merge_to_docx(items, tmp, course_title=row["title"])
+            merge_to_docx(
+                items, tmp,
+                course_title="" if single else row["title"],
+            )
             os.replace(tmp, out)
         except RuntimeError as e:
             raise HTTPException(400, str(e)) from e
@@ -2284,7 +2300,7 @@ def export_docx(course_id: str, request: Request) -> FileResponse:
                 pass
     return FileResponse(
         out,
-        filename=f"{folder}.docx",
+        filename=out_name,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
 

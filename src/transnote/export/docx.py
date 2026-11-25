@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 import re
+from io import BytesIO
 from pathlib import Path
 
+from ..render.latex_text import protect_math, render_math_text, restore_math
 from ..render.sanitize import FENCE_RE
 
 # 链接目标允许一层成对括号（维基链接等）；原来 [^)]+ 会在第一个 ) 截断。
@@ -84,7 +86,7 @@ def _neutralize_heading_styles(doc) -> None:
 def _add_heading(doc, text: str, level: int):
     from docx.shared import RGBColor
 
-    p = doc.add_heading(text, level=level)
+    p = doc.add_heading(render_math_text(text), level=level)
     for run in p.runs:
         run.font.color.rgb = RGBColor(*_HEADING_RGB)
     return p
@@ -93,18 +95,34 @@ def _add_heading(doc, text: str, level: int):
 def _set_cell_text(cell, text: str, bold: bool = False) -> None:
     cell.text = ""
     p = cell.paragraphs[0]
-    run = p.add_run(text)
+    run = p.add_run(render_math_text(text))
     run.bold = bold
 
 
-def _picture_width(path: Path):
+_JFIF = bytes.fromhex("FFE000104A46494600010100000100010000")
+
+
+def _image_blob(path: Path) -> bytes:
+    """读图片；给 ffmpeg 的裸 JPEG 补一个 JFIF 头。
+
+    ffmpeg 默认不写 JFIF/Exif，而是以 COM 段开头。浏览器无所谓，但
+    python-docx 的图片识别器会直接报 UnrecognizedImageError，导致整份
+    docx 的截图都变成“[图片：...]”占位符。
+    """
+    data = path.read_bytes()
+    if data[:2] == b"\xff\xd8" and b"JFIF" not in data[:32] and b"Exif" not in data[:32]:
+        data = data[:2] + _JFIF + data[2:]
+    return data
+
+
+def _picture_width(path: Path, data: bytes | None = None):
     """图片显示宽度：最宽 5.8 英寸，但不把窄图强行放大。"""
     from docx.shared import Inches
 
     try:
         from docx.image.image import Image as ImageInfo
 
-        info = ImageInfo.from_file(str(path))
+        info = ImageInfo.from_blob(data if data is not None else _image_blob(path))
         # python-docx 的 width 已经是 EMU（按图片 DPI 换算过），不是像素。
         natural = info.width / 914400
         return Inches(min(5.8, max(1.0, natural)))
@@ -113,24 +131,27 @@ def _picture_width(path: Path):
 
 
 def _add_inline(paragraph, text: str, base_dir: Path | None = None) -> None:
-    for part in _INLINE.split(text):
+    protected, math_store = protect_math(text)
+    for raw_part in _INLINE.split(protected):
+        part = restore_math(raw_part, math_store)
         if not part:
             continue
         if part.startswith("**") and part.endswith("**") and len(part) > 4:
-            paragraph.add_run(part[2:-2]).bold = True
+            paragraph.add_run(render_math_text(part[2:-2])).bold = True
         elif part.startswith("`") and part.endswith("`") and len(part) > 2:
             run = paragraph.add_run(part[1:-1])
             run.font.name = "Consolas"
         elif part.startswith("*") and part.endswith("*") and len(part) > 2:
-            paragraph.add_run(part[1:-1]).italic = True
+            paragraph.add_run(render_math_text(part[1:-1])).italic = True
         elif part.startswith("!["):
             m = _IMAGE.match(part)
             if m:
                 img = (base_dir / m.group(2)) if base_dir else None
                 if img and img.is_file():
                     try:
+                        data = _image_blob(img)
                         paragraph.add_run().add_picture(
-                            str(img), width=_picture_width(img)
+                            BytesIO(data), width=_picture_width(img, data)
                         )
                     except Exception:
                         paragraph.add_run(f"[图片：{m.group(1)}]").italic = True
@@ -139,12 +160,12 @@ def _add_inline(paragraph, text: str, base_dir: Path | None = None) -> None:
         elif part.startswith("["):
             m = _LINK.match(part)
             if m:
-                paragraph.add_run(m.group(1))
+                paragraph.add_run(render_math_text(m.group(1)))
                 url = m.group(2)
                 if not url.startswith("#") and url != m.group(1):
                     paragraph.add_run(f"（{url}）")
         else:
-            paragraph.add_run(part)
+            paragraph.add_run(render_math_text(part))
 
 
 def _shade(paragraph, fill: str) -> None:
