@@ -766,6 +766,8 @@ def _write_by_plan_groups(
         )
         started = time.monotonic()
         before_used = set(used)
+        if log:
+            log(f"  第 {i}/{len(groups)} 组开始：源文 {source_chars} 字")
         ok = _write_one(group, i, len(groups))
         if ok and parts:
             group_cache["groups"][str(i)] = {
