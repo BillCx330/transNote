@@ -49,13 +49,20 @@ def _section_time_ranges(
         before = [v for v in valid if v[0] < i]
         after = [v for v in valid if v[0] > i]
         if before and after:
-            ranges[i] = (before[-1][2], after[0][1])
+            lo, hi = before[-1][2], after[0][1]
+            if lo >= hi:
+                # outline 按知识依赖而非时间排序，前后区间可能反转。
+                lo, hi = min(lo, hi), max(lo, hi) + 1
+            ranges[i] = (lo, hi)
         elif before:
             # 尾节没有 after：一直补到全片末尾，不能只给 1ms 空区间。
-            ranges[i] = (before[-1][2], max(before[-1][2] + 1, all_end))
+            lo = before[-1][2]
+            ranges[i] = (lo, max(lo + 1, all_end))
         elif after:
             # 首节没有 before：从全片开头补到下一节起点。
-            ranges[i] = (min(after[0][1] - 1, all_start), after[0][1])
+            hi = max(1, after[0][1])
+            lo = min(max(0, all_start), hi - 1)
+            ranges[i] = (max(0, lo), hi)
     return [r for r in ranges if r]
 
 

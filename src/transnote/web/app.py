@@ -1586,6 +1586,11 @@ def delete_episode(course_id: str, idx: int, req: DeleteEpisodeReq) -> dict:
                     cfg.data_dir / "exports" / f"{folder}-p{int(idx):03d}.docx",
                     f"exports/{folder}-p{int(idx):03d}.docx",
                 ))
+                # 整课缓存已过期；删集后清掉，下次导出重新生成。
+                paths.append((
+                    cfg.data_dir / "exports" / f"{folder}.docx",
+                    f"exports/{folder}.docx",
+                ))
             trash_id = _make_trash_entry(
                 cfg, db,
                 kind="episode", course_id=course_id, episode_idx=idx,
@@ -2269,6 +2274,15 @@ def export_docx(
     files = sorted(base.glob("[0-9][0-9][0-9]*-*.md"))
     if not files:
         raise HTTPException(404, "这门课还没有生成笔记")
+    # 改过标题的集可能残留多份同 idx 的 .md；整课导出也只保留最新一份。
+    by_idx: dict[str, Path] = {}
+    for f in files:
+        prefix = f.name.split("-", 1)[0]
+        if not prefix.isdigit():
+            continue
+        if prefix not in by_idx or f.stat().st_mtime > by_idx[prefix].stat().st_mtime:
+            by_idx[prefix] = f
+    files = [by_idx[key] for key in sorted(by_idx)]
     single = idx is not None
     if single:
         if idx <= 0:

@@ -18,20 +18,20 @@ def _incremental_recheck(
     *,
     note: str,
     max_claims: int,
+    previous_quotes: set[str] | None = None,
 ) -> FactReport:
     """修复后只重新核查“句子变了/新增”的 claim，未变的沿用上次结论。"""
     # 只拿上一轮真正进过核查的 claim；被 max_claims 截断的低优先级句
     # 不应在修复后被当成 pending 重新送模型。
     old_claim = {c.quote: c for c in previous_report.claims}
     old_check = {c.claim_id: c for c in previous_report.checks}
+    known_quotes = previous_quotes or set(old_claim)
     reusable: dict[str, ClaimCheck] = {}
     pending: list[Claim] = []
     for claim in claims:
         old = old_claim.get(claim.quote)
         check = old_check.get(old.id) if old is not None else None
-        if check is None:
-            pending.append(claim)
-        else:
+        if check is not None:
             reusable[claim.id] = ClaimCheck(
                 claim.id,
                 check.status,
@@ -41,6 +41,14 @@ def _incremental_recheck(
                 check.detail,
                 check.replacement,
             )
+        elif claim.quote in known_quotes:
+            # 首轮被 max_claims 截断的低优先级句：修复后也不要重新送模型。
+            reusable[claim.id] = ClaimCheck(
+                claim.id, "uncertain", confidence="low",
+                detail="首轮超出核查上限，未重新检查",
+            )
+        else:
+            pending.append(claim)
     fresh = (
         verify_claims(client, pending, index, note=note, max_claims=max_claims)
         if pending
@@ -79,6 +87,7 @@ def audit_note(
         visual_text=visual,
     )
     claims = extract_claims(client, note, course=course, episode=episode)
+    previous_quotes = {c.quote for c in claims}
     report = verify_claims(client, claims, index, note=note, max_claims=max_claims)
     if not report.blocking:
         return report, note
@@ -100,6 +109,7 @@ def audit_note(
     report2 = _incremental_recheck(
         client, claims2, report, index,
         note=fixed, max_claims=max_claims,
+        previous_quotes=previous_quotes,
     )
     return report2, fixed
 

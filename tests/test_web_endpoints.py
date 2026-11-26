@@ -322,3 +322,10 @@ def test_export_docx_with_idx_only_includes_that_episode(tmp_path, monkeypatch):
 
         missing = client.get("/api/export/docx", params={"course_id": "BVx", "idx": 99})
         assert missing.status_code == 404
+
+        whole = client.get("/api/export/docx", params={"course_id": "BVx"})
+        assert whole.status_code == 200, whole.text
+        whole_out = tmp_path / "exports" / f"{folder}.docx"
+        whole_text = "\n".join(p.text for p in Document(whole_out).paragraphs)
+        assert "第二讲正文" in whole_text
+        assert "旧内容" not in whole_text

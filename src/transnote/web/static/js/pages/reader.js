@@ -333,6 +333,19 @@ export default async function reader({ params, query }) {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || !sel.rangeCount || !e.clipboardData) return;
     const range = sel.getRangeAt(0);
+    const common = range.commonAncestorContainer;
+    const commonEl = common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement;
+    const singleMath = commonEl?.closest('.katex');
+    if (singleMath) {
+      const tex = singleMath.querySelector('annotation[encoding="application/x-tex"]')?.textContent || '';
+      if (tex) {
+        const display = !!(singleMath.closest('.katex-display') || singleMath.querySelector('.katex-display'));
+        e.clipboardData.setData('text/plain', display ? `$$${tex}$$` : `$${tex}$`);
+        e.clipboardData.setData('text/html', display ? `$$${tex}$$` : `$${tex}$`);
+        e.preventDefault();
+        return;
+      }
+    }
     const holder = document.createElement('div');
     holder.appendChild(range.cloneContents());
     const maths = [...holder.querySelectorAll('.katex')];
@@ -453,8 +466,12 @@ export default async function reader({ params, query }) {
   }
 
   function clearSearchMarks() {
-    const marks = [...paper.querySelectorAll('.search-hit')];
+    const marks = [...paper.querySelectorAll('.search-hit, .math-search-hit')];
     marks.forEach((mark) => {
+      if (mark.classList.contains('math-search-hit')) {
+        mark.classList.remove('math-search-hit', 'current');
+        return;
+      }
       if (mark.tagName !== 'MARK') {
         mark.remove();
         return;
@@ -470,13 +487,13 @@ export default async function reader({ params, query }) {
     const lower = needle.toLocaleLowerCase();
     const hits = [];
     paper.querySelectorAll('.katex annotation[encoding="application/x-tex"]').forEach((ann) => {
-      if (!(ann.textContent || '').toLocaleLowerCase().includes(lower)) return;
-      const marker = document.createElement('span');
-      marker.className = 'search-hit math-search-hit';
-      marker.setAttribute('aria-hidden', 'true');
-      marker.style.cssText = 'display:inline-block;width:0;height:1em;vertical-align:middle';
-      ann.closest('.katex')?.before(marker);
-      hits.push(marker);
+      const raw = ann.textContent || '';
+      const label = simplifyTex(raw);
+      if (!raw.toLocaleLowerCase().includes(lower) && !label.toLocaleLowerCase().includes(lower)) return;
+      const katex = ann.closest('.katex');
+      if (!katex) return;
+      katex.classList.add('math-search-hit');
+      hits.push(katex);
     });
     return hits;
   }

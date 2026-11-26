@@ -763,7 +763,14 @@ def test_group_cache_restores_extra_frames(tmp_path):
             return super().chat_markdown(system, user, max_tokens=max_tokens)
 
     frames = []
-    snapshot = lambda: [{"image": "frames/a.jpg", "text": "图", "origin": "summary"}]
+    snaps = {"n": 0}
+
+    def snapshot():
+        snaps["n"] += 1
+        return [] if snaps["n"] == 1 else [
+            {"image": "frames/a.jpg", "text": "图", "origin": "summary"}
+        ]
+
     restore = lambda items: frames.extend(items)
     seg = Segment(id="a", start_ms=0, end_ms=1000, text="甲", source="asr")
     plan = NotePlan(sections=[PlanSection(title="甲", from_line=1, to_line=1)])
@@ -894,6 +901,16 @@ def test_final_review_does_not_enable_thinking_by_default():
     assert client.efforts == [None]
 
 
+def test_headings_and_revision_usability_ignore_code_fences():
+    from transnote.summarize.author import _headings
+    from transnote.summarize.reviewer import _usable_revision
+
+    md = "## 真标题\n\n```python\n## Step 1\n```\n"
+    assert _headings(md) == ["真标题"]
+    assert _usable_revision(md, md) is True
+    assert _usable_revision(md, "```python\n## Step 1\n```\n" + "长" * 200) is False
+
+
 def test_h2_block_split_and_merge_ignore_code_fences():
     from transnote.summarize.author import _split_h2_blocks, merge_by_headings
 
@@ -929,6 +946,26 @@ def test_thin_repair_rejects_shorter_replacement_and_keeps_images():
     )
     assert "旧稿保留" in out
     assert "![画面 01:00](frames/a.jpg)" in out
+
+
+def test_non_monotonic_outline_interpolation_never_reverses():
+    from transnote.summarize.author import _section_time_ranges
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    segs = [
+        Segment(id="a", start_ms=0, end_ms=500, text="后讲", source="asr"),
+        Segment(id="b", start_ms=1_000, end_ms=2_000, text="先讲", source="asr"),
+    ]
+    plan = NotePlan(
+        sections=[
+            PlanSection(title="先", from_line=2, to_line=2),
+            PlanSection(title="中间"),
+            PlanSection(title="后", from_line=1, to_line=1),
+        ]
+    )
+    ranges = _section_time_ranges(plan, segs)
+    assert len(ranges) == 3
+    assert all(lo < hi for lo, hi in ranges)
 
 
 def test_missing_tail_section_range_reaches_video_end():

@@ -115,8 +115,16 @@ def _image_blob(path: Path) -> bytes:
     docx 的截图都变成“[图片：...]”占位符。
     """
     data = path.read_bytes()
-    # 标准 JPEG 紧跟 SOI 的应是 APP0(JFIF) 或 APP1(Exif)；ffmpeg 的裸 JPEG
-    # 以 COM 段开头，需要补 APP0。不要靠“前 32 字节是否含 JFIF”做魔术判断。
+    try:
+        from docx.image.image import Image as ImageInfo
+
+        # 已能被 python-docx 识别的 JPEG（含 EXIF/ICC）不要改字节，
+        # 避免补入的 JFIF DPI 与原 EXIF 分辨率冲突。
+        ImageInfo.from_blob(data)
+        return data
+    except Exception:
+        pass
+    # ffmpeg 的裸 JPEG 以 COM 段开头，补 APP0 才能被 python-docx 识别。
     if data[:2] == b"\xff\xd8" and data[2:4] not in (b"\xff\xe0", b"\xff\xe1"):
         data = data[:2] + _JFIF + data[2:]
     return data
@@ -303,11 +311,16 @@ def markdown_to_docx(md: str, out: Path, *, document=None, base_dir: Path | None
             while i < len(lines) and lines[i].strip().startswith("|"):
                 block.append(lines[i].strip())
                 i += 1
-            rows = [
-                [c.strip() for c in row.strip("|").split("|")]
-                for row in block
-                if not _TABLE_SEP.match(row)
-            ]
+            rows = []
+            for row in block:
+                if _TABLE_SEP.match(row):
+                    continue
+                protected, math_store = protect_math(row)
+                cells = [
+                    restore_math(c, math_store).strip()
+                    for c in protected.strip("|").split("|")
+                ]
+                rows.append(cells)
             if rows:
                 ncol = max(len(r) for r in rows)
                 table = doc.add_table(rows=0, cols=ncol)

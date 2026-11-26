@@ -396,11 +396,15 @@ def _course_map_block(course_map: str) -> str:
 
 
 def _headings(md: str) -> list[str]:
-    return [
-        _heading_name(ln)
-        for ln in md.splitlines()
-        if ln.startswith("## ")
-    ]
+    out: list[str] = []
+    in_fence = False
+    for line in md.splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if not in_fence and line.startswith("## "):
+            out.append(_heading_name(line))
+    return out
 
 
 # 只剥真正的编号：`3. 标题` / `3、标题` / `3 标题`。
@@ -631,9 +635,14 @@ def _group_cache_signature(group: list[tuple[int, PlanSection, list[Segment]]]) 
     ).hexdigest()
 
 
-def _plan_cache_signature(plan: NotePlan, salt: str) -> str:
-    items = [[s.title, s.from_line, s.to_line] for s in plan.sections]
-    payload = json.dumps([salt, items], ensure_ascii=False, sort_keys=True)
+def _plan_cache_signature(plan: NotePlan, salt: str, group_limit: int) -> str:
+    items = [
+        [s.title, s.from_line, s.to_line] for s in plan.sections
+    ]
+    payload = json.dumps(
+        [salt, group_limit, plan.content_type, plan.learner_goal, items],
+        ensure_ascii=False, sort_keys=True,
+    )
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()
 
 
@@ -694,7 +703,7 @@ def _write_by_plan_groups(
     cache_path = (
         partial_dir / "summary.groups.json" if partial_dir is not None else None
     )
-    plan_sig = _plan_cache_signature(plan, partial_salt)
+    plan_sig = _plan_cache_signature(plan, partial_salt, group_limit)
     cache_path, group_cache = _load_group_cache(cache_path, plan_sig)
 
     def _write_one(
@@ -771,6 +780,12 @@ def _write_by_plan_groups(
         )
         started = time.monotonic()
         before_used = set(used)
+        before_frames: list[dict] = []
+        if frame_snapshot:
+            try:
+                before_frames = list(frame_snapshot() or [])
+            except Exception:
+                before_frames = []
         if log:
             log(f"  第 {i}/{len(groups)} 组开始：源文 {source_chars} 字")
         ok = _write_one(group, i, len(groups))
@@ -778,7 +793,13 @@ def _write_by_plan_groups(
             extra_frames = []
             if frame_snapshot:
                 try:
-                    extra_frames = list(frame_snapshot() or [])
+                    before_images = {
+                        str(f.get("image") or "") for f in before_frames
+                    }
+                    extra_frames = [
+                        dict(f) for f in (frame_snapshot() or [])
+                        if str(f.get("image") or "") not in before_images
+                    ]
                 except Exception:
                     extra_frames = []
             group_cache["groups"][str(i)] = {
@@ -838,7 +859,41 @@ def _write_by_plan_groups(
             if log:
                 log(f"  定向补写 {len(missing)} 个遗漏知识点")
             for j, group in enumerate(retry_groups, start=len(groups) + 1):
-                _write_one(group, j, total)
+                retry_key = "retry:" + _group_cache_signature(group)
+                cached = group_cache["groups"].get(retry_key)
+                if (
+                    isinstance(cached, dict)
+                    and isinstance(cached.get("part"), str)
+                    and cached["part"].strip()
+                ):
+                    parts.append(cached["part"])
+                    written.extend(_headings(cached["part"]))
+                    used.update(str(x) for x in (cached.get("used") or []))
+                    if frame_restore and cached.get("extra_frames"):
+                        frame_restore(cached["extra_frames"])
+                    failures = max(0, failures - 1)
+                    continue
+                before_frames = list(frame_snapshot() or []) if frame_snapshot else []
+                before_used = set(used)
+                ok = _write_one(group, j, total)
+                if ok and parts:
+                    failures = max(0, failures - 1)
+                    extra_frames = []
+                    if frame_snapshot:
+                        before_images = {
+                            str(f.get("image") or "") for f in before_frames
+                        }
+                        extra_frames = [
+                            dict(f) for f in (frame_snapshot() or [])
+                            if str(f.get("image") or "") not in before_images
+                        ]
+                    group_cache["groups"][retry_key] = {
+                        "key": retry_key,
+                        "part": parts[-1],
+                        "used": sorted(used - before_used),
+                        "extra_frames": extra_frames,
+                    }
+                    _save_group_cache(cache_path, group_cache)
 
     if not parts:
         return "", failures, used
@@ -964,7 +1019,7 @@ def _repair_plan_coverage(
             if log:
                 log(f"  覆盖补写失败（{type(e).__name__}: {e}），跳过")
             continue
-        if part.strip() and "## " in part:
+        if part.strip() and _headings(part):
             draft = _insert_h2_sections(draft, part, plan)
             repaired.append(sec.title)
     if repaired and log:
@@ -987,8 +1042,16 @@ def _replace_h2_section(draft: str, extra: str, title: str) -> str:
     if not extra_blocks:
         return draft
     key = _title_key(title)
-    # 模型偶尔会把一个知识点拆成两个 ##；内容全部保留，不能只取第一块。
-    replacement = "\n\n".join(body for _k, body in extra_blocks)
+    existing_keys = {other_key for other_key, _body in blocks}
+    keep: list[str] = []
+    for extra_key, body in extra_blocks:
+        # 不要把模型顺手多写的相邻小节重复插进正文。
+        if extra_key != key and any(
+            _title_is_covered(extra_key, [other_key]) for other_key in existing_keys
+        ):
+            continue
+        keep.append(body)
+    replacement = "\n\n".join(keep)
     for i, (other_key, _body) in enumerate(blocks):
         if other_key == key or _title_is_covered(title, [other_key]):
             blocks[i] = (other_key, replacement)
@@ -1024,6 +1087,7 @@ def _repair_thin_sections(
     if not draft.strip() or not plan.sections:
         return draft
     ranges = _section_time_ranges(plan, plan_segments)
+    image_ref = re.compile(r"!\[[^\]]*\]\([^)]+\)")
     candidates: list[tuple[float, int, PlanSection, list[Segment], str]] = []
     for idx, sec in enumerate(plan.sections):
         title = (sec.title or "").strip()
@@ -1036,9 +1100,10 @@ def _repair_thin_sections(
         if source_chars < min_source:
             continue
         body = _block_body(draft, title)
-        if not body or len(body) >= 1600:
+        pure_body = image_ref.sub("", body)
+        if not body or len(pure_body) >= 1600:
             continue
-        ratio = len(body) / max(1, source_chars)
+        ratio = len(pure_body) / max(1, source_chars)
         # 开场/导学/课程定位多为口语铺垫，允许更短；核心知识点要求更高。
         background = (
             (sec.role or "") == "背景"
@@ -1050,7 +1115,6 @@ def _repair_thin_sections(
         candidates.append((ratio, idx, sec, segs, body))
     candidates.sort(key=lambda x: x[0])
     repaired: list[str] = []
-    image_ref = re.compile(r"!\[[^\]]*\]\([^)]+\)")
     for _ratio, idx, sec, segs, body in candidates[:limit]:
         start_ms = segs[0].start_ms
         end_ms = max(s.end_ms for s in segs)
@@ -1058,8 +1122,13 @@ def _repair_thin_sections(
         if sum(len(s.text) for s in segs) > 15000:
             prompt_segs = _sample_for_plan(segs, 15000)
         try:
+            already = [
+                h for h in _headings(draft)
+                if not _title_is_covered(sec.title, [h])
+            ]
             part = write_section_group(
                 client, course, episode, plan, [(idx, sec, prompt_segs)], 1, 1,
+                already=already[-8:],
                 visual=_visual_slice(visual, start_ms, end_ms),
                 glossary=glossary, tools=None, emoji_rule=emoji_rule,
                 existing=body,
@@ -1083,6 +1152,10 @@ def _repair_thin_sections(
                     f"  深度补写正文没有变长"
                     f"（{len(pure_body)}→{len(pure_part)} 字），保留原稿"
                 )
+            continue
+        if any(token in body and token not in part for token in ("```", "$$")):
+            if log:
+                log("  深度补写丢了原稿的代码块/块级公式，保留原稿")
             continue
         missing_images = [
             ref for ref in image_ref.findall(body) if ref not in part

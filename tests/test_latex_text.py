@@ -35,6 +35,17 @@ def test_nested_scripts_and_common_subscripts():
     assert "aᵢ" in latex_to_text(r"$a_i$")
 
 
+def test_commands_without_braces_keep_their_argument():
+    assert "(1)/(2)" in latex_to_text(r"$\frac12$")
+    assert "√(x)" in latex_to_text(r"$\sqrt x$")
+
+
+def test_common_math_wrappers_are_readable():
+    assert "x" in latex_to_text(r"$\bm{x}$")
+    assert "θ" in latex_to_text(r"$\boldsymbol{\theta}$")
+    assert latex_to_text(r"$\tag{1}x$") == "x"
+
+
 def test_currency_prices_are_not_treated_as_math():
     text = "从 $10 到 $20，价格另算。"
     assert render_math_text(text) == text

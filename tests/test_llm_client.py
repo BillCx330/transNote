@@ -62,6 +62,17 @@ def test_retries_on_429_then_succeeds(monkeypatch):
     assert c.usage.retries == 1
 
 
+def test_retry_after_does_not_overwrite_request_headers(monkeypatch):
+    monkeypatch.setattr(client_mod.time, "sleep", lambda _s: None)
+    limited = FakeResponse(429)
+    limited.headers = {"Retry-After": "1", "Server": "upstream"}
+    c, http = _client([limited, _ok()])
+    assert c.chat_json("s", "u") == {"a": 1}
+    assert http.headers[1]["Authorization"] == "Bearer sk-test"
+    assert http.headers[1]["Content-Type"] == "application/json"
+    assert "Server" not in http.headers[1]
+
+
 def test_chat_tools_retries_truncated_output(monkeypatch):
     monkeypatch.setattr(client_mod.time, "sleep", lambda _s: None)
     truncated = FakeResponse(200, {

@@ -240,6 +240,19 @@ def test_table_cells_keep_math_and_bold_formatting(tmp_path: Path) -> None:
     assert cell[1].paragraphs[0].runs[0].bold is True
 
 
+def test_table_cell_math_with_pipe_does_not_split_columns(tmp_path: Path) -> None:
+    md = "| 公式 | 说明 |\n|---|---|\n| $|A|$ | 行列式 |\n"
+    out = tmp_path / "table-pipe.docx"
+    markdown_to_docx(md, out)
+
+    from docx import Document
+
+    table = Document(out).tables[0]
+    assert len(table.rows) == 2
+    assert len(table.rows[1].cells) == 2
+    assert table.rows[1].cells[0].text == "|A|"
+
+
 def test_math_inside_inline_code_does_not_export_as_symbols(tmp_path: Path) -> None:
     md = "## 公式\n\n计算机存储 `$0,1$` 串，成绩 `$10\\%$`。\n"
     out = tmp_path / "code-math.docx"

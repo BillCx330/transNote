@@ -232,9 +232,15 @@ def _check_claim(claim: Claim, raw: dict, index: SourceIndex, hits) -> ClaimChec
             detail=detail,
         )
 
-    # 归属：只有在“转写”里找不到时才阻塞；画面文字不能证明“老师说过”。
+    # 归属：默认只看转写；但“画面/PPT/屏幕/演示”本身就在主张视觉证据，
+    # 必须把视觉 span 一起纳入，不能因为它是画面就直接判无证据。
     if claim.relation == "source_attribution":
-        attr_hits = [h for h in hits if h.span.kind == "transcript"]
+        visual_claim = any(
+            x in claim.quote for x in ("画面", "PPT", "屏幕", "演示", "界面")
+        )
+        attr_hits = hits if visual_claim else [
+            h for h in hits if h.span.kind == "transcript"
+        ]
         if status == "misattributed":
             if _has_strong_hit(attr_hits):
                 return ClaimCheck(
@@ -387,7 +393,11 @@ def verify_claims(
             VERIFY_SYSTEM,
             VERIFY_PROMPT.format(payload=json.dumps(payload, ensure_ascii=False)),
             max_tokens=8000,
-            reasoning_effort="low",
+            **(
+                {"reasoning_effort": "low"}
+                if getattr(client, "reasoning_effort", None)
+                else {}
+            ),
         )
         raw_checks = data.get("checks") if isinstance(data, dict) else data
         if not isinstance(raw_checks, list):

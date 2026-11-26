@@ -44,7 +44,7 @@ _SYMBOLS = {
 
 _BLACKBOARD = {
     "R": "ℝ", "N": "ℕ", "Z": "ℤ", "Q": "ℚ", "C": "ℂ", "P": "ℙ",
-    "F": "𝔽", "H": "ℍ",
+    "F": "𝔽", "H": "ℍ", "E": "𝔼", "I": "𝕀", "S": "𝕊",
 }
 
 _CAL = {
@@ -56,12 +56,12 @@ _CAL = {
 }
 
 _SUPER = str.maketrans(
-    "0123456789+-=()niT",
-    "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱᵀ",
+    "0123456789+-=()niTtkmprsv",
+    "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱᵀᵗᵏᵐᵖʳˢᵛ",
 )
 _SUB = str.maketrans(
-    "0123456789+-=()ijknmx",
-    "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ᵢⱼₖₙₘₓ",
+    "0123456789+-=()ijknmxtprsv",
+    "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ᵢⱼₖₙₘₓₜₚᵣₛᵥ",
 )
 
 _MATH_SPAN = re.compile(
@@ -93,6 +93,25 @@ def _read_group(text: str, start: int) -> tuple[str, int]:
             if depth == 0:
                 return text[start + 1 : i], i + 1
     return text[start + 1 :], len(text)
+
+
+def _read_arg(text: str, start: int) -> tuple[str, int]:
+    """读命令参数：支持 `{...}`、单个字符和 `\\alpha` 这类无花括号写法。"""
+    while start < len(text) and text[start].isspace():
+        start += 1
+    if start >= len(text):
+        return "", start
+    if text[start] == "{":
+        return _read_group(text, start)
+    if text[start] == "\\":
+        j = start + 1
+        if j < len(text) and text[j].isalpha():
+            while j < len(text) and text[j].isalpha():
+                j += 1
+        else:
+            j = min(len(text), j + 1)
+        return text[start:j], j
+    return text[start], start + 1
 
 
 def _script(value: str, table: dict[int, str], marker: str) -> str:
@@ -136,6 +155,29 @@ def _convert_commands(text: str) -> str:
                 out.append(_convert_commands(inner))
             i = j
             continue
+        if name in {"bm", "boldsymbol"}:
+            inner, j = _read_arg(text, j)
+            out.append(_convert_commands(inner))
+            i = j
+            continue
+        if name in {
+            "displaystyle", "textstyle", "scriptstyle",
+            "limits", "nolimits", "nonumber", "notag",
+        }:
+            i = j
+            continue
+        if name == "tag":
+            _arg, j = _read_arg(text, j)
+            i = j
+            continue
+        if name in {"overset", "underset"}:
+            top, j = _read_arg(text, j)
+            base, j = _read_arg(text, j)
+            body = _convert_commands(base)
+            mark = _convert_commands(top)
+            out.append(f"{body}^{mark}" if name == "overset" else f"{body}_{mark}")
+            i = j
+            continue
         if name in {"mathbb", "mathcal"}:
             if j < n and text[j] == "{":
                 inner, j = _read_group(text, j)
@@ -145,19 +187,17 @@ def _convert_commands(text: str) -> str:
             i = j
             continue
         if name in {"frac", "dfrac", "tfrac"}:
-            if j < n and text[j] == "{":
-                a, j = _read_group(text, j)
-                if j < n and text[j] == "{":
-                    b, j = _read_group(text, j)
-                    out.append(f"({_convert_commands(a)})/({_convert_commands(b)})")
+            a, j = _read_arg(text, j)
+            b, j = _read_arg(text, j)
+            if a or b:
+                out.append(f"({_convert_commands(a)})/({_convert_commands(b)})")
             i = j
             continue
         if name == "binom":
-            if j < n and text[j] == "{":
-                a, j = _read_group(text, j)
-                if j < n and text[j] == "{":
-                    b, j = _read_group(text, j)
-                    out.append(f"C({_convert_commands(a)},{_convert_commands(b)})")
+            a, j = _read_arg(text, j)
+            b, j = _read_arg(text, j)
+            if a or b:
+                out.append(f"C({_convert_commands(a)},{_convert_commands(b)})")
             i = j
             continue
         if name in {"sqrt"}:
@@ -167,8 +207,8 @@ def _convert_commands(text: str) -> str:
                 if close != -1:
                     index = text[j + 1 : close].strip()
                     j = close + 1
-            if j < n and text[j] == "{":
-                inner, j = _read_group(text, j)
+            inner, j = _read_arg(text, j)
+            if inner:
                 body = _convert_commands(inner)
                 if index == "3":
                     out.append(f"∛({body})")

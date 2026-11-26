@@ -164,11 +164,11 @@ def scan_orphans(cfg: Config, db: Database) -> list[dict]:
         for note_dir in sorted(p for p in notes_root.iterdir() if p.is_dir()):
             if note_dir.name not in known_folders:
                 out.append({"kind": "notes", "course_id": "", "path": str(note_dir), "bytes": path_size(note_dir)})
-        exports = cfg.data_dir / "exports"
-        if exports.is_dir():
-            for docx in sorted(p for p in exports.glob("*.docx")):
-                if docx.name not in known_exports:
-                    out.append({"kind": "export", "course_id": "", "path": str(docx), "bytes": path_size(docx)})
+    exports = cfg.data_dir / "exports"
+    if exports.is_dir():
+        for docx in sorted(p for p in exports.glob("*.docx")):
+            if docx.name not in known_exports:
+                out.append({"kind": "export", "course_id": "", "path": str(docx), "bytes": path_size(docx)})
     return out
 
 

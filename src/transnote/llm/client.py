@@ -202,8 +202,8 @@ class LlmClient:
                 wait = float((2, 6, 15)[min(attempt, 2)])
                 response = getattr(e, "response", None)
                 if response is not None:
-                    headers = getattr(response, "headers", None)
-                    raw = headers.get("Retry-After", "") if hasattr(headers, "get") else ""
+                    resp_headers = getattr(response, "headers", None)
+                    raw = resp_headers.get("Retry-After", "") if hasattr(resp_headers, "get") else ""
                     try:
                         wait = max(wait, min(60.0, float(raw)))
                     except (TypeError, ValueError):

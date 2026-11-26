@@ -133,7 +133,11 @@ def propose_repairs(
             issues=json.dumps(issues, ensure_ascii=False),
         ),
         max_tokens=8000,
-        reasoning_effort="low",
+        **(
+            {"reasoning_effort": "low"}
+            if getattr(client, "reasoning_effort", None)
+            else {}
+        ),
     )
     patches = data.get("patches") if isinstance(data, dict) else data
     if not isinstance(patches, list):

@@ -19,9 +19,11 @@ class FakeFactClient:
         self.checks = list(checks or [])
         self.patches = list(patches or [])
         self.calls: list[str] = []
+        self.efforts: list[str | None] = []
 
     def chat_json(self, system: str, user: str, *, max_tokens: int = 3000, reasoning_effort=None) -> dict:
         self.calls.append(user)
+        self.efforts.append(reasoning_effort)
         if "事实声明抽取器" in system:
             return {"claims": self.claims}
         if "定向修复器" in system:
@@ -255,6 +257,13 @@ def test_explicit_correction_with_source_attribution_is_checked():
     assert claims and claims[0].relation == "source_attribution"
 
 
+def test_explicit_correction_beats_teacher_attribution():
+    claims = _claims_from_note(
+        "纠正：老师原话写的是 Ctrl+R 逐个替换，实际应为 Ctrl+H。"
+    )
+    assert claims and claims[0].relation == "author_correction"
+
+
 def test_generic_teacher_framing_is_not_blocked_as_attribution():
     assert _claims_from_note("老师先花时间讲了逻辑的来龙去脉。") == []
     assert _claims_from_note("老师用围棋 AI 说明这套东西的威力。") == []
@@ -277,6 +286,17 @@ def test_math_correction_is_not_extracted_as_attribution():
         "“说离散数学老师不好是不正确的”可写成 $\\neg\\neg p$，等价于 $p$。"
     )
     assert claims == []
+
+
+def test_verify_does_not_force_low_reasoning_by_default():
+    client = FakeFactClient(checks=[{
+        "claim_id": "c1", "status": "supported", "confidence": "medium",
+        "detail": "ok", "source_quote": "无关", "source_span_ids": ["t0001"],
+    }])
+    claim = Claim("c1", "main.py 返回 999", kind="number", scope="video", relation="video_specific")
+    index = SourceIndex.from_texts([{"text": "这里只有无关内容。"}])
+    verify_claims(client, [claim], index)
+    assert client.efforts == [None]
 
 
 def test_numeric_local_support_uses_token_boundaries():

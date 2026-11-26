@@ -175,7 +175,14 @@ def _usable_revision(draft: str, revised: str) -> bool:
     """防止模型"总结式修改"：长度骤降或没有二级标题就认为不可用。"""
     if len(revised) < len(draft) * 0.55:
         return False
-    return any(ln.startswith("## ") for ln in revised.splitlines())
+    in_fence = False
+    for line in revised.splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if not in_fence and line.startswith("## "):
+            return True
+    return False
 
 
 def refine(

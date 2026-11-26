@@ -15,13 +15,15 @@ _ATTR = re.compile(
     r"(说|讲|提到|强调|写|显示|给出|演示|打开|点击|输入|建议|提醒|展示|回答|解释)"
 )
 _ATTR_NEG = re.compile(
-    r"(老师|原文|视频里|画面里|讲者)[^。！？!?；;\n]{0,8}(没有|没|未|并没有|不曾)"
+    r"(?:老师|原文|视频里|画面里|讲者)(?:并)?(?:没有|没|未|不曾)"
 )
 _ATTR_DIRECT = re.compile(
-    r"(?:老师|讲者)(?:在)?[^。！？!?；;\n]{0,8}"
-    r"(?:说(?!明|服|法)|强调|提醒|提到|指出|回答|写道|原话)"
+    r"(?:老师|讲者)(?:在)?[^。！？!?；;\n]{0,14}"
+    r"(?:说(?!明|服|法)|强调|提醒|推荐|建议|演示|给出|要求|认为|总结|"
+    r"提到|指出|回答|写道|原话)"
 )
 _SOURCE_MARK = re.compile(r"(原文|原话|视频里|画面里|画面中|PPT|课上)")
+_CORRECTION_MARK = re.compile(r"(实际|应为|而是|正确|不对|说错|讲错|错误)")
 _CORRECTION_START = re.compile(
     r"^(补充|纠正|更正|修正|作者注|更准确地说)\s*[：:，,]?"
 )
@@ -111,7 +113,10 @@ def _claims_from_note(note: str) -> list[Claim]:
                     or hotkey
                 )
             )
-            if strong_attr:
+            if correction and _CORRECTION_MARK.search(base):
+                # “老师原话是 X，实际应为 Y”是在纠正老师，不是单纯归属。
+                relation, kind, scope = "author_correction", "fact", "general"
+            elif strong_attr:
                 relation, kind, scope = "source_attribution", "attribution", "video"
             elif correction:
                 relation, kind, scope = "author_correction", "fact", "general"

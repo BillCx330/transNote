@@ -788,6 +788,8 @@ def stage_summarize(ctx: Ctx) -> None:
             image = str(frame.get("image") or "")
             if not image or image in seen:
                 continue
+            if not (ctx.store.root / image).is_file():
+                continue
             grabber.frames.append(dict(frame))
             seen.add(image)
 
