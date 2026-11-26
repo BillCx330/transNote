@@ -2266,7 +2266,7 @@ def export_docx(
         raise HTTPException(400, "配置里没有 render.export_dir")
     folder = course_folder_name(row["title"], row["course_id"])
     base = Path(cfg.render.export_dir) / folder
-    files = sorted(base.glob("[0-9]*-*.md"))
+    files = sorted(base.glob("[0-9][0-9][0-9]*-*.md"))
     if not files:
         raise HTTPException(404, "这门课还没有生成笔记")
     single = idx is not None

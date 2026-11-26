@@ -794,6 +794,12 @@ def stage_summarize(ctx: Ctx) -> None:
     glossary_text = ctx.cfg.asr.initial_prompt or ""
     visual_salt = hashlib.sha1(visual.encode("utf-8")).hexdigest()[:12]
     glossary_salt = hashlib.sha1(glossary_text.encode("utf-8")).hexdigest()[:12]
+    frame_salt = hashlib.sha1(
+        json.dumps(
+            [(f.get("image"), f.get("at_ms")) for f in prev_frames],
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()[:12]
     try:
         summary = summarize(
             ctx.cfg,
@@ -818,7 +824,7 @@ def stage_summarize(ctx: Ctx) -> None:
                 f"{ctx.cfg.llm.prompt_version}|{ctx.cfg.llm.model}|"
                 f"{ctx.cfg.llm.write_tools}|{ctx.cfg.render.emoji_headings}|"
                 f"{ctx.cfg.render.inline_frames}|{ctx.cfg.llm.reasoning_effort}|"
-                f"{glossary_salt}|{visual_salt}"
+                f"{glossary_salt}|{visual_salt}|{frame_salt}"
             ),
             frame_snapshot=_snapshot_summary_frames,
             frame_restore=_restore_summary_frames,
