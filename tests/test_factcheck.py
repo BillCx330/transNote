@@ -260,6 +260,13 @@ def test_generic_teacher_framing_is_not_blocked_as_attribution():
     assert _claims_from_note("老师用围棋 AI 说明这套东西的威力。") == []
 
 
+def test_teacher_emphasis_is_still_checked_as_attribution():
+    claims = _claims_from_note("老师特别强调这部分考试必考。")
+    assert claims and claims[0].relation == "source_attribution"
+    claims = _claims_from_note("老师提醒大家不要背公式。")
+    assert claims and claims[0].relation == "source_attribution"
+
+
 def test_source_marker_still_blocks_attribution():
     claims = _claims_from_note("原文提到语课堂平台。")
     assert claims and claims[0].relation == "source_attribution"

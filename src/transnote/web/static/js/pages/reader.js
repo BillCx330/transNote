@@ -332,17 +332,27 @@ export default async function reader({ params, query }) {
   paper.addEventListener('copy', (e) => {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || !sel.rangeCount || !e.clipboardData) return;
+    const range = sel.getRangeAt(0);
     const holder = document.createElement('div');
-    holder.appendChild(sel.getRangeAt(0).cloneContents());
+    holder.appendChild(range.cloneContents());
     const maths = [...holder.querySelectorAll('.katex')];
     if (!maths.length) return;
     maths.forEach((k) => {
       const tex = k.querySelector('annotation[encoding="application/x-tex"]')?.textContent || '';
       if (!tex) return;
-      const display = !!k.closest('.katex-display');
+      const display = !!(
+        k.closest('.katex-display')
+        || k.querySelector('.katex-display')
+        || range.commonAncestorContainer.parentElement?.closest('.katex-display')
+      );
       k.replaceWith(document.createTextNode(display ? `\n$$${tex}$$\n` : `$${tex}$`));
     });
-    e.clipboardData.setData('text/plain', holder.textContent || '');
+    // innerText 保留段落/标题/列表之间的换行；textContent 会把整段黏成一行。
+    holder.style.cssText = 'position:fixed;left:-9999px;top:0;white-space:pre-wrap';
+    document.body.appendChild(holder);
+    const plain = holder.innerText || holder.textContent || '';
+    holder.remove();
+    e.clipboardData.setData('text/plain', plain.replace(/\n{3,}/g, '\n\n'));
     e.clipboardData.setData('text/html', holder.innerHTML);
     e.preventDefault();
   });

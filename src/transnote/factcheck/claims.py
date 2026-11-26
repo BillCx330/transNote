@@ -19,9 +19,9 @@ _ATTR_NEG = re.compile(
 )
 _ATTR_DIRECT = re.compile(
     r"(?:老师|讲者)(?:在)?[^。！？!?；;\n]{0,8}"
-    r"(?:说(?!明|服|法)|提到|指出|回答|写道|原话)"
+    r"(?:说(?!明|服|法)|强调|提醒|提到|指出|回答|写道|原话)"
 )
-_SOURCE_MARK = re.compile(r"(原文|原话|视频里|画面里|画面中|PPT|讲者|课上)")
+_SOURCE_MARK = re.compile(r"(原文|原话|视频里|画面里|画面中|PPT|课上)")
 _CORRECTION_START = re.compile(
     r"^(补充|纠正|更正|修正|作者注|更准确地说)\s*[：:，,]?"
 )

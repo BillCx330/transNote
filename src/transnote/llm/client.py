@@ -89,7 +89,7 @@ class LlmClient:
         *,
         timeout_s: float = 120,
         temperature: float = 0.3,
-        max_retries: int = 2,
+        max_retries: int = 3,
         reasoning_effort: str | None = None,
         session_id: str | None = None,
     ) -> None:
@@ -197,7 +197,9 @@ class LlmClient:
                     prompt_chars, max_tokens,
                     time.monotonic() - attempt_started, e,
                 )
-                wait = float(2 ** attempt)
+                # 网络抖动/超时/5xx：给足 2/6/15 秒退避，避免 185P 批量跑
+                # 因一次短时断网直接丢掉整组。
+                wait = float((2, 6, 15)[min(attempt, 2)])
                 response = getattr(e, "response", None)
                 if response is not None:
                     headers = getattr(response, "headers", None)
