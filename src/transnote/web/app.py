@@ -1586,11 +1586,14 @@ def delete_episode(course_id: str, idx: int, req: DeleteEpisodeReq) -> dict:
                     cfg.data_dir / "exports" / f"{folder}-p{int(idx):03d}.docx",
                     f"exports/{folder}-p{int(idx):03d}.docx",
                 ))
-                # 整课缓存已过期；删集后清掉，下次导出重新生成。
-                paths.append((
-                    cfg.data_dir / "exports" / f"{folder}.docx",
-                    f"exports/{folder}.docx",
-                ))
+                # 整课 docx 是全部单集派生出来的缓存，不属于被删的某一集；
+                # 直接失效即可，不能放进回收站（恢复时会和重新导出的整课冲突）。
+                try:
+                    (cfg.data_dir / "exports" / f"{folder}.docx").unlink(
+                        missing_ok=True
+                    )
+                except OSError:
+                    pass
             trash_id = _make_trash_entry(
                 cfg, db,
                 kind="episode", course_id=course_id, episode_idx=idx,
@@ -2275,20 +2278,21 @@ def export_docx(
     if not files:
         raise HTTPException(404, "这门课还没有生成笔记")
     # 改过标题的集可能残留多份同 idx 的 .md；整课导出也只保留最新一份。
-    by_idx: dict[str, Path] = {}
+    # 用 int 键排序：千集课程的 "1000" 不能排到 "200" 前面。
+    by_idx: dict[int, Path] = {}
     for f in files:
         prefix = f.name.split("-", 1)[0]
         if not prefix.isdigit():
             continue
-        if prefix not in by_idx or f.stat().st_mtime > by_idx[prefix].stat().st_mtime:
-            by_idx[prefix] = f
+        ep_idx = int(prefix)
+        if ep_idx not in by_idx or f.stat().st_mtime > by_idx[ep_idx].stat().st_mtime:
+            by_idx[ep_idx] = f
     files = [by_idx[key] for key in sorted(by_idx)]
     single = idx is not None
     if single:
         if idx <= 0:
             raise HTTPException(400, "分集编号不合法")
-        prefix = f"{idx:03d}-"
-        matches = [f for f in files if f.name.startswith(prefix)]
+        matches = [f for f in files if int(f.name.split("-", 1)[0]) == idx]
         if not matches:
             raise HTTPException(404, "这一集还没有生成笔记")
         # 同一集可能残留旧标题文件；只取最新一份，不能把两份合并。

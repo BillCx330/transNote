@@ -203,6 +203,9 @@ def test_course_delete_goes_to_trash_and_restores(tmp_path, monkeypatch):
 def test_episode_delete_goes_to_trash_and_restores(tmp_path, monkeypatch):
     cfg, _folder, ep_dir, note_dir = _setup(tmp_path)
     note_file = note_dir / note_basename(SimpleNamespace(idx=1, title="第一讲"))
+    whole = cfg.data_dir / "exports" / f"{_folder}.docx"
+    whole.parent.mkdir(parents=True, exist_ok=True)
+    whole.write_bytes(b"old-whole-course")
     client, _ = _client(monkeypatch, cfg)
     with client:
         r = client.request(
@@ -213,6 +216,8 @@ def test_episode_delete_goes_to_trash_and_restores(tmp_path, monkeypatch):
         trash_id = r.json()["trash_id"]
         assert not ep_dir.exists()
         assert not note_file.exists()
+        # 整课缓存只是失效，不能跟着单集进回收站。
+        assert not whole.exists()
         detail = client.get("/api/courses/BVtest").json()
         assert detail["episodes"] == []
         restored = client.post(f"/api/trash/{trash_id}/restore")
@@ -220,6 +225,7 @@ def test_episode_delete_goes_to_trash_and_restores(tmp_path, monkeypatch):
 
     assert ep_dir.exists()
     assert note_file.exists()
+    assert not whole.exists()
     db = Database(cfg.data_dir / "transnote.db")
     try:
         assert db.get_episode("BVtest", 1) is not None

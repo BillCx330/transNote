@@ -340,8 +340,10 @@ export default async function reader({ params, query }) {
       const tex = singleMath.querySelector('annotation[encoding="application/x-tex"]')?.textContent || '';
       if (tex) {
         const display = !!(singleMath.closest('.katex-display') || singleMath.querySelector('.katex-display'));
-        e.clipboardData.setData('text/plain', display ? `$$${tex}$$` : `$${tex}$`);
-        e.clipboardData.setData('text/html', display ? `$$${tex}$$` : `$${tex}$`);
+        const raw = display ? `$$${tex}$$` : `$${tex}$`;
+        e.clipboardData.setData('text/plain', raw);
+        // 富文本粘贴时 < 会被当成标签开头，必须转义后再写入 text/html。
+        e.clipboardData.setData('text/html', esc(raw));
         e.preventDefault();
         return;
       }

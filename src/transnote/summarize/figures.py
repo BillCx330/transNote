@@ -114,11 +114,15 @@ def inline_frame_images(
         return md, 0
 
     lines = md.splitlines()
-    headings = [
-        (i, _heading_text(line))
-        for i, line in enumerate(lines)
-        if line.startswith("## ") and _heading_text(line)
-    ]
+    headings: list[tuple[int, str]] = []
+    in_fence = False
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        # 代码块里的 `## 配置说明` 是注释，不是小节标题。
+        if not in_fence and line.startswith("## ") and _heading_text(line):
+            headings.append((i, _heading_text(line)))
     heading_lines = [i for i, _ in headings]
     section_heading: dict[int, int] = {}
     for pi, sec in enumerate(plan.sections):

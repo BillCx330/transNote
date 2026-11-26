@@ -711,7 +711,6 @@ def _write_by_plan_groups(
         num: int,
         total: int,
     ) -> bool:
-        nonlocal failures
         group_segs: list[Segment] = []
         seen: set[str] = set()
         for _pi, _sec, segs in group:
@@ -739,12 +738,10 @@ def _write_by_plan_groups(
                 e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID
             ):
                 raise
-            failures += 1
             if log:
                 log(f"  第 {num}/{total} 组撰写失败（{type(e).__name__}: {e}），稍后定向补写")
             return False
         if not part.strip():
-            failures += 1
             if log:
                 log(f"  第 {num}/{total} 组没有产出，稍后定向补写")
             return False
@@ -871,13 +868,11 @@ def _write_by_plan_groups(
                     used.update(str(x) for x in (cached.get("used") or []))
                     if frame_restore and cached.get("extra_frames"):
                         frame_restore(cached["extra_frames"])
-                    failures = max(0, failures - 1)
                     continue
                 before_frames = list(frame_snapshot() or []) if frame_snapshot else []
                 before_used = set(used)
                 ok = _write_one(group, j, total)
                 if ok and parts:
-                    failures = max(0, failures - 1)
                     extra_frames = []
                     if frame_snapshot:
                         before_images = {
@@ -894,6 +889,17 @@ def _write_by_plan_groups(
                         "extra_frames": extra_frames,
                     }
                     _save_group_cache(cache_path, group_cache)
+
+    # 补写阶段会把多个失败组合并/拆开，不能再按“成功一组减一次”计数。
+    # 直接看失败组里的小节是否已被最终标题覆盖，断点文件才能准确清理。
+    if failed:
+        failures = len({
+            (idx, _title_key(sec.title))
+            for idx, sec, _segs in failed
+            if not _title_is_covered(sec.title, written)
+        })
+    else:
+        failures = 0
 
     if not parts:
         return "", failures, used
@@ -1042,22 +1048,36 @@ def _replace_h2_section(draft: str, extra: str, title: str) -> str:
     if not extra_blocks:
         return draft
     key = _title_key(title)
-    existing_keys = {other_key for other_key, _body in blocks}
+    target_idx = next(
+        (
+            i for i, (other_key, _body) in enumerate(blocks)
+            if other_key == key or _title_is_covered(title, [other_key])
+        ),
+        None,
+    )
+    # 目标小节不存在时保持原稿，绝不能把补写稿硬插进来或写空。
+    if target_idx is None:
+        return draft
+    target_key = blocks[target_idx][0]
+    other_existing = {
+        other_key for i, (other_key, _body) in enumerate(blocks) if i != target_idx
+    }
     keep: list[str] = []
     for extra_key, body in extra_blocks:
-        # 不要把模型顺手多写的相邻小节重复插进正文。
-        if extra_key != key and any(
-            _title_is_covered(extra_key, [other_key]) for other_key in existing_keys
+        # 模型常沿用草稿里的漂移标题（“内存模型详解”），这份主块必须保留；
+        # 只过滤和“其他”已有小节重名的顺手多写块。
+        is_target = (
+            extra_key in {key, target_key}
+            or _title_is_covered(title, [extra_key])
+        )
+        if not is_target and any(
+            _title_is_covered(extra_key, [other_key]) for other_key in other_existing
         ):
             continue
         keep.append(body)
-    replacement = "\n\n".join(keep)
-    for i, (other_key, _body) in enumerate(blocks):
-        if other_key == key or _title_is_covered(title, [other_key]):
-            blocks[i] = (other_key, replacement)
-            break
-    else:
+    if not keep:
         return draft
+    blocks[target_idx] = (target_key, "\n\n".join(keep))
     pieces = [*prelude, *(body for _key, body in blocks)]
     return "\n\n".join(p.strip("\n") for p in pieces if p.strip()).strip() + "\n"
 

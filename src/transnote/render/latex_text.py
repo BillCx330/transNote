@@ -166,16 +166,20 @@ def _convert_commands(text: str) -> str:
         }:
             i = j
             continue
-        if name == "tag":
+        if name in {"tag", "tag*"}:
             _arg, j = _read_arg(text, j)
             i = j
             continue
-        if name in {"overset", "underset"}:
+        if name in {"overset", "underset", "stackrel"}:
             top, j = _read_arg(text, j)
             base, j = _read_arg(text, j)
             body = _convert_commands(base)
             mark = _convert_commands(top)
-            out.append(f"{body}^{mark}" if name == "overset" else f"{body}_{mark}")
+            marker = "underset" if name == "underset" else "overset"
+            out.append(
+                f"{body}_{{{mark}}}" if marker == "underset"
+                else f"{body}^{{{mark}}}"
+            )
             i = j
             continue
         if name in {"mathbb", "mathcal"}:

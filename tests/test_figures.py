@@ -53,6 +53,17 @@ def test_inlines_one_frame_per_planned_section() -> None:
     assert md.index("## 3. 例二") < md.index("f3.jpg")
 
 
+def test_heading_inside_code_fence_is_not_an_insertion_point() -> None:
+    md = (
+        "## 1. 定义\n\n这是定义段。\n\n"
+        "```bash\n## 3. 例二\n```\n"
+    )
+    frames = [{"at_ms": 25_000, "image": "ep/frames/f3.jpg", "text": "例二图"}]
+    out, count = inline_frame_images(md, frames, _plan(), _segs(), max_chars=100_000)
+    assert count == 0
+    assert "f3.jpg" not in out
+
+
 def test_existing_inline_image_is_not_duplicated() -> None:
     md = MD.replace(
         "这是例一段。", "这是例一段。\n\n![画面 00:15](frames/f2.jpg)"

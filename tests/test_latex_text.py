@@ -44,6 +44,12 @@ def test_common_math_wrappers_are_readable():
     assert "x" in latex_to_text(r"$\bm{x}$")
     assert "θ" in latex_to_text(r"$\boldsymbol{\theta}$")
     assert latex_to_text(r"$\tag{1}x$") == "x"
+    assert latex_to_text(r"$\tag*{1}x$") == "x"
+
+
+def test_overset_multi_char_mark_stays_grouped():
+    assert latex_to_text(r"$\overset{def}{=}$") == "=^(def)"
+    assert latex_to_text(r"$\underset{x\to 0}{\lim}$").replace(" ", "") == "lim_(x→0)"
 
 
 def test_currency_prices_are_not_treated_as_math():

@@ -306,6 +306,8 @@ def test_export_docx_with_idx_only_includes_that_episode(tmp_path, monkeypatch):
     base.mkdir(parents=True)
     (base / "001-第一讲.md").write_text("# 第一讲\n\n第一讲正文。\n", encoding="utf-8")
     (base / "002-第二讲.md").write_text("# 第二讲\n\n第二讲正文。\n", encoding="utf-8")
+    (base / "200-第二百讲.md").write_text("# 第二百讲\n\n第二百讲正文。\n", encoding="utf-8")
+    (base / "1000-第一千讲.md").write_text("# 第一千讲\n\n第一千讲正文。\n", encoding="utf-8")
     stale = base / "002-旧标题.md"
     stale.write_text("# 旧标题\n\n旧内容。\n", encoding="utf-8")
     os.utime(stale, (1, 1))
@@ -329,3 +331,5 @@ def test_export_docx_with_idx_only_includes_that_episode(tmp_path, monkeypatch):
         whole_text = "\n".join(p.text for p in Document(whole_out).paragraphs)
         assert "第二讲正文" in whole_text
         assert "旧内容" not in whole_text
+        # 千集课程必须按整数排序，1000 不能排在 200 前面。
+        assert whole_text.index("第二百讲正文") < whole_text.index("第一千讲正文")

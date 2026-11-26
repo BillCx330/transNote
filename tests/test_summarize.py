@@ -948,6 +948,84 @@ def test_thin_repair_rejects_shorter_replacement_and_keeps_images():
     assert "![画面 01:00](frames/a.jpg)" in out
 
 
+def test_replace_h2_section_keeps_drifted_target_and_filters_neighbours():
+    from transnote.summarize.author import _replace_h2_section
+
+    draft = (
+        "## 内存模型详解\n\n旧正文。\n\n"
+        "## 垃圾回收\n\n已有邻节正文。\n"
+    )
+    extra = (
+        "## 内存模型详解\n\n扩写后的内存模型正文。\n\n"
+        "## 垃圾回收\n\n不该重复插入。\n"
+    )
+    out = _replace_h2_section(draft, extra, "内存模型")
+    assert "扩写后的内存模型正文" in out
+    assert "旧正文" not in out
+    assert "已有邻节正文" in out
+    assert "不该重复插入" not in out
+    assert out.count("## 垃圾回收") == 1
+
+
+def test_replace_h2_section_never_writes_empty_on_missing_target():
+    from transnote.summarize.author import _replace_h2_section
+
+    draft = "## 甲\n\n甲正文。\n"
+    out = _replace_h2_section(draft, "## 乙\n\n乙正文。\n", "不存在的节")
+    assert out == draft
+
+
+def test_retry_groups_success_clears_all_failed_sections(tmp_path):
+    from transnote.summarize.author import _write_by_plan_groups
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    class FlakyClient(FakeClient):
+        def __init__(self):
+            super().__init__()
+            self.group_calls = 0
+
+        def chat_markdown(self, system: str, user: str, *, max_tokens: int = 4000) -> str:
+            if "本组规划小节" in user:
+                self.group_calls += 1
+                if self.group_calls == 1:
+                    return "## 甲\n\n甲正常内容。\n"
+                if self.group_calls <= 3:
+                    raise RuntimeError("upstream timeout")
+                return "## 乙\n\n乙补写内容。\n\n## 丙\n\n丙补写内容。\n"
+            return super().chat_markdown(system, user, max_tokens=max_tokens)
+
+    segs = [
+        Segment(id=f"f{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
+                text=f"第{i}段内容", source="asr")
+        for i in range(3)
+    ]
+    plan = NotePlan(
+        sections=[
+            PlanSection(title="甲", from_line=1, to_line=1),
+            PlanSection(title="乙", from_line=2, to_line=2),
+            PlanSection(title="丙", from_line=3, to_line=3),
+        ]
+    )
+    groups = [
+        [(0, plan.sections[0], [segs[0]])],
+        [(1, plan.sections[1], [segs[1]])],
+        [(2, plan.sections[2], [segs[2]])],
+    ]
+    client = FlakyClient()
+    out, failures, _used = _write_by_plan_groups(
+        client, "c", "e", plan, groups, segs,
+        visual="", glossary="", grab=None, grab_many=None,
+        inline_frames=False, write_tools=False, emoji_rule="",
+        group_limit=15000, partial_dir=tmp_path, partial_salt="v1",
+        on_progress=None, log=None,
+    )
+    # 两个失败组在补写阶段合并成一组；成功后 part_failures 必须归零。
+    assert client.group_calls == 4
+    assert failures == 0
+    assert "甲正常内容" in out
+    assert "乙补写内容" in out and "丙补写内容" in out
+
+
 def test_non_monotonic_outline_interpolation_never_reverses():
     from transnote.summarize.author import _section_time_ranges
     from transnote.summarize.schema import NotePlan, PlanSection
