@@ -617,7 +617,8 @@ def write_section_group(
 def _group_cache_signature(group: list[tuple[int, PlanSection, list[Segment]]]) -> str:
     items = [
         [
-            idx, sec.title, sec.from_line, sec.to_line,
+            idx, sec.title, sec.role or "", sec.hint or "",
+            sec.from_line, sec.to_line,
             segs[0].id if segs else "", segs[-1].id if segs else "", len(segs),
             hashlib.sha1(
                 "".join(s.text for s in segs).encode("utf-8")
@@ -677,9 +678,11 @@ def _write_by_plan_groups(
     inline_frames: bool,
     write_tools: bool,
     emoji_rule: str,
-    group_limit: int = 15000,
+    group_limit: int = 10000,
     partial_dir: Path | None = None,
     partial_salt: str = "",
+    frame_snapshot=None,
+    frame_restore=None,
     on_progress,
     log,
 ) -> tuple[str, int, set[str]]:
@@ -758,6 +761,8 @@ def _write_by_plan_groups(
             parts.append(part)
             written.extend(_headings(part))
             used.update(str(x) for x in (cached.get("used") or []))
+            if frame_restore and cached.get("extra_frames"):
+                frame_restore(cached["extra_frames"])
             if log:
                 log(f"  第 {i}/{len(groups)} 组复用上次完成稿")
             continue
@@ -770,10 +775,17 @@ def _write_by_plan_groups(
             log(f"  第 {i}/{len(groups)} 组开始：源文 {source_chars} 字")
         ok = _write_one(group, i, len(groups))
         if ok and parts:
+            extra_frames = []
+            if frame_snapshot:
+                try:
+                    extra_frames = list(frame_snapshot() or [])
+                except Exception:
+                    extra_frames = []
             group_cache["groups"][str(i)] = {
                 "key": group_key,
                 "part": parts[-1],
                 "used": sorted(used - before_used),
+                "extra_frames": extra_frames,
             }
             _save_group_cache(cache_path, group_cache)
             if log:
@@ -1062,16 +1074,21 @@ def _repair_thin_sections(
             continue
         if not part.strip() or "## " not in part:
             continue
-        # 不退化护栏：新稿必须明显更长，且不能丢掉原有截图引用。
+        # 不退化护栏：先比较纯正文增幅（不计图片行），再补回丢失的截图引用。
+        pure_part = image_ref.sub("", part)
+        pure_body = image_ref.sub("", body)
+        if len(pure_part) < len(pure_body) * 1.15:
+            if log:
+                log(
+                    f"  深度补写正文没有变长"
+                    f"（{len(pure_body)}→{len(pure_part)} 字），保留原稿"
+                )
+            continue
         missing_images = [
             ref for ref in image_ref.findall(body) if ref not in part
         ]
         if missing_images:
             part = part.rstrip() + "\n\n" + "\n".join(missing_images)
-        if len(part) < len(body) * 1.15:
-            if log:
-                log(f"  深度补写稿没有变长（{len(body)}→{len(part)} 字），保留原稿")
-            continue
         updated = _replace_h2_section(draft, part, sec.title)
         if updated != draft:
             draft = updated
@@ -1299,6 +1316,8 @@ def author_note(
     plan: NotePlan | None = None,
     partial_dir: Path | None = None,
     partial_salt: str = "",
+    frame_snapshot=None,
+    frame_restore=None,
     log=None,
     on_progress=None,
 ) -> NoteSummary:
@@ -1356,7 +1375,7 @@ def author_note(
                 client, course, episode, plan_segments, profile_hint=course_profile,
                 glossary=glossary, course_map=course_map,
             )
-        group_limit = min(15000, max(6000, max_chars // 2))
+        group_limit = min(10000, max(6000, max_chars // 2))
         plan_groups = _group_plan_sections(plan, plan_segments, usable, group_limit)
         draft = ""
         if plan_groups and len(plan.sections) >= 2:
@@ -1368,6 +1387,7 @@ def author_note(
                 inline_frames=inline_frames, write_tools=write_tools,
                 emoji_rule=emoji_rule, group_limit=group_limit,
                 partial_dir=partial_dir, partial_salt=partial_salt,
+                frame_snapshot=frame_snapshot, frame_restore=frame_restore,
                 on_progress=on_progress, log=log,
             )
             part_failures += group_failures

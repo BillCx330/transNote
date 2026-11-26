@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import mimetypes
 import random
 import re
@@ -20,6 +21,8 @@ import httpx
 
 from .. import __version__
 from ..errors import ErrorCode, FatalError, TransNoteError
+
+logger = logging.getLogger(__name__)
 
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 # 实测服务端接受 64k；设 32k 留余量。max_tokens 只是上限，不写那么多就不花那份钱，
@@ -145,7 +148,12 @@ class LlmClient:
             "x-opencode-session": self.session_id,
         }
         last: Exception | None = None
+        prompt_chars = len(
+            json.dumps(payload.get("messages") or [], ensure_ascii=False)
+        )
+        max_tokens = payload.get("max_tokens")
         for attempt in range(self.max_retries + 1):
+            attempt_started = time.monotonic()
             # read timeout 会被服务端慢速分块/心跳重置；这里再加一道总时长看门狗。
             timer = threading.Timer(max(0.1, float(self.timeout_s)), self._abort_request)
             timer.daemon = True
@@ -175,8 +183,20 @@ class LlmClient:
             except (httpx.HTTPError, RuntimeError) as e:
                 last = e
                 if attempt >= self.max_retries:
+                    logger.warning(
+                        "LLM 请求最终失败（%s/%s, prompt=%s字, max_tokens=%s, %.1fs）：%s",
+                        attempt + 1, self.max_retries + 1,
+                        prompt_chars, max_tokens,
+                        time.monotonic() - attempt_started, e,
+                    )
                     break
                 self.usage.retries += 1
+                logger.warning(
+                    "LLM 请求失败/超时（attempt %s/%s, prompt=%s字, max_tokens=%s, %.1fs），准备重试：%s",
+                    attempt + 1, self.max_retries + 1,
+                    prompt_chars, max_tokens,
+                    time.monotonic() - attempt_started, e,
+                )
                 wait = float(2 ** attempt)
                 response = getattr(e, "response", None)
                 if response is not None:

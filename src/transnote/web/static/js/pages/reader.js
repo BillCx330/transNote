@@ -144,6 +144,13 @@ function stripHeadingEmoji(root) {
   });
 }
 
+const TEX_GREEK = {
+  alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', theta: 'θ',
+  lambda: 'λ', mu: 'μ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ',
+  phi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω', Gamma: 'Γ', Delta: 'Δ',
+  Theta: 'Θ', Lambda: 'Λ', Sigma: 'Σ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
+};
+
 function simplifyTex(tex) {
   let t = String(tex || '');
   const rules = [
@@ -152,7 +159,12 @@ function simplifyTex(tex) {
     [/\\sum/g, '∑'], [/\\prod/g, '∏'], [/\\int/g, '∫'],
     [/\\le(q)?/g, '≤'], [/\\ge(q)?/g, '≥'], [/\\ne(q)?/g, '≠'],
     [/\\times/g, '×'], [/\\cdot/g, '·'], [/\\in/g, '∈'],
-    [/\\[a-zA-Z]+\*?/g, ''],
+    [/\\to|\\rightarrow/g, '→'], [/\\leftarrow/g, '←'],
+    [/\\(alpha|beta|gamma|delta|epsilon|theta|lambda|mu|pi|rho|sigma|tau|phi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Sigma|Phi|Psi|Omega)\b/g,
+      (_, name) => TEX_GREEK[name] || name],
+    [/\\(text|mathrm|mathbf|left|right|displaystyle|textstyle|limits|nolimits)\b/g, ''],
+    // 未知命令保留命令名（\sin→sin、\lim→lim），不要整段删空。
+    [/\\([a-zA-Z]+)\*?/g, '$1'],
     [/[{}]/g, ''],
     [/\s+/g, ' '],
   ];
@@ -317,6 +329,23 @@ export default async function reader({ params, query }) {
     tocHost.innerHTML = toc.map((t) => `<a class="toc-link ${t.level === 3 ? 'l3' : ''}" href="#${t.id}" data-toc="${t.id}">${esc(t.text)}</a>`).join('')
       || '<div class="mini">没有小节</div>';
   }
+  paper.addEventListener('copy', (e) => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount || !e.clipboardData) return;
+    const holder = document.createElement('div');
+    holder.appendChild(sel.getRangeAt(0).cloneContents());
+    const maths = [...holder.querySelectorAll('.katex')];
+    if (!maths.length) return;
+    maths.forEach((k) => {
+      const tex = k.querySelector('annotation[encoding="application/x-tex"]')?.textContent || '';
+      if (!tex) return;
+      const display = !!k.closest('.katex-display');
+      k.replaceWith(document.createTextNode(display ? `\n$$${tex}$$\n` : `$${tex}$`));
+    });
+    e.clipboardData.setData('text/plain', holder.textContent || '');
+    e.clipboardData.setData('text/html', holder.innerHTML);
+    e.preventDefault();
+  });
   paper.querySelectorAll('img').forEach((img) => {
     const src = img.getAttribute('src') || '';
     if (src.startsWith('frames/')) {

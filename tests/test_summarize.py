@@ -752,6 +752,44 @@ def test_group_writer_resumes_completed_groups(tmp_path):
     assert used2 == set()
 
 
+def test_group_cache_restores_extra_frames(tmp_path):
+    from transnote.summarize.author import _write_by_plan_groups
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    class OneClient(FakeClient):
+        def chat_markdown(self, system: str, user: str, *, max_tokens: int = 4000) -> str:
+            if "本组规划小节" in user:
+                return "## 甲\n\n![画面 01:00](frames/a.jpg)\n"
+            return super().chat_markdown(system, user, max_tokens=max_tokens)
+
+    frames = []
+    snapshot = lambda: [{"image": "frames/a.jpg", "text": "图", "origin": "summary"}]
+    restore = lambda items: frames.extend(items)
+    seg = Segment(id="a", start_ms=0, end_ms=1000, text="甲", source="asr")
+    plan = NotePlan(sections=[PlanSection(title="甲", from_line=1, to_line=1)])
+    groups = [[(0, plan.sections[0], [seg])]]
+    common = dict(
+        visual="", glossary="", grab=None, grab_many=None,
+        inline_frames=False, write_tools=False, emoji_rule="",
+        group_limit=10000, partial_dir=tmp_path, partial_salt="v1",
+        frame_snapshot=snapshot, frame_restore=restore,
+        on_progress=None, log=None,
+    )
+    _write_by_plan_groups(OneClient(), "c", "e", plan, groups, [seg], **common)
+
+    class NoCall(FakeClient):
+        def chat_markdown(self, *a, **kw) -> str:
+            raise AssertionError("应命中组缓存")
+
+    frames.clear()
+    out, failures, _used = _write_by_plan_groups(
+        NoCall(), "c", "e", plan, groups, [seg], **common
+    )
+    assert failures == 0
+    assert "frames/a.jpg" in out
+    assert frames and frames[0]["image"] == "frames/a.jpg"
+
+
 def test_group_writer_retries_sections_skipped_by_a_group():
     from transnote.summarize.author import _write_by_plan_groups
     from transnote.summarize.schema import NotePlan, PlanSection

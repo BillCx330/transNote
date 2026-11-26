@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import threading
@@ -770,6 +771,29 @@ def stage_summarize(ctx: Ctx) -> None:
     if ctx.cfg.frames.enabled and ctx.cfg.frames.mode == "agent":
         grabber = FrameGrabber(ctx, existing=prev_frames, origin="summary")
         grab = grabber.capture
+
+    def _snapshot_summary_frames():
+        if grabber is None:
+            return []
+        return [
+            dict(f) for f in grabber.frames
+            if str(f.get("origin") or "frames") == "summary"
+        ]
+
+    def _restore_summary_frames(frames):
+        if grabber is None:
+            return
+        seen = {str(f.get("image") or "") for f in grabber.frames}
+        for frame in frames or []:
+            image = str(frame.get("image") or "")
+            if not image or image in seen:
+                continue
+            grabber.frames.append(dict(frame))
+            seen.add(image)
+
+    glossary_text = ctx.cfg.asr.initial_prompt or ""
+    visual_salt = hashlib.sha1(visual.encode("utf-8")).hexdigest()[:12]
+    glossary_salt = hashlib.sha1(glossary_text.encode("utf-8")).hexdigest()[:12]
     try:
         summary = summarize(
             ctx.cfg,
@@ -792,8 +816,12 @@ def stage_summarize(ctx: Ctx) -> None:
             partial_dir=ctx.store.episode_dir(ctx.course.id, ep.idx, create=True),
             partial_salt=(
                 f"{ctx.cfg.llm.prompt_version}|{ctx.cfg.llm.model}|"
-                f"{ctx.cfg.llm.write_tools}|{ctx.cfg.render.emoji_headings}"
+                f"{ctx.cfg.llm.write_tools}|{ctx.cfg.render.emoji_headings}|"
+                f"{ctx.cfg.render.inline_frames}|{ctx.cfg.llm.reasoning_effort}|"
+                f"{glossary_salt}|{visual_salt}"
             ),
+            frame_snapshot=_snapshot_summary_frames,
+            frame_restore=_restore_summary_frames,
         )
     finally:
         if grabber is not None:
@@ -857,13 +885,15 @@ def stage_summarize(ctx: Ctx) -> None:
             ctx.log(f"  正文内联 {inlined} 张截图")
 
     ctx.store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["summarize"], summary.to_dict())
-    # 只有整集成功后清组级断点；中途失败/被杀时保留，下一次可从已完成组续跑。
-    try:
-        (ctx.store.episode_dir(ctx.course.id, ep.idx) / "summary.groups.json").unlink(
-            missing_ok=True
-        )
-    except OSError:
-        pass
+    # 只有真正由 LLM 完整生成、且没有失败组时才清组级断点。
+    # 降级成抽取式或部分组失败时保留，下一次仍可接着写。
+    if summary.mode == "llm" and not summary.usage.get("part_failures"):
+        try:
+            (ctx.store.episode_dir(ctx.course.id, ep.idx) / "summary.groups.json").unlink(
+                missing_ok=True
+            )
+        except OSError:
+            pass
 
 
 def _refresh_artifact(ctx: Ctx, stage: str) -> None:

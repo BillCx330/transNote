@@ -71,6 +71,8 @@ def summarize(
     plan: NotePlan | None = None,
     partial_dir: Path | None = None,
     partial_salt: str = "",
+    frame_snapshot=None,
+    frame_restore=None,
 ) -> NoteSummary:
     """`visual` 是从视频截图提取的文字（有的话）。写正文时会用它纠正听错的产品名/公式。"""
     profile_label = {
@@ -130,6 +132,8 @@ def summarize(
             plan=plan,
             partial_dir=partial_dir,
             partial_salt=partial_salt,
+            frame_snapshot=frame_snapshot,
+            frame_restore=frame_restore,
             log=log,
             on_progress=on_progress,
         )

@@ -2310,7 +2310,12 @@ def export_docx(
             os.close(rfd)
             resp_path = Path(resp_name)
             shutil.copyfile(tmp, resp_path)
-            os.replace(tmp, out)
+            try:
+                os.replace(tmp, out)
+            except PermissionError:
+                # Windows 上用户正用 Word 打开 out：保留旧缓存副本，
+                # 本次下载仍使用已经复制好的 resp_path。
+                pass
         except RuntimeError as e:
             if resp_path is not None:
                 resp_path.unlink(missing_ok=True)
