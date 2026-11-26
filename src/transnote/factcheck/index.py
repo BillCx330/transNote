@@ -10,6 +10,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from ..util.timefmt import ts_prefix_ms
 from .models import SourceHit, SourceSpan
 
 # 保留字母、数字、汉字和常见代码符号；标点/空白归一化掉。
@@ -46,7 +47,7 @@ def _visual_chunks(text: str) -> list[str]:
     chunks: list[str] = []
     cur: list[str] = []
     for line in (text or "").splitlines():
-        if re.match(r"^\s*\[\d{1,2}:\d{2}(?::\d{2})?\]", line):
+        if ts_prefix_ms(line) is not None:
             if cur:
                 chunks.append("\n".join(cur).strip())
                 cur = []

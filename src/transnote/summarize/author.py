@@ -29,6 +29,7 @@ from ..errors import AUTH_ERRORS, ErrorCode, TransNoteError
 from ..factcheck import audit_note
 from ..llm.agent import Tool, ToolsUnsupported, run_agent
 from ..llm.client import _unwrap_outer_fence
+from ..util.timefmt import ts_prefix_ms
 from .long_writer import (
     _group_plan_sections,
     _plan_section_segments,
@@ -334,11 +335,11 @@ def _visual_slice(visual: str, start_ms: int, end_ms: int) -> str:
     cur: list[str] = []
     cur_ms: int | None = None
     for line in text.splitlines():
-        m = re.match(r"^\[(\d{1,2}):(\d{2})\]", line)
-        if m:
+        at_ms = ts_prefix_ms(line)
+        if at_ms is not None:
             if cur and cur_ms is not None:
                 blocks.append((cur_ms, cur))
-            cur_ms = int(m.group(1)) * 60_000 + int(m.group(2)) * 1000
+            cur_ms = at_ms
             cur = [line]
         elif cur:
             cur.append(line)

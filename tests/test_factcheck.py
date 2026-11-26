@@ -310,6 +310,23 @@ def test_numeric_local_support_uses_token_boundaries():
     assert not _local_supported(claim, idx)
 
 
+def test_visual_index_splits_long_video_timestamps():
+    from transnote.factcheck.index import _visual_chunks
+
+    chunks = _visual_chunks(
+        "[100:00] 第一帧\n[100:01] 第二帧\n[3:01:54] 第三帧\n"
+    )
+    assert len(chunks) == 3
+    assert chunks[0].startswith("[100:00]")
+
+    idx = SourceIndex.from_texts(
+        [],
+        visual_text="[100:00] 长课第一帧\n[100:01] 长课第二帧",
+    )
+    assert idx.has_text("长课第一帧")
+    assert idx.has_text("长课第二帧")
+
+
 def test_visual_index_keeps_multiline_frame_together():
     idx = SourceIndex.from_texts(
         [],

@@ -131,6 +131,19 @@ def _group_plan_sections(
             ),
         )
         sections[best][2].append(seg)
+    # 空档/尾部回填后，单个知识点可能重新超过 limit；再拆一次，
+    # 否则一个大空档就能把单组源文撑破 10k，长课仍会卡在首组。
+    expanded: list[tuple[int, PlanSection, list[Segment]]] = []
+    for idx, sec, segs in sections:
+        if not segs:
+            continue
+        segs.sort(key=lambda s: s.start_ms)
+        if sum(len(s.text) for s in segs) > limit:
+            for chunk in _split_by_chars(segs, limit):
+                expanded.append((idx, sec, chunk))
+        else:
+            expanded.append((idx, sec, segs))
+    sections = expanded
     groups: list[list[tuple[int, PlanSection, list[Segment]]]] = []
     cur: list[tuple[int, PlanSection, list[Segment]]] = []
     size = 0

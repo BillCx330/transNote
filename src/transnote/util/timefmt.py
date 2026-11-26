@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import re
+
+_TS_PREFIX = re.compile(r"^\s*\[((?:\d{1,3}:)?\d{1,3}:\d{2})\]")
+
 
 def ms_to_ts(ms: int, *, always_hours: bool = False) -> str:
     """毫秒 → mm:ss 或 h:mm:ss。
@@ -31,6 +35,21 @@ def ts_to_ms(ts: str) -> int:
     minutes = int(parts[-2]) if len(parts) >= 2 else 0
     hours = int(parts[-3]) if len(parts) == 3 else 0
     return int(round((hours * 3600 + minutes * 60 + seconds) * 1000))
+
+
+def ts_prefix_ms(line: str) -> int | None:
+    """解析行首 `[MM:SS]` / `[MMM:SS]` / `[H:MM:SS]`，返回毫秒。
+
+    长课超过 1 小时后 `ms_to_ts` 会输出 `3:01:54`，而取帧工具可能输出
+    `181:54`（分钟不封顶）；两套格式都要能切块。
+    """
+    match = _TS_PREFIX.match(str(line or ""))
+    if not match:
+        return None
+    try:
+        return ts_to_ms(match.group(1))
+    except ValueError:
+        return None
 
 
 def human_duration(ms: int) -> str:

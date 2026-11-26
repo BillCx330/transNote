@@ -1026,6 +1026,51 @@ def test_retry_groups_success_clears_all_failed_sections(tmp_path):
     assert "乙补写内容" in out and "丙补写内容" in out
 
 
+def test_visual_slice_handles_long_video_timestamps():
+    from transnote.summarize.author import _visual_slice
+    from transnote.util.timefmt import ts_prefix_ms
+
+    assert ts_prefix_ms("[01:02] x") == 62_000
+    assert ts_prefix_ms("[100:00] x") == 6_000_000
+    assert ts_prefix_ms("[181:54] x") == 10_914_000
+    assert ts_prefix_ms("[3:01:54] x") == 10_914_000
+    assert ts_prefix_ms("没有时间戳") is None
+
+    visual = (
+        "[59:59] 快到一小时\n"
+        "[1:00:05] 一小时后\n"
+        "[100:00] 一百分钟\n"
+        "[3:01:54] 三小时末\n"
+    )
+    target = ts_prefix_ms("[3:01:54] x")
+    assert target is not None
+    out = _visual_slice(visual, target, target + 60_000)
+    assert "三小时末" in out
+    assert "一百分钟" not in out
+    assert "一小时后" not in out
+
+
+def test_group_plan_sections_resplits_after_gap_fill():
+    from transnote.summarize.long_writer import _group_plan_sections
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    covered = Segment(id="s0", start_ms=0, end_ms=1_000, text="a" * 50, source="asr")
+    gap = [
+        Segment(
+            id=f"g{i}", start_ms=10_000 + i * 1_000,
+            end_ms=10_500 + i * 1_000, text="b" * 50, source="asr",
+        )
+        for i in range(5)
+    ]
+    segs = [covered, *gap]
+    plan = NotePlan(sections=[PlanSection(title="甲", from_line=1, to_line=1)])
+    groups = _group_plan_sections(plan, segs, segs, 100)
+    assert groups
+    for group in groups:
+        for _idx, _sec, seg_list in group:
+            assert sum(len(s.text) for s in seg_list) <= 100
+
+
 def test_non_monotonic_outline_interpolation_never_reverses():
     from transnote.summarize.author import _section_time_ranges
     from transnote.summarize.schema import NotePlan, PlanSection
