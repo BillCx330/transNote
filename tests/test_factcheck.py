@@ -255,6 +255,23 @@ def test_explicit_correction_with_source_attribution_is_checked():
     assert claims and claims[0].relation == "source_attribution"
 
 
+def test_generic_teacher_framing_is_not_blocked_as_attribution():
+    assert _claims_from_note("老师先花时间讲了逻辑的来龙去脉。") == []
+    assert _claims_from_note("老师用围棋 AI 说明这套东西的威力。") == []
+
+
+def test_source_marker_still_blocks_attribution():
+    claims = _claims_from_note("原文提到语课堂平台。")
+    assert claims and claims[0].relation == "source_attribution"
+
+
+def test_math_correction_is_not_extracted_as_attribution():
+    claims = _claims_from_note(
+        "“说离散数学老师不好是不正确的”可写成 $\\neg\\neg p$，等价于 $p$。"
+    )
+    assert claims == []
+
+
 def test_numeric_local_support_uses_token_boundaries():
     from transnote.factcheck.verify import _local_supported
 

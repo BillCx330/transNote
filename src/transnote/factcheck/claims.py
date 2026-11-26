@@ -17,6 +17,11 @@ _ATTR = re.compile(
 _ATTR_NEG = re.compile(
     r"(老师|原文|视频里|画面里|讲者)[^。！？!?；;\n]{0,8}(没有|没|未|并没有|不曾)"
 )
+_ATTR_DIRECT = re.compile(
+    r"(?:老师|讲者)(?:在)?[^。！？!?；;\n]{0,8}"
+    r"(?:说(?!明|服|法)|提到|指出|回答|写道|原话)"
+)
+_SOURCE_MARK = re.compile(r"(原文|原话|视频里|画面里|画面中|PPT|讲者|课上)")
 _CORRECTION_START = re.compile(
     r"^(补充|纠正|更正|修正|作者注|更准确地说)\s*[：:，,]?"
 )
@@ -94,9 +99,19 @@ def _claims_from_note(note: str) -> list[Claim]:
             hotkey = bool(_HOTKEY.search(base))
             if not (attr or correction or author or specific or hotkey):
                 continue
-            # 只要声称“老师说/原文写了/视频里”，归属核查优先于作者纠错；
-            # 否则一句“补充：老师在课上说过 X”会被当成作者补充直接放行。
-            if attr:
+            # 只有“老师/讲者直接说/提到”或“原文/画面/PPT/课上”这类
+            # 明确来源，才做归属阻塞；老师先讲背景、老师用例子说明这类
+            # 过渡性叙述算作者整理，不能因为原文没有逐字对应就报错。
+            strong_attr = bool(
+                attr
+                and (
+                    _ATTR_DIRECT.search(base)
+                    or _SOURCE_MARK.search(base)
+                    or specific
+                    or hotkey
+                )
+            )
+            if strong_attr:
                 relation, kind, scope = "source_attribution", "attribution", "video"
             elif correction:
                 relation, kind, scope = "author_correction", "fact", "general"
