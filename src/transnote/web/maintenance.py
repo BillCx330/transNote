@@ -162,6 +162,12 @@ def scan_orphans(cfg: Config, db: Database) -> list[dict]:
     if cfg.render.export_dir and Path(cfg.render.export_dir).is_dir():
         notes_root = Path(cfg.render.export_dir)
         for note_dir in sorted(p for p in notes_root.iterdir() if p.is_dir()):
+            # 导出目录可能同时是用户的 Obsidian Vault：隐藏目录（.obsidian/.git）
+            # 和没有 transNote 编号笔记的目录都不是我们的，不能当孤儿删。
+            if note_dir.name.startswith("."):
+                continue
+            if not any(note_dir.glob("[0-9][0-9][0-9]*-*.md")):
+                continue
             if note_dir.name not in known_folders:
                 out.append({"kind": "notes", "course_id": "", "path": str(note_dir), "bytes": path_size(note_dir)})
     exports = cfg.data_dir / "exports"

@@ -200,6 +200,38 @@ def test_course_delete_goes_to_trash_and_restores(tmp_path, monkeypatch):
         db.close()
 
 
+def test_notes_only_delete_also_removes_data_note(tmp_path, monkeypatch):
+    cfg, _folder, ep_dir, _note_dir = _setup(tmp_path)
+    client, _ = _client(monkeypatch, cfg)
+    with client:
+        r = client.request(
+            "DELETE", "/api/courses/BVtest/episodes/1",
+            json={"records": False, "data": False, "notes": True},
+        )
+        assert r.status_code == 200, r.text
+        # 阅读页读取的是 data 里的 note.md，不能只删 notes/ 副本。
+        assert not (ep_dir / "note.md").exists()
+        assert (ep_dir / "segments.jsonl").exists()
+        restored = client.post(f"/api/trash/{r.json()['trash_id']}/restore")
+        assert restored.status_code == 200, restored.text
+    assert (ep_dir / "note.md").exists()
+
+
+def test_orphan_scan_ignores_hidden_and_personal_dirs(tmp_path, monkeypatch):
+    cfg, *_ = _setup(tmp_path)
+    root = cfg.render.export_dir
+    (root / ".obsidian").mkdir()
+    personal = root / "MyVault"
+    personal.mkdir()
+    (personal / "todo.md").write_text("个人笔记，不是 transNote 导出", encoding="utf-8")
+
+    client, _ = _client(monkeypatch, cfg)
+    with client:
+        usage = client.get("/api/data/usage").json()
+        paths = {x["path"] for x in usage["orphans"]["items"]}
+        assert not any(".obsidian" in p or "MyVault" in p for p in paths)
+
+
 def test_episode_delete_goes_to_trash_and_restores(tmp_path, monkeypatch):
     cfg, _folder, ep_dir, note_dir = _setup(tmp_path)
     note_file = note_dir / note_basename(SimpleNamespace(idx=1, title="第一讲"))

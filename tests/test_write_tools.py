@@ -93,6 +93,23 @@ def test_writer_can_batch_grab_frames():
     assert "画面@45000" in client.seen[1][-1]["content"]
 
 
+def test_writer_tools_accept_timestamp_strings():
+    seen: list[int] = []
+
+    def grab(at, reason="", include_image=False):
+        seen.append(at)
+        return "画面文字"
+
+    tools = WriteTools(grab=grab, grab_many=lambda items, include_image=False: [
+        "一", "二",
+    ])
+    assert tools._grab_handler(ts="1:15", reason="公式") == "画面文字"
+    assert tools._grab_many_handler([
+        {"ts": "0:10", "reason": "a"}, {"ts": "2:00", "reason": "b"},
+    ])
+    assert seen == [75_000]
+
+
 def test_writer_can_embed_a_grabbed_frame_inline():
     grabbed: list[tuple[int, str, bool]] = []
 
@@ -158,8 +175,8 @@ def test_writer_without_tools_is_one_call():
     assert not client.seen       # 没走工具通道
 
 
-def test_writer_falls_back_when_agent_returns_nothing():
-    """工具用满预算但没给正文：不能把空字符串当笔记。"""
+def test_writer_forces_final_answer_when_tools_hit_limit():
+    """工具用满预算但没给正文：最后一轮撤掉工具，只要求正文。"""
     replies = [
         {"content": "", "tool_calls": [_call("read_transcript", {}, "c1")]},
         {"content": "", "tool_calls": [_call("read_transcript", {"to_ms": 1}, "c2")]},
@@ -169,4 +186,5 @@ def test_writer_falls_back_when_agent_returns_nothing():
     client = AgentFake(replies, md="## 1. 兜底正文")
     md = write_note(client, "c", "e", PLAN, _segs(), tools=WriteTools(segments=_segs(), max_steps=4))
     assert md == "## 1. 兜底正文"
-    assert client.md_calls == 1
+    assert client.md_calls == 0
+    assert len(client.seen) == 5

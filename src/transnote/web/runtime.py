@@ -71,6 +71,7 @@ class RunState:
     run_total: int = 0
     run_index: int = 0
     run_done: int = 0
+    run_succeeded: int = 0
     run_failed: int = 0
     ep_times: list[float] = field(default_factory=list)  # 已完成单集的墙钟耗时
     run_cfg: Config | None = None        # 本次任务生效的配置（含高级选项覆盖）
@@ -105,6 +106,7 @@ class RunState:
         self.run_total = 0
         self.run_index = 0
         self.run_done = 0
+        self.run_succeeded = 0
         self.run_failed = 0
         self.ep_times = []
         self.profile_asr_model = None
@@ -210,6 +212,7 @@ class TaskRuntime:
                 s.run_total = int(payload.get("total") or 0)
                 s.run_index = 0
                 s.run_done = 0
+                s.run_succeeded = 0
                 s.run_failed = 0
                 s.ep_times = []
                 s.profile_asr_model = None
@@ -275,8 +278,11 @@ class TaskRuntime:
                 s.tracker = None
                 if status in {"done", "failed"}:
                     s.run_done += 1
-                    if elapsed > 0:
-                        s.ep_times.append(elapsed)
+                    if status == "done":
+                        s.run_succeeded += 1
+                        # 失败集常是秒级失败，混进耗时会把 ETA 严重拉低。
+                        if elapsed > 0:
+                            s.ep_times.append(elapsed)
                 if status == "failed":
                     s.run_failed += 1
                 if payload.get("error"):
@@ -448,6 +454,7 @@ class TaskRuntime:
             total = int(s.run_total or 0)
             index = int(s.run_index or 0)
             done = int(s.run_done or 0)
+            succeeded = int(s.run_succeeded or 0)
             failed = int(s.run_failed or 0)
             ep_pct = float(snap.get("episode_percent") or 0.0)
 
@@ -481,6 +488,7 @@ class TaskRuntime:
                 "remaining_s": snap.get("remaining_s") or 0,
                 "course_percent": round(course_pct, 1),
                 "episodes_done": done,
+                "episodes_succeeded": succeeded,
                 "episodes_failed": failed,
                 "episodes_total": total,
                 "remaining_episodes": remaining_eps,

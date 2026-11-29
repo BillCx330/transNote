@@ -95,7 +95,7 @@ def run_agent(
     max_steps: int = 6,
     max_tool_calls: int = 8,
     max_tokens: int = 2500,
-    deadline_s: float = 240.0,
+    deadline_s: float = 360.0,
     log: Callable[[str], None] | None = None,
 ) -> AgentResult:
     """跑一轮工具循环，返回模型的最终文本。
@@ -175,10 +175,22 @@ def run_agent(
                 {
                     "role": "tool",
                     "tool_call_id": call.get("id") or f"call_{round_no}_{i}",
-                    "content": result[:6000],
+                    "content": result[:16000],
                 }
             )
 
+    # 步数/时间到顶但模型还没给正文：再要一次纯文本收尾，别白费已抓到的画面。
+    if not last_text:
+        try:
+            reply = client.chat_tools(
+                messages
+                + [{"role": "user", "content": "请直接用最终正文回答，不要再调用工具。"}],
+                [],
+                max_tokens=max_tokens,
+            )
+            last_text = ((reply.message or {}).get("content") or "").strip()
+        except Exception as e:
+            say(f"    收尾请求失败（{type(e).__name__}），保留已有工具结果")
     return AgentResult(text=last_text, steps=steps, stop=stop)
 
 

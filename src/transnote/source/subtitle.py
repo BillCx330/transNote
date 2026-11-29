@@ -16,6 +16,10 @@ from ..errors import ErrorCode, FatalError
 _SRT_TIME = re.compile(
     r"(\d{1,3}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,3}):(\d{2}):(\d{2})[,.](\d{1,3})"
 )
+# WebVTT 允许省略小时位：`00:12.500 --> 00:15.000`。
+_SRT_TIME_SHORT = re.compile(
+    r"(\d{1,3}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,3}):(\d{2})[,.](\d{1,3})"
+)
 
 
 def _to_ms(h: str, m: str, s: str, frac: str) -> int:
@@ -38,10 +42,15 @@ def parse_srt(text: str) -> list[Cue]:
         if idx >= len(lines):
             continue
         m = _SRT_TIME.search(lines[idx])
-        if not m:
-            continue
-        start = _to_ms(*m.group(1, 2, 3, 4))
-        end = _to_ms(*m.group(5, 6, 7, 8))
+        if m:
+            start = _to_ms(*m.group(1, 2, 3, 4))
+            end = _to_ms(*m.group(5, 6, 7, 8))
+        else:
+            m = _SRT_TIME_SHORT.search(lines[idx])
+            if not m:
+                continue
+            start = _to_ms("0", m.group(1), m.group(2), m.group(3))
+            end = _to_ms("0", m.group(4), m.group(5), m.group(6))
         content = " ".join(ln.strip() for ln in lines[idx + 1 :]).strip()
         if content:
             cues.append(Cue(start_ms=start, end_ms=max(end, start), text=content))

@@ -388,7 +388,7 @@ export default async function reader({ params, query }) {
     catch (e) { toast(e.message, 'error'); }
   });
   page.querySelector('#reader-delete')?.addEventListener('click', async () => {
-    if (!await confirmDialog({ title: '删除这份笔记？', body: '<div class="mini">只删除 notes/ 中的成品文件，保留转写和中间产物。</div>', confirmText: '删除笔记', danger: true })) return;
+    if (!await confirmDialog({ title: '删除这份笔记？', body: '<div class="mini">会删除 notes/ 与 data 中的成品笔记，保留转写和中间产物。</div>', confirmText: '删除笔记', danger: true })) return;
     try {
       await api.delete(`/api/courses/${encodeURIComponent(courseId)}/episodes/${idx}`, { records: false, data: false, notes: true });
       toast('已删除笔记'); navigate(`/courses/${encodeURIComponent(courseId)}`);

@@ -35,10 +35,18 @@ _AUTHOR_HEADING = re.compile(
 )
 _SPECIFIC = re.compile(
     r"(第\s*\d+\s*[行页个章节]"
-    r"|\d+(?:\.\d+)*(?:%|℃|°|W|V|A|GB|MB|KB|ms|s|分钟|小时|元|块)"
+    r"|\d+(?:\.\d+)*\s*(?:%|℃|°|W|V|A|GB|MB|KB|ms|s|分钟|小时|秒|元|块|个|次|倍)"
     r"|[A-Za-z_][A-Za-z0-9_+#.\-]{2,}\.(?:py|js|ts|java|cpp|go|rs|md|json|yaml|yml|txt)"
     r"|[A-Za-z_][A-Za-z0-9_]*\(\))"
 )
+_FILE_SPEC = re.compile(
+    r"[A-Za-z_][A-Za-z0-9_+#.\-]{2,}\.(?:py|js|ts|java|cpp|go|rs|md|json|yaml|yml|txt)\b"
+)
+_NUMBER_SPEC = re.compile(
+    r"(第\s*\d+\s*[行页个章节]"
+    r"|\d+(?:\.\d+)*\s*(?:%|℃|°|W|V|A|GB|MB|KB|ms|s|分钟|小时|秒|元|块|个|次|倍))"
+)
+_API_SPEC = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\(\)")
 _VIDEO_CONTEXT = re.compile(
     r"(视频|画面|老师|演示|运行|输出|结果|屏幕|界面|第\s*\d+\s*行|代码|设置|面板)"
 )
@@ -52,6 +60,17 @@ _HOTKEY = re.compile(
 _STRONG_SPECIFIC = re.compile(
     r"(第\s*\d+\s*[行页个章节]|\.[A-Za-z0-9]{1,6}\b|[A-Za-z_][A-Za-z0-9_]*\(\))"
 )
+
+
+def _claim_kind(base: str, *, hotkey: bool = False) -> str:
+    """按命中的具体 token 分类，供 verify 决定是否进入模型核查。"""
+    if hotkey or _API_SPEC.search(base):
+        return "api"
+    if _FILE_SPEC.search(base):
+        return "file"
+    if _NUMBER_SPEC.search(base):
+        return "number"
+    return "fact"
 
 
 def _heading_title(line: str) -> str:
@@ -126,9 +145,9 @@ def _claims_from_note(note: str) -> list[Claim]:
             elif author:
                 relation, kind, scope = "author_supplement", "fact", "general"
             elif specific and (_STRONG_SPECIFIC.search(base) or _VIDEO_CONTEXT.search(base)):
-                relation, kind, scope = "video_specific", "fact", "video"
+                relation, kind, scope = "video_specific", _claim_kind(base), "video"
             elif specific:
-                relation, kind, scope = "general_fact", "fact", "general"
+                relation, kind, scope = "general_fact", _claim_kind(base), "general"
             else:
                 continue
             if quote in seen:

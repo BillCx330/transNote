@@ -36,6 +36,32 @@ REPAIR_PROMPT = """下面是一段课程笔记和待修复的事实问题。
 """
 
 
+def _find_outside_fence(note: str, needle: str) -> int:
+    """返回第一个不在代码围栏里的出现位置；找不到返回 -1。"""
+    start = 0
+    while True:
+        idx = note.find(needle, start)
+        if idx < 0:
+            return -1
+        if note[:idx].count("```") % 2 == 0:
+            return idx
+        start = idx + 1
+
+
+def _safe_to_replace(note: str, find: str, replace: str) -> bool:
+    """修复句不能破坏代码块/表格列数/公式边界。"""
+    if "```" in find:
+        return False
+    if find.count("|") != replace.count("|"):
+        return False
+    if find.count("$$") != replace.count("$$"):
+        return False
+    # 行内公式的 $ 数量至少要保持奇偶一致，避免把公式劈成两半。
+    if find.replace("$$", "").count("$") % 2 != replace.replace("$$", "").count("$") % 2:
+        return False
+    return True
+
+
 def _apply_patch_list(
     note: str,
     patches: list[dict],
@@ -49,7 +75,10 @@ def _apply_patch_list(
         claim_id = str(item.get("claim_id") or "").strip()
         find = str(item.get("find") or "").strip()
         replace = str(item.get("replace") or "").strip()
-        if not find or not replace or find == replace or find not in out:
+        if not find or not replace or find == replace:
+            continue
+        idx = _find_outside_fence(out, find)
+        if idx < 0 or not _safe_to_replace(out, find, replace):
             continue
         # patch 必须绑定到被标记的 claim，且只替换该 claim 附近的原句。
         allowed = (allowed_quotes or {}).get(claim_id)
@@ -57,7 +86,7 @@ def _apply_patch_list(
             continue
         if allowed_quotes is not None and not allowed:
             continue
-        out = out.replace(find, replace, 1)
+        out = out[:idx] + replace + out[idx + len(find):]
         applied.add(claim_id)
     return out, applied
 
@@ -70,12 +99,15 @@ def apply_replacements(note: str, report: FactReport, claims: list[Claim]) -> tu
         if not check.replacement:
             continue
         claim = by_id.get(check.claim_id)
-        if claim is None or not claim.quote or claim.quote not in out:
+        if claim is None or not claim.quote:
             continue
         replacement = check.replacement.strip()
         if not replacement or replacement == claim.quote:
             continue
-        out = out.replace(claim.quote, replacement, 1)
+        idx = _find_outside_fence(out, claim.quote)
+        if idx < 0 or not _safe_to_replace(out, claim.quote, replacement):
+            continue
+        out = out[:idx] + replacement + out[idx + len(claim.quote):]
         applied.add(check.claim_id)
     return out, applied
 
@@ -96,6 +128,7 @@ def propose_repairs(
     claims: list[Claim],
     *,
     checks: list[ClaimCheck] | None = None,
+    index=None,
 ) -> tuple[str, set[str]]:
     """没有现成 replacement 时，再请模型给出最小 patch。
 
@@ -119,6 +152,13 @@ def propose_repairs(
                 "status": check.status,
                 "detail": check.detail,
                 "source_quote": check.source_quote,
+                "evidence": (
+                    [
+                        {"kind": h.span.kind, "text": h.span.text[:500]}
+                        for h in index.search(claim.quote, limit=3)
+                    ]
+                    if index is not None else []
+                ),
             }
         )
         contexts.append(

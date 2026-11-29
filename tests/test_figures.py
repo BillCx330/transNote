@@ -84,7 +84,7 @@ def _long_segments() -> list[Segment]:
     ]
 
 
-def test_long_video_uses_sampled_plan_and_skips_unsampled_gap() -> None:
+def test_long_video_uses_sampled_plan_and_assigns_gap_by_section_range() -> None:
     from transnote.summarize.figures import _plan_input
 
     segs = _long_segments()
@@ -115,9 +115,10 @@ def test_long_video_uses_sampled_plan_and_skips_unsampled_gap() -> None:
         "image": "ep/frames/f2.jpg",
         "text": "未采样段里的图",
     }
+    # 只有一个规划小节时，空档帧的归属是唯一的，不能再静默丢图。
     out2, count2 = inline_frame_images(md, [frame_in_gap], plan, segs, max_chars=1_000)
-    assert count2 == 0
-    assert out2 == md
+    assert count2 == 1
+    assert "f2.jpg" in out2
 
 
 def test_unknown_heading_does_not_get_random_image() -> None:

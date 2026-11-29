@@ -43,6 +43,7 @@ def test_commands_without_braces_keep_their_argument():
 def test_common_math_wrappers_are_readable():
     assert "x" in latex_to_text(r"$\bm{x}$")
     assert "θ" in latex_to_text(r"$\boldsymbol{\theta}$")
+    assert "ℝ" in latex_to_text(r"$\mathbb R$")
     assert latex_to_text(r"$\tag{1}x$") == "x"
     assert latex_to_text(r"$\tag*{1}x$") == "x"
 

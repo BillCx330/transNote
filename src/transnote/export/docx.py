@@ -86,7 +86,11 @@ def _neutralize_heading_styles(doc) -> None:
 def _add_heading(doc, text: str, level: int):
     from docx.shared import RGBColor
 
-    p = doc.add_heading(render_math_text(text), level=level)
+    # 标题里也可能有 `$k$`、行内代码或链接；不能只走 render_math_text，
+    # 否则 `![画面](...)` 这类字符会原样露出来。level=0 是整课标题。
+    style = "Title" if level <= 0 else f"Heading {min(4, level)}"
+    p = doc.add_paragraph(style=style)
+    _add_inline(p, text)
     for run in p.runs:
         run.font.color.rgb = RGBColor(*_HEADING_RGB)
     return p

@@ -288,6 +288,31 @@ def test_math_correction_is_not_extracted_as_attribution():
     assert claims == []
 
 
+def test_numeric_and_file_claims_get_specific_kind():
+    claims = {
+        c.quote: c for c in _claims_from_note(
+            "默认超时是 120 秒。\n打开 main.py。\n调用 requests.get()。"
+        )
+    }
+    assert claims["默认超时是 120 秒。"].kind == "number"
+    assert claims["打开 main.py。"].kind == "file"
+    assert claims["调用 requests.get()。"].kind == "api"
+
+
+def test_numeric_general_fact_is_sent_to_model():
+    client = FakeFactClient(checks=[{
+        "claim_id": "c1", "status": "uncertain", "confidence": "low",
+        "detail": "原文没有超时说明",
+    }])
+    claim = Claim(
+        "c1", "默认超时是 120 秒", kind="number", relation="general_fact",
+    )
+    index = SourceIndex.from_texts([{"text": "这里没有超时说明。"}])
+    report = verify_claims(client, [claim], index)
+    assert client.calls
+    assert report.checks
+
+
 def test_verify_does_not_force_low_reasoning_by_default():
     client = FakeFactClient(checks=[{
         "claim_id": "c1", "status": "supported", "confidence": "medium",
@@ -374,6 +399,26 @@ def test_real_filename_plus_fake_number_still_blocks():
     idx = SourceIndex.from_texts([{"text": "打开 main.py，运行后输出 123。"}])
     report = verify_claims(client, [claim], idx)
     assert report.blocking
+
+
+def test_repair_does_not_touch_code_fence():
+    from transnote.factcheck.repair import apply_replacements
+
+    note = "## 结果\n\n```python\nprint(50)\n```\n"
+    claim = Claim(
+        "c1", "print(50)", kind="number", scope="video",
+        relation="video_specific",
+    )
+    report = FactReport(
+        claims=[claim],
+        checks=[ClaimCheck(
+            "c1", "unsupported_video_specific", confidence="high",
+            replacement="print(44)",
+        )],
+    )
+    fixed, applied = apply_replacements(note, report, [claim])
+    assert fixed == note
+    assert not applied
 
 
 def test_repair_handles_remaining_claims_after_some_replacements():

@@ -38,7 +38,7 @@ def _review_visual_block(visual: str) -> str:
         return ""
     return (
         "\n画面信息（从视频截图提取，用于核对专名/公式/代码）：\n"
-        + text[:3200]
+        + text[:12000]
         + "\n转写与画面冲突时以画面为准；写作者依据画面做出的纠正，不要判为编造。\n"
     )
 

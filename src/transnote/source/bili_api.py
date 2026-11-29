@@ -20,7 +20,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..errors import ErrorCode, FatalError, RetryableError, TransNoteError
+from ..errors import (
+    RETRYABLE, ErrorCode, FatalError, RetryableError, TransNoteError,
+)
 from ..util.ratelimit import RateLimiter
 
 UA = (
@@ -35,6 +37,7 @@ _CODE_MAP: dict[int, ErrorCode] = {
     62004: ErrorCode.UNAVAILABLE,
     87008: ErrorCode.PAID_CONTENT,
     -403: ErrorCode.FORBIDDEN,
+    -101: ErrorCode.AUTH_REQUIRED,
     -412: ErrorCode.RATE_LIMITED,
     -352: ErrorCode.RATE_LIMITED,
 }
@@ -157,7 +160,9 @@ class BiliClient:
             mapped = _CODE_MAP.get(int(code))
             msg = payload.get("message") or ""
             if mapped:
-                raise FatalError(mapped, f"{msg}（接口码 {code}）")
+                # -412/-352 是限流，必须可重试；-101 是登录失效，交给上层提示。
+                error_cls = RetryableError if mapped in RETRYABLE else FatalError
+                raise error_cls(mapped, f"{msg}（接口码 {code}）")
             raise FatalError(ErrorCode.SOURCE_ERROR, f"接口返回 {code}: {msg}")
         return payload
 

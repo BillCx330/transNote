@@ -1147,7 +1147,24 @@ def test_title_coverage_accepts_explanatory_suffix():
     from transnote.summarize.author import _title_is_covered
 
     assert _title_is_covered("内存模型", ["内存模型详解"])
+    assert _title_is_covered("矩阵", ["矩阵运算"])
     assert not _title_is_covered("函数", ["函数极限"])
+
+
+def test_group_continuation_keeps_its_own_section_writable():
+    from transnote.summarize.author import write_section_group
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    client = FakeClient()
+    seg = Segment(id="s1", start_ms=0, end_ms=1000, text="长节内容", source="asr")
+    plan = NotePlan(sections=[PlanSection(title="长节", from_line=1, to_line=1)])
+    write_section_group(
+        client, "c", "e", plan, [(0, plan.sections[0], [seg])], 1, 2,
+        already=["长节"], visual="", glossary="", emoji_rule="",
+    )
+    prompt = client.md_users[-1]
+    assert "本组是同一知识点的续写块" in prompt
+    assert "- 长节" not in prompt
 
 
 def test_merge_by_headings_keeps_unnumbered_title():

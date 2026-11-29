@@ -12,6 +12,7 @@ import re
 
 from .index import SourceIndex, normalize_text
 from .models import Claim, ClaimCheck, FactReport
+from ..errors import AUTH_ERRORS, ErrorCode, TransNoteError
 
 VERIFY_SYSTEM = (
     "你是课程笔记的事实核查员。只判断给定声明是否被给定证据支持，"
@@ -320,7 +321,7 @@ def verify_claims(
     *,
     note: str = "",
     max_claims: int = 60,
-    batch_size: int = 24,
+    batch_size: int = 12,
 ) -> FactReport:
     """分批调用模型核对 claims，并过滤掉无法验证的阻塞项。
 
@@ -381,7 +382,7 @@ def verify_claims(
                 {
                     "span_id": h.span.id,
                     "kind": h.span.kind,
-                    "text": h.span.text[:520],
+                    "text": h.span.text[:1200],
                 }
                 for h in hits_by_claim.get(claim.id, [])
             ]
@@ -389,16 +390,31 @@ def verify_claims(
             "claims": [c.to_dict() for c in batch],
             "evidence": evidence,
         }
-        data = client.chat_json(
-            VERIFY_SYSTEM,
-            VERIFY_PROMPT.format(payload=json.dumps(payload, ensure_ascii=False)),
-            max_tokens=8000,
-            **(
-                {"reasoning_effort": "low"}
-                if getattr(client, "reasoning_effort", None)
-                else {}
-            ),
-        )
+        try:
+            data = client.chat_json(
+                VERIFY_SYSTEM,
+                VERIFY_PROMPT.format(payload=json.dumps(payload, ensure_ascii=False)),
+                max_tokens=8000,
+                **(
+                    {"reasoning_effort": "low"}
+                    if getattr(client, "reasoning_effort", None)
+                    else {}
+                ),
+            )
+        except Exception as e:
+            if isinstance(e, TransNoteError) and (
+                e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID
+            ):
+                raise
+            # 单批超时/脏响应不能丢掉前面已经核完的批次；本批降级为待人工核对。
+            for claim in batch:
+                checks.append(
+                    ClaimCheck(
+                        claim.id, "uncertain", confidence="low",
+                        detail=f"本批核查失败（{type(e).__name__}），保留正文待核对",
+                    )
+                )
+            continue
         raw_checks = data.get("checks") if isinstance(data, dict) else data
         if not isinstance(raw_checks, list):
             raw_checks = []

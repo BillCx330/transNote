@@ -213,6 +213,9 @@ class LlmPreset(_Section):
     api_key_file: Path | None = Path("./secrets/llm_key.txt")
     timeout_s: int = 120
     reasoning_effort: Literal["low", "medium", "high"] | None = None
+    # 视觉 OCR 独立开关：默认不跟随文本侧自动推断，避免编程/数学课
+    # 被 course_profile 注入 high 后，视觉也被迫进入思考模式。
+    vision_reasoning_effort: Literal["low", "medium", "high"] | None = None
 
 
 class LlmConfig(_Section):
@@ -226,6 +229,7 @@ class LlmConfig(_Section):
     temperature: float = 0.3
     # 思考强度（实测 DeepSeek 接受：high 的思考量约为 low 的 3.5 倍）。None = 服务端默认。
     reasoning_effort: Literal["low", "medium", "high"] | None = None
+    vision_reasoning_effort: Literal["low", "medium", "high"] | None = None
     timeout_s: int = 120
     max_transcript_chars: int = 40000  # 超过这个长度才分段撰写
     prompt_version: int = 40
@@ -297,8 +301,9 @@ class Config(_Section):
         if not isinstance(raw, dict):
             raise ValueError(f"{cfg_path} 顶层必须是映射（dict），实际是 {type(raw).__name__}")
 
-        # 旧配置把审校参数放在 llm 下；现在由质量档位统一管理。
-        # 静默丢弃（而不是报 extra_forbidden），避免升级后配置直接不可用。
+        raw = _apply_web_settings(raw, cfg_path)
+        # 网页保存的 web_settings.yaml 也可能带旧键；必须在合并之后再清，
+        # 否则老配置会以 extra_forbidden 直接启动失败。
         for section, drop in _LEGACY_KEYS.items():
             block = raw.get(section)
             if isinstance(block, dict):
@@ -307,8 +312,6 @@ class Config(_Section):
         rate_limit = ((raw.get("source") or {}).get("rate_limit"))
         if isinstance(rate_limit, dict):
             rate_limit.pop("max_concurrency", None)
-
-        raw = _apply_web_settings(raw, cfg_path)
         cfg = cls(**raw, base_dir=cfg_path.parent.resolve())
         cfg = cfg.with_llm_preset(cfg.llm.active_preset)
         cfg = cfg.with_absolute_paths()
@@ -333,6 +336,7 @@ class Config(_Section):
                 "api_key_file": preset.api_key_file,
                 "timeout_s": preset.timeout_s,
                 "reasoning_effort": preset.reasoning_effort,
+                "vision_reasoning_effort": preset.vision_reasoning_effort,
             }
         )
         return self.model_copy(update={"llm": llm})
@@ -393,7 +397,11 @@ class Config(_Section):
                 "initial_prompt": self.asr.initial_prompt,
                 "glossary_mode": self.asr.glossary_mode,
             },
-            "normalize": {"rules": self.normalize.rule_version, "t2s": self.normalize.t2s},
+            "normalize": {
+                "rules": self.normalize.rule_version,
+                "t2s": self.normalize.t2s,
+                "drop_noise": self.normalize.drop_noise,
+            },
             "segment": {
                 "window_ms": spec.window_ms,
                 "min_sections": self.segment.min_sections,
@@ -418,6 +426,7 @@ class Config(_Section):
                 "vision_model": self.llm.vision_model,
                 "vision_base_url": self.llm.base_url,
                 "vision_max_tokens": self.frames.vision_max_tokens,
+                "vision_reasoning_effort": self.llm.vision_reasoning_effort,
                 # agent 的取帧提示词/工具变了就重选帧；并发数不影响产物，不进来。
                 "agent_version": 5,
             },
@@ -428,6 +437,7 @@ class Config(_Section):
                 "model": self.llm.model,
                 "prompt_version": self.llm.prompt_version,
                 "reasoning_effort": self.llm.reasoning_effort,
+                "temperature": self.llm.temperature,
                 "max_transcript_chars": self.llm.max_transcript_chars,
                 "course_profile": self.course_profile,
                 "glossary": self.asr.initial_prompt or "",
@@ -443,6 +453,7 @@ class Config(_Section):
                 "write_tools": self.llm.write_tools,
                 "emoji": self.render.emoji_headings,
                 "reasoning_effort": self.llm.reasoning_effort,
+                "temperature": self.llm.temperature,
                 "max_transcript_chars": self.llm.max_transcript_chars,
                 "review_rounds": spec.review_rounds,
                 "review_threshold": spec.review_threshold,

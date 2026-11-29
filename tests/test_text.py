@@ -36,6 +36,14 @@ def test_parse_srt_tolerates_bom_crlf_and_multiline():
     assert cues[0].text == "第一行 第二行"
 
 
+def test_parse_srt_accepts_vtt_short_timestamps():
+    text = "00:01.000 --> 00:03.500\n短时间戳\n"
+    cues = parse_srt(text)
+    assert len(cues) == 1
+    assert cues[0].start_ms == 1000
+    assert cues[0].end_ms == 3500
+
+
 def test_parse_bili_json_skips_empty():
     payload = {
         "body": [

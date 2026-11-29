@@ -64,7 +64,19 @@ def _plan_index(
     seg = segments[idx]
     # 长课采样只覆盖开头/中段/结尾。落在未采样空档的帧不能硬塞到最近的
     # 采样句所属小节，否则截图会跑到错误的知识点下面。
-    if sampled and not (seg.start_ms - 30_000 <= at_ms <= seg.end_ms + 30_000):
+    if sampled:
+        # 长课采样之间有空档。先按规划小节的完整时间范围归属；只有落入
+        # 唯一一个范围时才插图，多个范围重叠时宁可不放，避免插错知识点。
+        from .long_writer import _section_time_ranges
+
+        ranges = _section_time_ranges(plan, segments)
+        if len(ranges) == len(plan.sections):
+            matches = [
+                i for i, (start, end) in enumerate(ranges)
+                if start <= at_ms <= end
+            ]
+            if len(matches) == 1:
+                return matches[0]
         return None
     line = idx + 1
     for i, sec in enumerate(plan.sections):

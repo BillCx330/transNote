@@ -77,7 +77,7 @@ def _visual_full(frames: list[dict]) -> str:
 
 
 def _visual_brief(
-    frames: list[dict], total_limit: int | None = None, each_limit: int = 320,
+    frames: list[dict], total_limit: int | None = None, each_limit: int = 1200,
     *, include_images: bool = False,
 ) -> str:
     """把截图文字压成一段能塞进写作提示词的摘要。
@@ -98,7 +98,8 @@ def _visual_brief(
     lines: list[str] = []
     used = 0
     for f in frames:
-        text = " ".join((f.get("text") or "").split())
+        # 保留代码缩进和表格换行；压成一行会让写作模型丢掉公式后半段。
+        text = (f.get("text") or "").strip()
         if not text or _no_visual_info(text):
             continue
         at = int(f.get("at_ms") or 0)

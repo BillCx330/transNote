@@ -93,6 +93,7 @@ def test_course_percent_counts_finished_episodes(fresh):
     data = web_app.running()
     p = data["progress"]
     assert p["episodes_done"] == 1
+    assert p["episodes_succeeded"] == 1
     assert p["episodes_total"] == 2
     assert p["course_percent"] == 50.0
     assert p["remaining_episodes"] == 1
@@ -114,7 +115,10 @@ def test_failed_episode_does_not_rewind_course_progress(fresh):
 
     data = web_app.running()
     assert data["progress"]["episodes_done"] == 2      # 失败也算已处理
+    assert data["progress"]["episodes_succeeded"] == 0
     assert data["progress"]["episodes_failed"] == 1
+    with web_app._lock:
+        assert web_app._state.ep_times == []            # 失败耗时不能拉低 ETA
     assert data["last_error"]["code"] == "NETWORK"
     assert data["last_error"]["hint"]                  # 有可读提示
     assert data["progress"]["course_percent"] > 60

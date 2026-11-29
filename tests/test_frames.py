@@ -74,6 +74,13 @@ def test_visual_brief_gives_every_frame_a_share() -> None:
     assert len(brief) <= 6000
 
 
+def test_visual_brief_keeps_line_breaks() -> None:
+    frames = [{"at_ms": 5000, "text": "def f():\n    return 1\n\n| A | B |\n|---|---|"}]
+    brief = _visual_brief(frames)
+    assert "def f():\n    return 1" in brief
+    assert "| A | B |" in brief
+
+
 def test_visual_brief_scales_budget_for_long_videos() -> None:
     """长课帧数多时预算要放大，不能只让前十几帧露脸。"""
     frames = [
@@ -180,8 +187,8 @@ def test_export_note_copies_frame_assets(tmp_path: Path) -> None:
     assert f"assets/{ep.id}/frame_01.jpg" in out.read_text(encoding="utf-8")
 
 
-def test_chat_vision_uses_low_reasoning(tmp_path: Path) -> None:
-    """看图主要是 OCR；即使主配置是高思考，视觉调用也用 low 省时间。"""
+def test_chat_vision_does_not_inherit_text_reasoning(tmp_path: Path) -> None:
+    """看图主要是 OCR；文本侧开高思考不能把视觉也拖进思考模式。"""
     img = tmp_path / "x.jpg"
     img.write_bytes(b"\xff\xd8\xff\xd9")
     client = LlmClient(
@@ -198,16 +205,16 @@ def test_chat_vision_uses_low_reasoning(tmp_path: Path) -> None:
 
     client._post = fake_post  # type: ignore[method-assign]
     assert client.chat_vision("sys", "图里是什么", [img]) == "42"
-    assert seen["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in seen
 
 
 def test_visual_full_keeps_more_than_prompt_brief() -> None:
     from transnote.pipeline.stages import _visual_brief, _visual_full
 
-    frame = {"at_ms": 5000, "text": "公式开头 " + "很长的画面细节" * 80}
+    frame = {"at_ms": 5000, "text": "公式开头 " + "很长的画面细节" * 200}
     brief = _visual_brief([frame])
     full = _visual_full([frame])
-    assert len(brief) < 400
+    assert len(brief) < 1600
     assert len(full) > len(brief)
     assert "很长的画面细节" * 20 in full
 

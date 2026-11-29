@@ -93,6 +93,27 @@ def test_punct_normalized_in_chinese():
     assert "3.14, abc=1" in r2.text  # 数字/英文上下文保持半角
 
 
+def test_table_cells_keep_math_and_code_pipes():
+    from transnote.render.sanitize import _split_table_cells
+
+    md = (
+        "| 公式 | 代码 |\n|---|---|\n"
+        "| $|A|$ | `a|b` |\n"
+        "| $P(A|B)$ | x |\n"
+    )
+    r = sanitize(md)
+    rows = [ln for ln in r.text.splitlines() if ln.strip().startswith("|")]
+    assert all(len(_split_table_cells(line)) == 2 for line in rows)
+    assert "$|A|$" in r.text
+    assert "`a|b`" in r.text
+
+
+def test_h3_numbering_and_semantic_numbers_are_kept():
+    r = sanitize("## 3 种方法\n\n正文\n\n### 1. 定义\n\n细节\n")
+    assert "## 1. 3 种方法" in r.text
+    assert "### 1. 定义" in r.text
+
+
 def test_code_block_contents_untouched():
     md = "正文\n```python\nx = [1, 2]\nprint(x)  # | 不是表格\n```\n"
     r = sanitize(md)

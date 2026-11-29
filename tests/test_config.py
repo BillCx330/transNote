@@ -181,6 +181,13 @@ def test_summarize_fingerprint_includes_glossary() -> None:
     assert one.stage_fingerprint()["summarize"] != two.stage_fingerprint()["summarize"]
 
 
+def test_vision_reasoning_effort_is_independent() -> None:
+    cfg = Config(llm={"reasoning_effort": "high"})
+    assert cfg.llm.reasoning_effort == "high"
+    assert cfg.llm.vision_reasoning_effort is None
+    assert cfg.stage_fingerprint()["frames"]["vision_reasoning_effort"] is None
+
+
 def test_funasr_provider_is_rejected_early(tmp_path: Path) -> None:
     p = _write(tmp_path, "asr: {provider: funasr}\n")
     with pytest.raises(Exception, match="FunASR"):

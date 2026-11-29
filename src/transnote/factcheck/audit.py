@@ -98,7 +98,7 @@ def audit_note(
         # 有些 claim 自带 replacement，有些没有；只把还没修的那几条交给
         # 定向修复，不能因为修好了 1 条就跳过其余 4 条。
         fixed, more = propose_repairs(
-            client, fixed, report, claims, checks=remaining
+            client, fixed, report, claims, checks=remaining, index=index
         )
         applied |= more
     if not applied:

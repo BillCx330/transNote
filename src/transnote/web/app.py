@@ -210,6 +210,7 @@ _cancel = _state.cancel
 
 
 _cfg_lock = threading.Lock()
+_write_lock = threading.Lock()
 _cfg_cache: dict[str, Any] = {"key": None, "cfg": None}
 
 
@@ -324,15 +325,29 @@ def to_netscape(cookies: dict[str, str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    """同一目录内用唯一临时文件原子替换，双击保存不会写同一个 .tmp。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _write_lock:
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+        )
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
 def write_secret(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
+    _atomic_write_text(path, text)
     try:
-        os.chmod(tmp, 0o600)
+        os.chmod(path, 0o600)
     except OSError:
         pass  # Windows 上权限位意义有限
-    tmp.replace(path)
 
 
 def verify_cookie(cfg: Config) -> dict:
@@ -867,9 +882,7 @@ def save_processing(req: ProcessingReq) -> dict:
 
     path.parent.mkdir(parents=True, exist_ok=True)
     backup = path.read_bytes() if path.is_file() else None
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
-    tmp.replace(path)
+    _atomic_write_text(path, yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
     try:
         fresh = Config.load(config_path())
         _ = fresh.quality_spec
@@ -1532,8 +1545,11 @@ def delete_course(course_id: str, req: DeleteCourseReq) -> dict:
                 paths.append((base / folder, f"notes/{folder}"))
                 exports = cfg.data_dir / "exports"
                 paths.append((exports / f"{folder}.docx", f"exports/{folder}.docx"))
-                for docx in sorted(exports.glob(f"{folder}-p*.docx")):
-                    paths.append((docx, f"exports/{docx.name}"))
+                if exports.is_dir():
+                    # 标题里可能有 [ ] 等 glob 元字符，不能拼模式匹配。
+                    for docx in sorted(exports.iterdir()):
+                        if docx.is_file() and docx.name.startswith(f"{folder}-p"):
+                            paths.append((docx, f"exports/{docx.name}"))
             trash_id = _make_trash_entry(
                 cfg, db,
                 kind="course", course_id=course_id, episode_idx=None,
@@ -1582,6 +1598,17 @@ def delete_episode(course_id: str, idx: int, req: DeleteEpisodeReq) -> dict:
                 note_name = note_basename(fake)
                 paths.append((base / note_name, f"notes/{folder}/{note_name}"))
                 paths.append((base / "assets" / ep["id"], f"notes/{folder}/assets/{ep['id']}"))
+                # 阅读页读的是 data/.../note.md，不是 notes/ 导出副本；
+                # 只删 notes 时也要把这份删掉，否则刷新后笔记又出现。
+                if not req.data:
+                    note_md = (
+                        cfg.data_dir / "courses" / course_id / "episodes"
+                        / f"p{idx:03d}" / "note.md"
+                    )
+                    paths.append((
+                        note_md,
+                        f"data/courses/{course_id}/episodes/p{idx:03d}/note.md",
+                    ))
                 paths.append((
                     cfg.data_dir / "exports" / f"{folder}-p{int(idx):03d}.docx",
                     f"exports/{folder}-p{int(idx):03d}.docx",

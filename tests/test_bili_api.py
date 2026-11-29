@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from transnote.errors import ErrorCode, FatalError
+import pytest
+
+from transnote.errors import ErrorCode, FatalError, RetryableError
 from transnote.source.bili_api import BiliClient, parse_netscape_cookies
 
 
@@ -25,6 +27,29 @@ def test_netscape_parser_keeps_httponly_sessdata_and_filters_domains(tmp_path) -
     client = BiliClient(cookie_file=path)
     assert "SESSDATA=secret" in client._cookie_header
     assert "tracking" not in client._cookie_header
+
+
+def test_rate_limit_api_code_is_retryable(monkeypatch) -> None:
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def read(self) -> bytes:
+            return b'{"code":-412,"message":"blocked"}'
+
+    client = BiliClient()
+    client.rate.acquire = lambda: None
+    monkeypatch.setattr(
+        "transnote.source.bili_api.urllib.request.urlopen",
+        lambda *_a, **_kw: Resp(),
+    )
+    with pytest.raises(RetryableError) as exc:
+        client.get_json("https://api.bilibili.com/x/web-interface/view")
+    assert exc.value.code == ErrorCode.RATE_LIMITED
+    assert exc.value.retryable
 
 
 def test_player_merges_zh_and_en_subtitles(monkeypatch) -> None:

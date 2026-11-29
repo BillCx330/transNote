@@ -29,7 +29,7 @@ from ..errors import AUTH_ERRORS, ErrorCode, TransNoteError
 from ..factcheck import audit_note
 from ..llm.agent import Tool, ToolsUnsupported, run_agent
 from ..llm.client import _unwrap_outer_fence
-from ..util.timefmt import ts_prefix_ms
+from ..util.timefmt import ms_to_ts, ts_prefix_ms, ts_to_ms
 from .long_writer import (
     _group_plan_sections,
     _plan_section_segments,
@@ -37,6 +37,7 @@ from .long_writer import (
     _split_by_chars,
 )
 from .prompts import (
+    CORE_WRITING_RULES,
     EMOJI_OFF,
     EMOJI_OFF_CHECK,
     EMOJI_ON,
@@ -62,10 +63,11 @@ WRITE_TOOLS_NOTE = """
 补充信息工具（只在上面这段文字确实不够时用；够就直接写，不要为了用工具而用）：
 - read_transcript(from_ms, to_ms)：回看整讲转写，毫秒时间戳；处理跨段引用、
   前面给过的定义时有用
-- grab_frame(at_ms, reason)：看某一时刻的画面（公式、代码、关系图、界面）。
+- grab_frame(at_ms 或 ts, reason)：看某一时刻的画面（公式、代码、关系图、界面），
+  时间可写毫秒，也可写 `12:34` / `1:02:03`。
   返回画面文字；如果图示/关系图/代码界面比文字更清楚，返回值里还会带一行
   Markdown 图片 `![画面 mm:ss](frames/...)`，把这一行原样放在相关正文里，不要只堆到文末
-- grab_frames(items)：一次看多个时间点（并发处理），每项写 at_ms 和 reason。
+- grab_frames(items)：一次看多个时间点（并发处理），每项写 at_ms 或 ts 和 reason。
   已经知道要回看多处时优先用它，比连续调用 grab_frame 快
 工具用完，最终回复只给 Markdown 正文，不要再解释过程。
 """
@@ -87,8 +89,15 @@ class WriteTools:
     max_tool_calls: int = 5
     used: list[str] = field(default_factory=list)
 
-    def _grab_handler(self, at_ms: int, reason: str = "") -> str:
-        """兼容旧的 grab 回调：优先请求内联图片，旧签名则退回纯文字。"""
+    def _grab_handler(self, at_ms: int | None = None, ts: str = "", reason: str = "") -> str:
+        """兼容两种写法：毫秒 at_ms 或 `142:35` 形式的时间串 ts。"""
+        if at_ms is None and ts:
+            try:
+                at_ms = ts_to_ms(str(ts))
+            except (TypeError, ValueError):
+                return "ERROR: ts 格式应为 mm:ss / hh:mm:ss"
+        if at_ms is None:
+            return "ERROR: 需要 at_ms 或 ts"
         try:
             return self.grab(
                 int(at_ms), str(reason), include_image=self.inline_frames
@@ -103,7 +112,10 @@ class WriteTools:
         cleaned: list[tuple[int, str]] = []
         for item in items[:8]:
             try:
-                cleaned.append((int(item.get("at_ms")), str(item.get("reason") or "")))
+                at = item.get("at_ms")
+                if at is None and item.get("ts"):
+                    at = ts_to_ms(str(item["ts"]))
+                cleaned.append((int(at), str(item.get("reason") or "")))
             except (TypeError, ValueError, AttributeError):
                 continue
         if not cleaned:
@@ -145,15 +157,15 @@ class WriteTools:
                     name="grab_frame",
                     description=(
                         "截取某一时刻的画面，返回画面文字；图示/关系图/代码界面/表格"
-                        "会附带一行可放进正文的 Markdown 图片。"
+                        "会附带一行可放进正文的 Markdown 图片。at_ms 与 ts 二选一。"
                     ),
                     parameters={
                         "type": "object",
                         "properties": {
                             "at_ms": {"type": "integer", "description": "毫秒时间戳"},
+                            "ts": {"type": "string", "description": "时间戳，如 12:34 或 1:02:03"},
                             "reason": {"type": "string", "description": "为什么需要看这一帧"},
                         },
-                        "required": ["at_ms"],
                     },
                     handler=self._grab_handler,
                 )
@@ -163,8 +175,8 @@ class WriteTools:
                 Tool(
                     name="grab_frames",
                     description=(
-                        "一次查看多个时间点的画面（并发处理），每项写 at_ms 和 reason；"
-                        "图示/表格/界面会附带可放进正文的 Markdown 图片。"
+                        "一次查看多个时间点的画面（并发处理），每项写 at_ms 或 ts、"
+                        "以及 reason；图示/表格/界面会附带可放进正文的 Markdown 图片。"
                     ),
                     parameters={
                         "type": "object",
@@ -177,9 +189,9 @@ class WriteTools:
                                     "type": "object",
                                     "properties": {
                                         "at_ms": {"type": "integer", "description": "毫秒时间戳"},
+                                        "ts": {"type": "string", "description": "时间戳，如 12:34"},
                                         "reason": {"type": "string", "description": "为什么需要看这一帧"},
                                     },
-                                    "required": ["at_ms"],
                                 },
                             }
                         },
@@ -433,6 +445,13 @@ def _title_key(text: str) -> str:
     return re.sub(r"[\s:：,，.。;；、·\-—_()（）【】\[\]]+", "", raw).lower()
 
 
+_SHORT_TITLE_SUFFIXES = {
+    "运算", "定义", "性质", "应用", "例题", "详解", "入门", "基础", "总结",
+    "实战", "进阶", "介绍", "概念", "方法", "技巧", "原理", "模型", "实现",
+    "使用", "推导", "证明", "练习",
+}
+
+
 def _title_is_covered(planned: str, produced: list[str]) -> bool:
     key = _title_key(planned)
     if not key:
@@ -446,6 +465,15 @@ def _title_is_covered(planned: str, produced: list[str]) -> bool:
         # “内存模型”与“内存模型详解”视为同一节；太短的标题只做精确匹配，
         # 避免“函数”被“函数极限”误判为已覆盖。
         if len(key) >= 4 and len(other) >= 4 and (key in other or other in key):
+            return True
+        # 2–3 字的核心概念（矩阵/指针/递归）允许带常见教学后缀的写法，
+        # 但不把“函数极限”这类不同知识点算成“函数”。
+        short, long = (key, other) if len(key) <= len(other) else (other, key)
+        if (
+            2 <= len(short) < 4
+            and long.startswith(short)
+            and long[len(short):] in _SHORT_TITLE_SUFFIXES
+        ):
             return True
     return False
 
@@ -571,12 +599,28 @@ def write_section_group(
     existing: str = "",
 ) -> str:
     written_block = ""
+    current_titles = [sec.title for _pi, sec, _segs in group]
     if already:
-        written_block = (
-            "\n已经写过的小节（不要重复；需要衔接时一句话带过）：\n"
-            + "\n".join(f"- {t}" for t in already)
-            + "\n"
-        )
+        keep: list[str] = []
+        continued: list[str] = []
+        for title in already:
+            if any(
+                _title_is_covered(title, [cur]) or _title_is_covered(cur, [title])
+                for cur in current_titles
+            ):
+                continued.append(title)
+            else:
+                keep.append(title)
+        if keep:
+            written_block = (
+                "\n已经写过的小节（不要重复；需要衔接时一句话带过）：\n"
+                + "\n".join(f"- {t}" for t in keep)
+                + "\n"
+            )
+        if continued:
+            written_block += (
+                "\n本组是同一知识点的续写块：接着上一块写，不要重新定义已经讲过的内容。\n"
+            )
     existing_block = ""
     if existing.strip():
         existing_block = (
@@ -587,8 +631,16 @@ def write_section_group(
             + "\n"
         )
     section_lines = "\n".join(
-        f"{i}. {sec.title}［{sec.role or '内容'}］{('：' + sec.hint) if sec.hint else ''}"
-        for i, (_pi, sec, _segs) in enumerate(group, start=1)
+        (
+            f"{i}. {sec.title}［{sec.role or '内容'}］"
+            f"{('：' + sec.hint) if sec.hint else ''}"
+            + (
+                f"（约 {ms_to_ts(min(s.start_ms for s in part))}"
+                f"–{ms_to_ts(max(s.end_ms for s in part))}）"
+                if part else ""
+            )
+        )
+        for i, (_pi, sec, part) in enumerate(group, start=1)
     )
     segs: list[Segment] = []
     seen: set[str] = set()
@@ -608,6 +660,7 @@ def write_section_group(
         goal=plan.learner_goal or "学完这一讲的知识点",
         type_guide=TYPE_GUIDE.get(plan.content_type, TYPE_GUIDE["general"]),
         depth_rules=TEACHING_DEPTH_RULES,
+        core_rules=CORE_WRITING_RULES,
         glossary_block=_glossary_block(glossary),
         written_block=written_block,
         visual_block=_visual_block(visual),

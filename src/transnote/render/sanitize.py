@@ -29,7 +29,13 @@ _HEADING = re.compile(r"^(#{1,6})(?:\s+(.*))?$")
 # 规划里的 role 是给写作/覆盖检查用的，不该出现在最终标题里。
 _ROLE_TAG = re.compile(r"\s*［(?:定义|规则|示例|对比|步骤|易错|练习|背景|延伸)］\s*$")
 # 编号只剥 `3. 标题` / `3、标题` / `3 标题`；`3.14` 是数学内容，不是编号。
-_H2_NUM_BODY = r"\d{1,3}(?:[.、](?=\s|$|[\u4e00-\u9fff])|\s+)"
+# `3 种方法` / `3 步搞定` 里的数字是标题语义，不能当编号剥掉。
+_H2_NUM_BODY = (
+    r"\d{1,3}(?:[.、](?=\s|$|[\u4e00-\u9fff])|"
+    r"\s+(?!(?:种|步|位|个|条|类|大|小|部分|章|节|点|倍|次|张|页|行|"
+    r"年|天|周|月|秒|分钟|小时|人|遍|套|款|项|组|层|维|元|块|米|克|"
+    r"斤|升|度|%)))"
+)
 _HEADING_NUM = re.compile(r"^" + _H2_NUM_BODY)
 _NUMBERED_H2 = re.compile(r"^##\s+" + _H2_NUM_BODY)
 _TABLE_ROW = re.compile(r"^\s*\|(.+)\|\s*$")
@@ -108,8 +114,12 @@ _TEMPLATE_PLACEHOLDERS = {"END", "SEL", "CURSOR", "TM_FILENAME", "TM_DIRECTORY"}
 
 
 def _looks_like_math_code(inner: str) -> bool:
-    """判断行内代码里包的是不是公式，而不是 shell 变量/模板占位符。"""
-    body = inner.strip("$").strip()
+    """判断行内代码里包的是不是公式，而不是普通代码/模板占位符。"""
+    text = inner.strip()
+    # docx 会对所有行内代码调用这里；只有 `$...$` 才是公式。
+    if len(text) < 3 or not (text.startswith("$") and text.endswith("$")):
+        return False
+    body = text[1:-1].strip()
     if not body or body.startswith("{") or body in _TEMPLATE_PLACEHOLDERS:
         return False
     # $HOME$ / $PATH$ 更像模板变量；$A$、$x$、$0,1$ 更像公式。
@@ -255,6 +265,54 @@ def _guess_lang(sample: str) -> str:
     return ""
 
 
+def _split_table_cells(row: str) -> list[str]:
+    """按未受保护的 `|` 切表格行。
+
+    行内代码、`$...$` / `$$...$$` 和转义竖线 `\\|` 里的 `|` 都是内容，
+    不能当成列分隔符；否则 `$|A|$`、`P(A|B)`、`` `a|b` `` 会把表格劈开。
+    """
+    text = row.strip()
+    if text.startswith("|"):
+        text = text[1:]
+    if text.endswith("|") and not text.endswith("\\|"):
+        text = text[:-1]
+    cells: list[str] = []
+    buf: list[str] = []
+    in_code = False
+    math = 0  # 0=无，1=行内公式，2=块级公式
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\" and i + 1 < len(text) and text[i + 1] == "|":
+            buf.append("\\|")
+            i += 2
+            continue
+        if ch == "`":
+            in_code = not in_code
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_code and ch == "$":
+            if text.startswith("$$", i):
+                math = 0 if math == 2 else 2
+                buf.append("$$")
+                i += 2
+                continue
+            math = 0 if math == 1 else 1
+            buf.append("$")
+            i += 1
+            continue
+        if ch == "|" and not in_code and math == 0:
+            cells.append("".join(buf))
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    cells.append("".join(buf))
+    return cells
+
+
 def _fix_tables(md: str, fixes: list[str], warnings: list[str]) -> str:
     """表格列数对齐。列数不齐是"表格散架"的主因。"""
     lines = md.split("\n")
@@ -278,16 +336,19 @@ def _fix_tables(md: str, fixes: list[str], warnings: list[str]) -> str:
             block.append(lines[i])
             i += 1
 
-        widths = [len(r.strip().strip("|").split("|")) for r in block]
+        widths = [len(_split_table_cells(r)) for r in block]
         target = max(set(widths), key=widths.count)
         if len(set(widths)) > 1:
             fixed = []
             for r in block:
-                cells = r.strip().strip("|").split("|")
+                cells = _split_table_cells(r)
                 if len(cells) < target:
                     cells += [""] * (target - len(cells))
                 elif len(cells) > target:
-                    cells = cells[:target]
+                    # 宁可把溢出的内容并进最后一列，也不静默丢列。
+                    cells = cells[: target - 1] + [
+                        "；".join(c.strip() for c in cells[target - 1 :])
+                    ]
                 fixed.append("| " + " | ".join(c.strip() for c in cells) + " |")
             fixes.append(f"表格列数不齐（{sorted(set(widths))}）→ 对齐到 {target} 列")
             block = fixed
@@ -321,8 +382,9 @@ def _clean_headings(md: str, fixes: list[str]) -> str:
                 fixes.append(f"删除重复标题：{title[:16]}")
                 continue
             prev_h = title
-            # 去掉模型自作主张加的编号，统一由 _number_headings 重排
-            title = _HEADING_NUM.sub("", title).strip()
+            # 只给二级标题去编号；`### 1. 定义` 是作者自己的层级编号。
+            if level == "##":
+                title = _HEADING_NUM.sub("", title).strip()
             cleaned = _ROLE_TAG.sub("", title).strip()
             if cleaned != title:
                 fixes.append("去掉标题里的角色标记")

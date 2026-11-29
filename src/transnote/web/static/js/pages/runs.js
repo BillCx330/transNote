@@ -175,7 +175,7 @@ export default async function runs() {
       : `${Number(p.course_percent || 0).toFixed(1)}% · ${p.episodes_done || 0}/${p.episodes_total || 0} 集`;
     left.querySelector('#run-bar').style.width = `${Math.min(100, Math.max(0, barPct))}%`;
     left.querySelector('#run-stats').style.display = single ? 'none' : 'flex';
-    left.querySelector('#run-stats').innerHTML = `<div class="item"><b>${esc(p.episodes_done || 0)}</b><span>已完成</span></div><div class="item"><b>${esc(p.episodes_failed || 0)}</b><span>失败</span></div><div class="item"><b>${esc(p.remaining_episodes ?? '—')}</b><span>剩余集数</span></div>`;
+    left.querySelector('#run-stats').innerHTML = `<div class="item"><b>${esc(p.episodes_succeeded ?? p.episodes_done ?? 0)}</b><span>已完成</span></div><div class="item"><b>${esc(p.episodes_failed || 0)}</b><span>失败</span></div><div class="item"><b>${esc(p.remaining_episodes ?? '—')}</b><span>剩余集数</span></div>`;
     left.querySelector('#run-error').innerHTML = running.last_error
       ? `<div class="error-banner"><b>${esc(running.last_error.code || '错误')}</b> · ${esc(running.last_error.message || '')}<div class="mini">${esc(running.last_error.hint || '')}</div></div>`
       : '';

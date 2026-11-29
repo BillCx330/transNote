@@ -91,9 +91,11 @@ class LlmClient:
         temperature: float = 0.3,
         max_retries: int = 3,
         reasoning_effort: str | None = None,
+        vision_reasoning_effort: str | None = None,
         session_id: str | None = None,
     ) -> None:
         self.reasoning_effort = reasoning_effort
+        self.vision_reasoning_effort = vision_reasoning_effort
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
@@ -229,11 +231,13 @@ class LlmClient:
         payload = {
             "model": model or self.model,
             "messages": messages,
-            "tools": tools,
-            "tool_choice": tool_choice,
             "temperature": self.temperature,
             "max_tokens": max_tokens,
         }
+        # tools=[] 用于“收尾只要正文”的最后一轮；不要给供应商发空 tools 数组。
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = tool_choice
         try:
             data = self._post(payload)
         except TransNoteError as e:
@@ -258,10 +262,14 @@ class LlmClient:
     @staticmethod
     def _extract_json(text: str) -> dict:
         t = _FENCE.sub("", text.strip()).strip()
-        start, end = t.find("{"), t.rfind("}")
-        if start < 0 or end <= start:
+        start = t.find("{")
+        if start < 0:
             raise ValueError("输出里没有 JSON 对象")
-        return json.loads(t[start : end + 1])
+        # raw_decode 只吃第一个完整对象，后面即使有解释文字/第二个 JSON 也不影响。
+        obj, _end = json.JSONDecoder().raw_decode(t, start)
+        if not isinstance(obj, dict):
+            raise ValueError("JSON 顶层不是对象")
+        return obj
 
     def chat_json(
         self,
@@ -402,12 +410,10 @@ class LlmClient:
             "temperature": self.temperature,
             "max_tokens": max_tokens,
         }
-        # 视觉只做 OCR。实测本供应商不传该字段约 16s/帧，显式 low 约
-        # 34s/帧——传字段反而会开启思考模式。因此只在用户全局显式配置了
-        # reasoning_effort 时跟随 low；默认不主动开启。供应商不认这个字段
-        # 时 _post 会在 400 后剥离重试。
-        if self.reasoning_effort:
-            payload["reasoning_effort"] = "low"
+        # 视觉只做 OCR。默认不传该字段；只有显式配置 vision_reasoning_effort
+        # 时才下发，避免文本侧的 high/medium 把视觉也拖进思考模式。
+        if self.vision_reasoning_effort:
+            payload["reasoning_effort"] = self.vision_reasoning_effort
         data = self._post(payload)
         self._charge(data)
         msg = (data.get("choices") or [{}])[0].get("message", {}) or {}
@@ -453,5 +459,6 @@ def build_client(cfg, *, session_id: str | None = None) -> LlmClient | None:
         timeout_s=cfg.timeout_s,
         temperature=cfg.temperature,
         reasoning_effort=getattr(cfg, "reasoning_effort", None),
+        vision_reasoning_effort=getattr(cfg, "vision_reasoning_effort", None),
         session_id=session_id,
     )

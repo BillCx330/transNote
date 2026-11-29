@@ -465,7 +465,7 @@ body.reader-immersive .note-paper h2, body.reader-immersive .note-paper h3 { scr
 /* 复制时不要同时拿到视觉层和 MathML 两份文本；MathML 保留给读屏。 */
 .note-paper .katex-html { user-select: none; }
 .katex.math-search-hit { background: rgba(255, 212, 0, .22); border-radius: 3px; }
-.katex.math-search-hit.current { outline: 2px solid var(--accent); outline-offset: 2px; }
+.katex.math-search-hit.current { outline: 2px solid var(--mark-ring); outline-offset: 2px; }
 
 .reader-topbar {
   display: flex;

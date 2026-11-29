@@ -107,7 +107,8 @@ def test_max_steps_stops_the_loop():
     ])
     res = run_agent(client, system="s", user="u", tools=[_tool(lambda x: "ok")], max_steps=3)
     assert res.stop == "max_steps"
-    assert len(client.seen) == 3
+    # 第 4 次是撤掉工具后的强制收尾请求。
+    assert len(client.seen) == 4
 
 
 def test_max_tool_calls_returns_error_to_model():

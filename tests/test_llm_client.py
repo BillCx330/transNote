@@ -62,6 +62,26 @@ def test_retries_on_429_then_succeeds(monkeypatch):
     assert c.usage.retries == 1
 
 
+def test_extract_json_ignores_trailing_prose():
+    assert LlmClient._extract_json('前言 {"a": 1} 后记 {"b": 2}') == {"a": 1}
+
+
+def test_vision_does_not_inherit_text_reasoning(tmp_path):
+    img = tmp_path / "frame.jpg"
+    img.write_bytes(b"\xff\xd8\xff\xd9")
+    c = LlmClient("https://example.com/v1", "m", "k", reasoning_effort="high")
+    seen: dict = {}
+
+    def fake_post(payload):
+        seen.update(payload)
+        return {"choices": [{"message": {"content": "画面文字"}}]}
+
+    c._post = fake_post
+    c._charge = lambda _data: None
+    assert c.chat_vision("s", "u", [img]) == "画面文字"
+    assert "reasoning_effort" not in seen
+
+
 def test_retry_after_does_not_overwrite_request_headers(monkeypatch):
     monkeypatch.setattr(client_mod.time, "sleep", lambda _s: None)
     limited = FakeResponse(429)
@@ -86,8 +106,8 @@ def test_chat_tools_retries_truncated_output(monkeypatch):
     assert reply.message.get("content") == '{"a": 1}'
 
 
-def test_chat_vision_only_forces_low_when_thinking_is_enabled(tmp_path):
-    """不显式开思考时别传 reasoning_effort：实测显式 low 反而慢一倍。"""
+def test_chat_vision_reasoning_is_independent(tmp_path):
+    """视觉默认不跟随文本思考开关；只有显式 vision_reasoning_effort 才下发。"""
     img = tmp_path / "x.jpg"
     img.write_bytes(b"\xff\xd8\xff\xd9")
 
@@ -106,7 +126,8 @@ def test_chat_vision_only_forces_low_when_thinking_is_enabled(tmp_path):
         return seen
 
     assert "reasoning_effort" not in run()
-    assert run(reasoning_effort="high")["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in run(reasoning_effort="high")
+    assert run(vision_reasoning_effort="low")["reasoning_effort"] == "low"
 
 
 def test_retries_on_timeout_then_succeeds(monkeypatch):

@@ -183,8 +183,8 @@ def _convert_commands(text: str) -> str:
             i = j
             continue
         if name in {"mathbb", "mathcal"}:
-            if j < n and text[j] == "{":
-                inner, j = _read_group(text, j)
+            inner, j = _read_arg(text, j)
+            if inner:
                 table = _BLACKBOARD if name == "mathbb" else _CAL
                 mapped = "".join(table.get(c, c) for c in inner.strip())
                 out.append(mapped)

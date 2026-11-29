@@ -253,6 +253,20 @@ def test_table_cell_math_with_pipe_does_not_split_columns(tmp_path: Path) -> Non
     assert table.rows[1].cells[0].text == "|A|"
 
 
+def test_normal_inline_code_keeps_consolas(tmp_path: Path) -> None:
+    md = "## 代码\n\n调用 `print(x)` 输出结果。\n"
+    out = tmp_path / "inline-code.docx"
+    markdown_to_docx(md, out)
+    from docx import Document
+
+    runs = [
+        run for p in Document(out).paragraphs for run in p.runs
+        if run.text == "print(x)"
+    ]
+    assert runs
+    assert runs[0].font.name == "Consolas"
+
+
 def test_math_inside_inline_code_does_not_export_as_symbols(tmp_path: Path) -> None:
     md = "## 公式\n\n计算机存储 `$0,1$` 串，成绩 `$10\\%$`。\n"
     out = tmp_path / "code-math.docx"
