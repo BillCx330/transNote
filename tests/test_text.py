@@ -36,6 +36,14 @@ def test_parse_srt_tolerates_bom_crlf_and_multiline():
     assert cues[0].text == "第一行 第二行"
 
 
+def test_fmt_segments_can_include_timestamps():
+    from transnote.summarize.text import fmt_segments
+
+    seg = Segment(id="s1", start_ms=62_000, end_ms=63_000, text="正文", source="asr")
+    assert fmt_segments([seg]) == "[1] 正文"
+    assert fmt_segments([seg], with_ts=True) == "[1 01:02] 正文"
+
+
 def test_parse_srt_accepts_vtt_short_timestamps():
     text = "00:01.000 --> 00:03.500\n短时间戳\n"
     cues = parse_srt(text)
@@ -176,6 +184,27 @@ def test_sections_from_chapters():
     assert [s.title for s in out] == ["第一节", "第二节"]
     assert all(s.source == "view_point" for s in out)
     assert len(out[0].seg_ids) == 4
+
+
+def test_sections_fill_gap_between_chapters():
+    segs = [Segment(f"s{i}", i * 1000, (i + 1) * 1000, "内容", "subtitle") for i in range(10)]
+    chapters = [
+        {"title": "第一章", "start_time": 0, "end_time": 3},
+        {"title": "第二章", "start_time": 5, "end_time": 10},
+    ]
+    out = build_sections(segs, chapters, 10_000, window_ms=60_000, min_sections=2)
+    assert [s.title for s in out] == ["第一章", "第二章"]
+    assert {sid for sec in out for sid in sec.seg_ids} == {s.id for s in segs}
+
+
+def test_section_window_snaps_to_largest_silence_without_punctuation():
+    from transnote.enrich.segment import _snap_boundary
+
+    segs = [
+        Segment("s0", 0, 1_000, "没有标点", "subtitle"),
+        Segment("s1", 5_000, 6_000, "也没有标点", "subtitle"),
+    ]
+    assert _snap_boundary(segs, 3_000, tolerance_ms=5_000) == 3_000
 
 
 def test_sections_fixed_window_snaps_to_sentence():

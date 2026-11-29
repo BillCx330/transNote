@@ -467,6 +467,12 @@ body.reader-immersive .note-paper h2, body.reader-immersive .note-paper h3 { scr
 .katex.math-search-hit { background: rgba(255, 212, 0, .22); border-radius: 3px; }
 .katex.math-search-hit.current { outline: 2px solid var(--mark-ring); outline-offset: 2px; }
 
+.reader-foot-nav { display: none; gap: 8px; justify-content: space-between; padding: 18px 0; border-top: 1px solid var(--hair); margin-top: 24px; }
+@media (max-width: 1180px) { .reader-foot-nav { display: flex; } }
+
+.reader-lightbox { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 4vw; background: rgba(0, 0, 0, .78); cursor: zoom-out; }
+.reader-lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; box-shadow: 0 12px 40px rgba(0, 0, 0, .35); }
+
 .reader-topbar {
   display: flex;
   align-items: center;

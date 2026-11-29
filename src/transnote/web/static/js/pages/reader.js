@@ -55,12 +55,18 @@ function auditHtml(audit, fm) {
   const count = Number(audit?.fabrication_count ?? fm.fabrication_issues ?? 0);
   const strictTypes = ['事实错误', '编造', '归属'];
   const others = (audit?.issues || []).filter((x) => !strictTypes.includes(x.type));
+  const hard = audit?.hard_warnings || [];
   const blocks = [];
   if (audit?.factcheck_error) {
     blocks.push(`<div class="audit-box warn">
       <div class="audit-head"><b>事实核查未完成</b><span class="mini">${esc(audit.factcheck_error)}</span></div>
       <div class="mini">这份笔记仍然可用，但事实/归属风险没有被系统核对。</div>
     </div>`);
+  }
+  if (hard.length) {
+    blocks.push(`<details class="audit-box warn"><summary>结构自检 ${esc(hard.length)} 条</summary>
+      <ul class="audit-list">${hard.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+    </details>`);
   }
   if (count > 0) {
     const items = fab.map((x) => `<li><span class="badge danger">${esc(x.type || '编造')}</span> ${esc(x.detail || '')}</li>`).join('');
@@ -303,6 +309,11 @@ export default async function reader({ params, query }) {
         </div>
       </aside>
     </div>
+    <div class="reader-foot-nav">
+      <button class="btn small" data-reader-prev ${pos <= 0 ? 'disabled' : ''}>← 上一集</button>
+      <a class="btn small" href="/courses/${encodeURIComponent(courseId)}" data-link>返回合集</a>
+      <button class="btn small" data-reader-next ${pos < 0 || pos >= eps.length - 1 ? 'disabled' : ''}>下一集 →</button>
+    </div>
     <div class="match-float" id="match-float" hidden><span class="mini" id="match-float-count">0/0</span><button class="search-nav" id="match-float-prev" title="上一个匹配" aria-label="上一个匹配">↑</button><button class="search-nav" id="match-float-next" title="下一个匹配" aria-label="下一个匹配">↓</button></div>`;
 
   const paper = page.querySelector('#note-paper');
@@ -372,14 +383,30 @@ export default async function reader({ params, query }) {
     e.preventDefault();
   });
   paper.querySelectorAll('img').forEach((img) => {
+    img.loading = 'lazy';
+    img.style.cursor = 'zoom-in';
+    img.addEventListener('click', () => {
+      const overlay = document.createElement('div');
+      overlay.className = 'reader-lightbox';
+      const big = document.createElement('img');
+      big.src = img.src;
+      big.alt = img.alt || '';
+      overlay.appendChild(big);
+      overlay.addEventListener('click', () => overlay.remove());
+      document.body.appendChild(overlay);
+    });
     const src = img.getAttribute('src') || '';
     if (src.startsWith('frames/')) {
       img.src = `/api/frame?course_id=${encodeURIComponent(courseId)}&idx=${idx}&name=${encodeURIComponent(src.slice(7))}`;
     }
   });
   if (pos >= 0) {
-    page.querySelector('#reader-prev')?.addEventListener('click', () => { if (pos > 0) navigate(`/courses/${encodeURIComponent(courseId)}/episodes/${eps[pos - 1].idx}`); });
-    page.querySelector('#reader-next')?.addEventListener('click', () => { if (pos < eps.length - 1) navigate(`/courses/${encodeURIComponent(courseId)}/episodes/${eps[pos + 1].idx}`); });
+    const goPrev = () => { if (pos > 0) navigate(`/courses/${encodeURIComponent(courseId)}/episodes/${eps[pos - 1].idx}`); };
+    const goNext = () => { if (pos < eps.length - 1) navigate(`/courses/${encodeURIComponent(courseId)}/episodes/${eps[pos + 1].idx}`); };
+    page.querySelector('#reader-prev')?.addEventListener('click', goPrev);
+    page.querySelector('#reader-next')?.addEventListener('click', goNext);
+    page.querySelectorAll('[data-reader-prev]').forEach((el) => el.addEventListener('click', goPrev));
+    page.querySelectorAll('[data-reader-next]').forEach((el) => el.addEventListener('click', goNext));
   }
   page.querySelector('#reader-docx')?.addEventListener('click', () => window.open(`/api/export/docx?course_id=${encodeURIComponent(courseId)}&idx=${idx}`, '_blank'));
   page.querySelector('#reader-rerun')?.addEventListener('click', async () => {
@@ -394,9 +421,15 @@ export default async function reader({ params, query }) {
       toast('已删除笔记'); navigate(`/courses/${encodeURIComponent(courseId)}`);
     } catch (e) { toast(e.message, 'error'); }
   });
-  let size = 16;
-  page.querySelector('#font-inc')?.addEventListener('click', () => { size = Math.min(22, size + 1); paper.style.fontSize = `${size}px`; });
-  page.querySelector('#font-dec')?.addEventListener('click', () => { size = Math.max(13, size - 1); paper.style.fontSize = `${size}px`; });
+  let size = Number(localStorage.getItem('tn-reader-font')) || 16;
+  paper.style.fontSize = `${size}px`;
+  const setFontSize = (next) => {
+    size = Math.max(13, Math.min(22, next));
+    paper.style.fontSize = `${size}px`;
+    localStorage.setItem('tn-reader-font', String(size));
+  };
+  page.querySelector('#font-inc')?.addEventListener('click', () => setFontSize(size + 1));
+  page.querySelector('#font-dec')?.addEventListener('click', () => setFontSize(size - 1));
 
   const immersiveBtn = page.querySelector('#reader-immersive');
   const setImmersive = (on) => {

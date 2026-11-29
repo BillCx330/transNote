@@ -186,6 +186,20 @@ def _run_stage(ctx: Ctx, stage: str, key: str, *, force: bool) -> bool:
 
     ctx.db.ensure_jobs(ep.id, [stage])
     ctx.db.start_job(ep.id, stage)
+    original_progress = ctx.progress
+    last_renew = [0.0]
+
+    def _progress_with_lease(frac: float, msg: str) -> None:
+        now = time.monotonic()
+        if now - last_renew[0] >= 120:
+            last_renew[0] = now
+            try:
+                ctx.db.renew_job(ep.id, stage)
+            except Exception:
+                pass
+        original_progress(frac, msg)
+
+    ctx.progress = _progress_with_lease
     try:
         HANDLERS[stage](ctx)
     except TransNoteError as e:
@@ -194,6 +208,8 @@ def _run_stage(ctx: Ctx, stage: str, key: str, *, force: bool) -> bool:
     except Exception as e:  # 未预期异常也要落库，否则排查时一片空白
         ctx.db.finish_job(ep.id, stage, "failed", ErrorCode.INTERNAL, f"{type(e).__name__}: {e}")
         raise
+    finally:
+        ctx.progress = original_progress
     ctx.store.record(ctx.db, key, ep.id, stage, path, _fp(ctx.cfg, stage))
     ctx.db.finish_job(ep.id, stage, "done")
     return True

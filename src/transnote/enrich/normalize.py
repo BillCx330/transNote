@@ -119,7 +119,8 @@ def _merge_fragments(segs: list[Segment]) -> list[Segment]:
         # 比单独标记成噪声更难处理。
         noise = _is_noise(buf.text, buf.end_ms - buf.start_ms)
         if short and gap < 500 and not noise:
-            conf = buf.confidence if s.confidence is None else s.confidence
+            confs = [c for c in (buf.confidence, s.confidence) if c is not None]
+            conf = min(confs) if confs else None
             buf = Segment(
                 id=buf.id,
                 start_ms=buf.start_ms,
@@ -144,6 +145,9 @@ def _cps_flag(seg: Segment) -> float | None:
     不含空格），正常约 8–25 字符/秒。用同一套 1.5–12 会把正常英文
     大量误标成 low_conf。
     """
+    # 极短语气句不做 CPS 推断；人工字幕仍可标出明显异常的语速。
+    if len(seg.text.strip()) < 4:
+        return None
     dur = seg.end_ms - seg.start_ms
     if dur <= 0:
         return None
@@ -167,13 +171,23 @@ def normalize(
     drop_noise: bool = True,
     t2s: bool = True,
 ) -> list[Segment]:
-    segs = _dedupe(segments)
+    # 繁转简必须在去重/合并之前：否则“這個”和“这个”会被当成两句，
+    # 也无法把同义的繁体/简体碎片合并。
+    texts = _maybe_t2s([s.text for s in segments], t2s)
+    prepared = [
+        Segment(
+            id=s.id, start_ms=s.start_ms, end_ms=s.end_ms,
+            text=text, source=s.source, confidence=s.confidence,
+            flags=list(s.flags),
+        )
+        for s, text in zip(segments, texts)
+    ]
+    segs = _dedupe(prepared)
     segs = _merge_fragments(segs)
-    texts = _maybe_t2s([s.text for s in segs], t2s)
 
     out: list[Segment] = []
-    for i, (seg, text) in enumerate(zip(segs, texts), start=1):
-        text = re.sub(r"\s+", " ", text).strip()
+    for i, seg in enumerate(segs, start=1):
+        text = re.sub(r"\s+", " ", seg.text).strip()
         if not text:
             continue
         text = _fix_punct(text)

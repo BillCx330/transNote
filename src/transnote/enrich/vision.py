@@ -40,7 +40,7 @@ def _no_visual_info(text: str) -> bool:
     return any(text.startswith(p) for p in _NO_VISUAL_INFO)
 
 
-def _same_screen_hash(a: str, b: str, *, threshold: int = 4) -> bool:
+def _same_screen_hash(a: str, b: str, *, threshold: int = 1) -> bool:
     """64 位 dHash 的汉明距离；阈值取小一些，避免把改了公式的 PPT 误判成同页。"""
     if not a or not b or len(a) != len(b):
         return False
@@ -208,10 +208,11 @@ class FrameGrabber:
     def _vision_text(
         self, out: Path, at_ms: int, sec: Section | None, reason: str,
         *, client=None,
-    ) -> tuple[str, float]:
+    ) -> tuple[str, float, bool]:
         """调视觉模型读一张图；并发时每次用独立 client，避免看门狗互杀。
 
-        返回 (画面文字, 耗时秒)。失败只记日志，不抛给调用方。
+        返回 (画面文字, 耗时秒, 是否明确无有效信息)。最后一项用于把空白帧
+        从 max_frames 预算里剔除；视觉调用失败时不算空白，保留图片。
         """
         cfg = self.ctx.cfg
         if not cfg.llm.vision_model:
@@ -229,9 +230,10 @@ class FrameGrabber:
             )
             owned = True
         if client is None:
-            return "", 0.0
+            return "", 0.0, False
         started = time.monotonic()
         text = ""
+        no_info = False
         try:
             raw = client.chat_vision(
                 VISION_SYSTEM,
@@ -248,6 +250,8 @@ class FrameGrabber:
             # 把它当噪声跳过，存空串让两边判据一致。
             if raw and not _no_visual_info(raw):
                 text = raw
+            else:
+                no_info = bool(raw)
         except Exception as e:
             self._say(
                 f"  画面转文字失败（{type(e).__name__}: {str(e)[:100]}），只保留图片"
@@ -259,7 +263,7 @@ class FrameGrabber:
                     with self._lock:
                         self._owned_usage.add(usage)
                 client.close()
-        return text, time.monotonic() - started
+        return text, time.monotonic() - started, no_info
 
     def _append(
         self, at_ms: int, reason: str, sec: Section | None, out: Path,
@@ -345,7 +349,15 @@ class FrameGrabber:
                 "跳过视觉转写。"
             )
         sec = section_at(self._sections(), at_ms)
-        text, vision_s = self._vision_text(out, at_ms, sec, reason, client=self._client)
+        text, vision_s, no_info = self._vision_text(
+            out, at_ms, sec, reason, client=self._client
+        )
+        if no_info:
+            try:
+                out.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise FrameSkipped("画面没有有效信息，不占用帧数")
         return self._append(
             at_ms, reason, sec, out, text, grab_s, vision_s,
             include_image=include_image, phash=phash,
@@ -444,7 +456,14 @@ class FrameGrabber:
                 )
                 pending.append((i, at, reason, out, sec, grab_s, future, phash))
             for i, at, reason, out, sec, grab_s, future, phash in pending:
-                text, vision_s = future.result()
+                text, vision_s, no_info = future.result()
+                if no_info:
+                    try:
+                        out.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    results[i] = "画面没有有效信息，未计入帧数"
+                    continue
                 results[i] = self._append(
                     at, reason, sec, out, text, grab_s, vision_s,
                     include_image=include_image, phash=phash,
@@ -462,8 +481,11 @@ VISION_PROMPT = """这是课程视频在 {ts} 的截图，所属章节「{sectio
 
 请按画面实际内容输出：
 - 公式/推导：用 LaTeX（行内 $...$，独立成行 $$...$$）
-- 代码：保留缩进，放进 ``` 代码块
+- 代码：保留缩进，放进 ``` 代码块，并标注语言；只转写画面里可见的代码
+- 表格：用 Markdown 表格完整还原行列；看不清的格子写 `[模糊]`
 - 图表：说明坐标轴、趋势、关键数值
 - 表格/文字：忠实转写要点
+- 忽略 IDE 侧边栏、浏览器标签、B 站水印、鼠标指针等无关界面
+- 画面遮挡、模糊或只露出一半时，明确写 `[模糊]` 或 `[被遮挡]`，严禁按章节标题/线索脑补
 
 如果画面没有有效信息（例如纯人脸、空白 PPT），只回答：无有效画面信息。"""

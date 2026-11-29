@@ -51,6 +51,8 @@ _VIDEO_CONTEXT = re.compile(
     r"(视频|画面|老师|演示|运行|输出|结果|屏幕|界面|第\s*\d+\s*行|代码|设置|面板)"
 )
 _LIST_PREFIX = re.compile(r"^\s*(?:\d+[.、)]|[-*+])\s*")
+_BOLD_LEAD = re.compile(r"^\s*\*\*(.+?)\*\*\s*[：:]?\s*")
+_BLOCKQUOTE = re.compile(r"^(?:\s*>\s*)+")
 _HOTKEY = re.compile(
     r"(?:\b(?:Ctrl|Alt|Shift|Cmd|Command|Meta)\s*\+[^\s，。；、）)]+"
     r"|\bF(?:[1-9]|1[0-2])\b)"
@@ -58,7 +60,7 @@ _HOTKEY = re.compile(
 
 
 _STRONG_SPECIFIC = re.compile(
-    r"(第\s*\d+\s*[行页个章节]|\.[A-Za-z0-9]{1,6}\b|[A-Za-z_][A-Za-z0-9_]*\(\))"
+    r"(第\s*\d+\s*[行页个章节]|\.[A-Za-z][A-Za-z0-9]{1,5}\b|[A-Za-z_][A-Za-z0-9_]*\(\))"
 )
 
 
@@ -92,6 +94,7 @@ def _claims_from_note(note: str) -> list[Claim]:
     seen: set[str] = set()
     in_fence = False
     author_section = False
+    author_level = 0
     for raw in (note or "").splitlines():
         line = raw.strip()
         if line.startswith("```"):
@@ -100,7 +103,13 @@ def _claims_from_note(note: str) -> list[Claim]:
         if in_fence:
             continue
         if line.startswith("#"):
-            author_section = bool(_AUTHOR_HEADING.match(_heading_title(line)))
+            level = len(line) - len(line.lstrip("#"))
+            title = _heading_title(line)
+            # ### 子标题不能把上面的「学习建议」作者区重置掉。
+            if author_section and level > author_level:
+                continue
+            author_section = bool(_AUTHOR_HEADING.match(title))
+            author_level = level
             continue
         if not line or line.startswith("!["):
             continue
@@ -111,6 +120,9 @@ def _claims_from_note(note: str) -> list[Claim]:
             if not quote or quote.startswith("```"):
                 continue
             base = _LIST_PREFIX.sub("", quote).strip()
+            base = _BLOCKQUOTE.sub("", base).strip()
+            base = _BOLD_LEAD.sub(r"\1：", base).strip()
+            base = _LIST_PREFIX.sub("", base).strip()
             if not base or _ATTR_NEG.search(base):
                 continue
             attr = bool(_ATTR.search(base))

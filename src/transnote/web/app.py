@@ -182,6 +182,9 @@ async def _reject_cross_origin_writes(request, call_next):
     """
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         origin = request.headers.get("origin")
+        site = (request.headers.get("sec-fetch-site") or "").lower()
+        if site == "cross-site":
+            return JSONResponse({"detail": "跨站请求被拒绝"}, status_code=403)
         if origin and not _origin_allowed(origin, request.headers.get("host", "")):
             return JSONResponse({"detail": "跨站请求被拒绝"}, status_code=403)
     return await call_next(request)

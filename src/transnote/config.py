@@ -264,7 +264,7 @@ class FramesConfig(_Section):
     # 默认 2 路，接口限流严格时可降到 1。
     vision_concurrency: int = Field(default=2, ge=1, le=4)
     min_gap_ms: int = 2500
-    width: int = 800
+    width: int = 1280
     jpeg_quality: int = 3
 
 

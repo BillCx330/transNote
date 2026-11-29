@@ -103,35 +103,49 @@ class LlmClient:
         self.temperature = temperature
         self.max_retries = max_retries
         self.usage = Usage()
+        # 供应商能力缓存：某些兼容端点不认 response_format/reasoning_effort，
+        # 第一次 400 后记住，别每次请求都先失败一次。
+        self._no_response_format = False
+        self._no_reasoning_effort = False
         # OpenCode Go 要求稳定会话头；其它供应商会忽略这个自定义头。
         # 同一集的所有调用复用同一个 id，便于服务端做路由与 prompt 缓存。
         self.session_id = session_id or f"transnote-{uuid.uuid4().hex}"
-        # 复用连接：每集要发 4–6 次请求，每次新建 Client 都要一次 TLS 握手。
-        # 200 集就是上千次多余的握手，弱网下非常明显。
-        self._http: httpx.Client | None = None
+        # 每线程独立连接：并发视觉/写作请求各自持有自己的 httpx.Client，
+        # 一个请求超时只关自己的连接，不会连带杀掉同刻其它正常请求。
+        self._http_local = threading.local()
+        self._http_clients: set[httpx.Client] = set()
         self._http_lock = threading.Lock()
 
     def _client(self) -> httpx.Client:
-        with self._http_lock:
-            if self._http is None:
-                self._http = httpx.Client(timeout=self.timeout_s)
-            return self._http
+        client = getattr(self._http_local, "client", None)
+        if client is None:
+            client = httpx.Client(timeout=self.timeout_s)
+            self._http_local.client = client
+            with self._http_lock:
+                self._http_clients.add(client)
+        return client
 
-    def _abort_request(self) -> None:
-        """看门狗：超过总时长后主动关闭连接，避免服务端慢速心跳把 read timeout 拖死。"""
+    def _abort_request(self, client: httpx.Client) -> None:
+        """看门狗：只关闭触发超时的那条连接，不影响其它线程。"""
+        if getattr(self._http_local, "client", None) is client:
+            self._http_local.client = None
         with self._http_lock:
-            http, self._http = self._http, None
-        if http is not None:
-            try:
-                http.close()
-            except Exception:
-                pass
+            self._http_clients.discard(client)
+        try:
+            client.close()
+        except Exception:
+            pass
 
     def close(self) -> None:
+        self._http_local.client = None
         with self._http_lock:
-            http, self._http = self._http, None
-        if http is not None:
-            http.close()
+            clients = list(self._http_clients)
+            self._http_clients.clear()
+        for client in clients:
+            try:
+                client.close()
+            except Exception:
+                pass
 
     def __enter__(self) -> "LlmClient":
         return self
@@ -140,6 +154,10 @@ class LlmClient:
         self.close()
 
     def _post(self, payload: dict) -> dict:
+        if self._no_response_format:
+            payload = {k: v for k, v in payload.items() if k != "response_format"}
+        if self._no_reasoning_effort:
+            payload = {k: v for k, v in payload.items() if k != "reasoning_effort"}
         # 允许单次调用覆盖思考强度（视觉转文字用 low），默认仍跟随配置。
         if self.reasoning_effort and "reasoning_effort" not in payload:
             payload = {**payload, "reasoning_effort": self.reasoning_effort}
@@ -156,13 +174,16 @@ class LlmClient:
         max_tokens = payload.get("max_tokens")
         for attempt in range(self.max_retries + 1):
             attempt_started = time.monotonic()
+            http = self._client()
             # read timeout 会被服务端慢速分块/心跳重置；这里再加一道总时长看门狗。
-            timer = threading.Timer(max(0.1, float(self.timeout_s)), self._abort_request)
+            timer = threading.Timer(
+                max(0.1, float(self.timeout_s)), self._abort_request, args=(http,)
+            )
             timer.daemon = True
             timer.start()
             try:
                 try:
-                    r = self._client().post(
+                    r = http.post(
                         f"{self.base_url}/chat/completions", json=payload, headers=headers
                     )
                 finally:
@@ -173,16 +194,18 @@ class LlmClient:
                     body = r.text[:300]
                     # 有的供应商不认 response_format / reasoning_effort，去掉再试一次
                     if r.status_code == 400 and "response_format" in payload:
+                        self._no_response_format = True
                         payload = {k: v for k, v in payload.items() if k != "response_format"}
                         continue
                     if r.status_code == 400 and "reasoning_effort" in payload:
+                        self._no_reasoning_effort = True
                         payload = {k: v for k, v in payload.items() if k != "reasoning_effort"}
                         continue
                     raise FatalError(
                         ErrorCode.LLM_FAILED, f"HTTP {r.status_code}: {body}"
                     )
                 return r.json()
-            except (httpx.HTTPError, RuntimeError) as e:
+            except (httpx.HTTPError, RuntimeError, ValueError) as e:
                 last = e
                 if attempt >= self.max_retries:
                     logger.warning(

@@ -283,6 +283,27 @@ def markdown_to_docx(md: str, out: Path, *, document=None, base_dir: Path | None
             run.font.name = "Consolas"
             continue
 
+        # 多行块级公式：内部行可能以 > / - / * / | 开头，不能交给后面的
+        # 引用/列表/表格分支拆碎。
+        if stripped.startswith("$$") and stripped.count("$$") == 1:
+            flush()
+            block = [line]
+            i += 1
+            while i < len(lines):
+                block.append(lines[i])
+                if "$$" in lines[i]:
+                    i += 1
+                    break
+                i += 1
+            content = "\n".join(block).replace("$$", "").strip("\n")
+            p = doc.add_paragraph()
+            p.paragraph_format.line_spacing = 1.2
+            for j, ln in enumerate(content.splitlines()):
+                if j:
+                    p.add_run().add_break()
+                p.add_run(render_math_text(ln))
+            continue
+
         m = _HEADING.match(stripped)
         if m:
             flush()

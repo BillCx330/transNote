@@ -139,5 +139,53 @@ def test_login_state_detects_expired_cookie(monkeypatch) -> None:
     assert client.login_state() is False
 
 
+def test_subtitle_body_does_not_leak_cookie_to_cdn(monkeypatch) -> None:
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def read(self) -> bytes:
+            return b'{"body":[]}'
+
+    client = BiliClient()
+    client._cookie_header = "SESSDATA=secret"
+    client.rate.acquire = lambda: None
+    seen: dict = {}
+
+    def fake_urlopen(req, **_kw):
+        seen["cookie"] = req.get_header("Cookie")
+        return Resp()
+
+    monkeypatch.setattr(
+        "transnote.source.bili_api.urllib.request.urlopen", fake_urlopen
+    )
+    client.subtitle_body("https://aisubtitle.hdslb.com/bfs/subtitle/x.json")
+    assert seen["cookie"] is None
+
+
+def test_login_state_rechecks_after_ttl(monkeypatch) -> None:
+    import transnote.source.bili_api as bili_api
+
+    client = BiliClient()
+    client._cookie_header = "SESSDATA=abc"
+    calls: list[int] = []
+
+    def fake(_url: str, _params=None):
+        calls.append(1)
+        return {"data": {"isLogin": len(calls) == 1}}
+
+    times = iter([0.0, 0.0, 301.0])
+    monkeypatch.setattr(bili_api.time, "monotonic", lambda: next(times))
+    monkeypatch.setattr(client, "get_json", fake)
+    assert client.login_state() is True
+    assert client.login_state() is True       # 5 分钟内用缓存
+    assert len(calls) == 1
+    assert client.login_state() is False      # 超过 TTL 重新验证
+    assert len(calls) == 2
+
+
 def test_login_state_without_cookie_is_false() -> None:
     assert BiliClient().login_state() is False

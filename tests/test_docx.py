@@ -253,6 +253,21 @@ def test_table_cell_math_with_pipe_does_not_split_columns(tmp_path: Path) -> Non
     assert table.rows[1].cells[0].text == "|A|"
 
 
+def test_multiline_display_math_does_not_become_list_or_quote(tmp_path: Path) -> None:
+    md = (
+        "## 公式\n\n$$\n\\begin{aligned}\n> a &= b \\\\\n- c &= d\n\\end{aligned}\n$$\n"
+    )
+    out = tmp_path / "display-math.docx"
+    markdown_to_docx(md, out)
+    from docx import Document
+
+    doc = Document(out)
+    text = "\n".join(p.text for p in doc.paragraphs)
+    assert "$$" not in text
+    assert "a" in text and "c" in text
+    assert not any(p.style.name in {"List Bullet", "Quote"} for p in doc.paragraphs)
+
+
 def test_normal_inline_code_keeps_consolas(tmp_path: Path) -> None:
     md = "## 代码\n\n调用 `print(x)` 输出结果。\n"
     out = tmp_path / "inline-code.docx"

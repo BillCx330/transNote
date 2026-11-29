@@ -13,7 +13,9 @@ export default async function runs() {
   let mode = '';
   let idleKey = '';
   let failedKey = null;
-  let hiddenLogs = 0;
+  let hiddenSeq = 0;
+  let currentLogSeq = 0;
+  let currentWindowStart = 0;
   let renderedLogs = [];
   let logPinned = true;
   let currentLogs = [];
@@ -72,7 +74,9 @@ export default async function runs() {
     </div></div>
     <div class="card"><div class="card-head"><h2>运行日志</h2><div class="right"><button class="btn small subtle" id="log-copy">复制</button><button class="btn small subtle" id="log-clear">清屏</button></div></div><div class="card-body"><div class="log-box" id="log-box"></div></div></div>`;
     mode = 'running';
-    hiddenLogs = 0;
+    hiddenSeq = 0;
+    currentLogSeq = 0;
+    currentWindowStart = 0;
     renderedLogs = [];
     logPinned = true;
 
@@ -90,11 +94,12 @@ export default async function runs() {
       } catch (e) { toast(e.message, 'error'); }
     });
     left.querySelector('#log-copy')?.addEventListener('click', () => {
-      const visible = currentLogs.slice(hiddenLogs).map(cleanLogLine).join('\n');
+      const skip = Math.min(currentLogs.length, Math.max(0, hiddenSeq - currentWindowStart));
+      const visible = currentLogs.slice(skip).map(cleanLogLine).join('\n');
       copyText(visible || '（暂无日志）');
     });
     left.querySelector('#log-clear')?.addEventListener('click', () => {
-      hiddenLogs = currentLogs.length;
+      hiddenSeq = currentLogSeq;
       renderedLogs = [];
       const box = left.querySelector('#log-box');
       if (box) box.innerHTML = '';
@@ -103,13 +108,16 @@ export default async function runs() {
     box?.addEventListener('scroll', () => { logPinned = atBottom(box); });
   }
 
-  function updateLogs(logs) {
+  function updateLogs(logs, seq = 0, windowStart = 0) {
     currentLogs = logs;
-    if (hiddenLogs > logs.length) {
-      hiddenLogs = 0;
+    currentLogSeq = Number(seq) || 0;
+    currentWindowStart = Number(windowStart) || 0;
+    if (hiddenSeq > currentLogSeq) {
+      hiddenSeq = 0;
       renderedLogs = [];
     }
-    const visible = logs.slice(hiddenLogs);
+    const skip = Math.min(logs.length, Math.max(0, hiddenSeq - currentWindowStart));
+    const visible = logs.slice(skip);
     const box = left.querySelector('#log-box');
     if (!box) return;
 
@@ -179,7 +187,7 @@ export default async function runs() {
     left.querySelector('#run-error').innerHTML = running.last_error
       ? `<div class="error-banner"><b>${esc(running.last_error.code || '错误')}</b> · ${esc(running.last_error.message || '')}<div class="mini">${esc(running.last_error.hint || '')}</div></div>`
       : '';
-    updateLogs(running.logs || []);
+    updateLogs(running.logs || [], running.log_seq, running.log_window_start);
   }
 
   function idleLeft(status) {

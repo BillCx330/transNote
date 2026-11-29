@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import threading
+
 import httpx
 import pytest
 
@@ -60,6 +62,22 @@ def test_retries_on_429_then_succeeds(monkeypatch):
     assert c.chat_json("s", "u") == {"a": 1}
     assert len(http.payloads) == 2
     assert c.usage.retries == 1
+
+
+def test_client_uses_one_http_client_per_thread():
+    c = LlmClient("https://example.com/v1", "m", "k")
+    clients: dict[int, object] = {}
+
+    def worker() -> None:
+        clients[threading.get_ident()] = c._client()
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len({id(x) for x in clients.values()}) == 2
+    c.close()
 
 
 def test_extract_json_ignores_trailing_prose():
@@ -154,6 +172,27 @@ def test_drops_response_format_when_provider_rejects_it(monkeypatch):
     assert "response_format" not in http.payloads[1]
 
 
+def test_remembers_unsupported_response_format(monkeypatch):
+    monkeypatch.setattr(client_mod.time, "sleep", lambda _s: None)
+    c, http = _client([FakeResponse(400), _ok(), _ok()])
+    assert c.chat_json("s", "u") == {"a": 1}
+    assert c.chat_json("s", "u") == {"a": 1}
+    # 第一次请求 + 去掉字段重试 + 第二次请求；第二次不再先失败一次。
+    assert "response_format" not in http.payloads[2]
+
+
+def test_retries_dirty_json_200_response(monkeypatch):
+    monkeypatch.setattr(client_mod.time, "sleep", lambda _s: None)
+
+    class Dirty(FakeResponse):
+        def json(self):
+            raise ValueError("not json")
+
+    c, http = _client([Dirty(200), _ok()])
+    assert c.chat_json("s", "u") == {"a": 1}
+    assert len(http.payloads) == 2
+
+
 def test_other_400_is_fatal_with_body():
     """去掉 response_format 后仍然 400：报错并带上服务端原文。"""
     c, http = _client([FakeResponse(400), FakeResponse(400, {"error": "bad model"})])
@@ -217,7 +256,7 @@ def test_total_timeout_aborts_a_hung_request():
         timeout_s=0.1,
         max_retries=0,
     )
-    c._http = HungHttp()  # type: ignore[assignment]
+    c._http_local.client = HungHttp()  # type: ignore[assignment]
     started = time.monotonic()
     with pytest.raises(TransNoteError) as exc:
         c.chat_json("s", "u")

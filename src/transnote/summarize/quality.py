@@ -89,6 +89,9 @@ def _structure_issues(md: str) -> tuple[list[str], list[str], dict[str, int]]:
     # 行内代码里的 ${YEAR} / $END$ 是模板占位符，不是公式；不剥掉就会把
     # 每个占位符都数成一个 $，在编程笔记里制造假告警。
     prose = re.sub(r"`[^`\n]*`", "", body).replace(r"\$", "")
+    # 截图路径里的 frame_0、货币 $19.9 都不是公式；不先剥掉会制造假告警。
+    prose = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", prose)
+    prose = re.sub(r"\$\s*\d+(?:\.\d+)?(?=\s|$|[，。；、)])", "", prose)
     if prose.count("$$") % 2:
         hard.append("公式块 $$ 未闭合")
     if prose.replace("$$", "").count("$") % 2:
@@ -129,7 +132,7 @@ def _fenced_blocks(md: str):
     in_fence = False
     for i, ln in enumerate(md.splitlines(), start=1):
         stripped = ln.lstrip()
-        if stripped.startswith("## "):
+        if not in_fence and stripped.startswith("## "):
             in_visual = "画面摘录" in _heading_text(ln)
             continue
         if stripped.startswith("```"):
@@ -445,6 +448,30 @@ def _plan_coverage(
     return missing
 
 
+def _heading_has_content(md: str, title: str) -> bool:
+    """标题下面是否有真实正文，而不是只有空行/空子标题。"""
+    lines = md.splitlines()
+    start = None
+    for i, line in enumerate(lines):
+        if line.startswith("## ") and _title_matches(title, [line]):
+            start = i + 1
+            break
+    if start is None:
+        return False
+    body: list[str] = []
+    for line in lines[start:]:
+        if line.startswith("## "):
+            break
+        body.append(line)
+    text = "\n".join(body).strip()
+    return (
+        len(re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text).strip()) >= 10
+        or "```" in text
+        or "$$" in text
+        or "$" in text
+    )
+
+
 def _coverage(md: str, sections: list[Section], segments: list[Segment]) -> tuple[float, list[str]]:
     """覆盖率 = "写到的小节数 / 有内容的小节数"。
 
@@ -468,7 +495,10 @@ def _coverage(md: str, sections: list[Section], segments: list[Segment]) -> tupl
             continue
         if _title_matches(sec.title, headings):
             considered += 1
-            covered += 1
+            if _heading_has_content(md, sec.title):
+                covered += 1
+            else:
+                missing.append(sec.title)
             continue
         terms = _top_terms(segs)
         if not terms:
@@ -495,6 +525,8 @@ def _math_format_issues(body: str, content_type: str) -> list[str]:
     """
     if content_type != "math":
         return []
+    # 截图路径里也有 `frame_0` 这种下划线，不能算裸公式。
+    body = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", body)
     dollars = body.count("$")
     sup = len(re.findall(r"[A-Za-z0-9)\]}]\s*\^\s*[\w{(]", body))
     sub = len(re.findall(r"[A-Za-z)]_\s*[\w{]", body))

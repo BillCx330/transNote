@@ -272,5 +272,9 @@ export default async function courseDetail({ params, query }) {
     return { ...base, ...overrides };
   }
   render();
-  return { title: data.course.title, crumb: [{ label: '课程库', href: '/courses' }] };
+  return {
+    title: data.course.title,
+    crumb: [{ label: '课程库', href: '/courses' }],
+    unmount: () => { if (searchTimer) clearTimeout(searchTimer); searchTimer = null; },
+  };
 }

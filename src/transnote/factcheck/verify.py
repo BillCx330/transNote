@@ -163,6 +163,9 @@ def _numeric_derivable(claim: str, hits) -> bool:
     return False
 
 
+_NEGATION = re.compile(r"(?:不要|不能|禁止|无需|不必|别|没有|未|不应该|不得)")
+
+
 def _local_supported(claim: Claim, index: SourceIndex) -> bool:
     """字面已经在来源里出现的高风险声明，不必再花模型调用。"""
     if claim.relation != "video_specific":
@@ -170,6 +173,7 @@ def _local_supported(claim: Claim, index: SourceIndex) -> bool:
     tokens = [m.group(0) for m in _LOCAL_SPECIFIC.finditer(claim.quote)]
     if not tokens:
         return index.has_text(claim.quote)
+    claim_negated = bool(_NEGATION.search(claim.quote))
     # 所有具体 token 必须在同一个证据 span 内，不能 A 处的文件名 + B 处的
     # 数字拼出一条“看起来支持”的假证据。
     def _token_in(token: str, hay: str) -> bool:
@@ -185,6 +189,9 @@ def _local_supported(claim: Claim, index: SourceIndex) -> bool:
 
     for span in index.spans:
         hay = span.normalized
+        # 原句说“不要设成 120”，不能因为证据里出现 120 就判支持。
+        if bool(_NEGATION.search(span.text)) != claim_negated:
+            continue
         if all(_token_in(token, hay) for token in tokens):
             return True
     return False

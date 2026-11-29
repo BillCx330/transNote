@@ -288,6 +288,38 @@ def test_math_correction_is_not_extracted_as_attribution():
     assert claims == []
 
 
+def test_bold_correction_is_not_treated_as_attribution():
+    claims = _claims_from_note(
+        "**纠正**：老师原话写的是 Ctrl+R，实际应为 Ctrl+H。"
+    )
+    assert claims and claims[0].relation == "author_correction"
+
+
+def test_author_subheading_does_not_reset_author_section():
+    claims = _claims_from_note(
+        "## 学习建议\n\n### 具体做法\n\n批大小设为 32 个。\n"
+    )
+    assert claims and claims[0].relation == "author_supplement"
+
+
+def test_decimal_is_not_a_strong_specific_token():
+    from transnote.factcheck.claims import _STRONG_SPECIFIC
+
+    assert _STRONG_SPECIFIC.search("0.01") is None
+    assert _STRONG_SPECIFIC.search("main.py") is not None
+
+
+def test_local_support_respects_negation_polarity():
+    from transnote.factcheck.verify import _local_supported
+
+    claim = Claim(
+        "c1", "不要把端口设成 120", kind="number",
+        scope="video", relation="video_specific",
+    )
+    idx = SourceIndex.from_texts([{"text": "端口设成 120。"}])
+    assert not _local_supported(claim, idx)
+
+
 def test_numeric_and_file_claims_get_specific_kind():
     claims = {
         c.quote: c for c in _claims_from_note(

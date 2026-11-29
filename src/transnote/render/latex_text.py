@@ -322,9 +322,8 @@ def latex_to_text(text: str) -> str:
     t = re.sub(r"\^([0-9A-Za-z+\-=])", lambda m: _script(m.group(1), _SUPER, "^"), t)
     t = re.sub(r"_([0-9A-Za-z+\-=])", lambda m: _script(m.group(1), _SUB, "_"), t)
 
-    # 收尾清理：多余空格、空括号、残留的转义空格。
+    # 收尾清理：多余空格、残留的转义空格。`f()` 是函数调用，不能当空括号删。
     t = re.sub(r"[ \t]{2,}", " ", t)
-    t = re.sub(r"\(\s*\)", "", t)
     t = re.sub(r"\s+([，。；：、])", r"\1", t)
     t = re.sub(r"\s*([|≤≥≠≈∈∉⊂⊆⊃⊇])\s*", r"\1", t)
     return t.strip()

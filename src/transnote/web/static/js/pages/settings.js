@@ -396,7 +396,9 @@ export default async function settings({ query }) {
       }
     };
     const num = (sel, min, max, label) => {
-      const value = Number(page.querySelector(sel)?.value);
+      const raw = String(page.querySelector(sel)?.value ?? '').trim();
+      if (raw === '') throw new Error(`${label}不能为空`);
+      const value = Number(raw);
       if (!Number.isFinite(value) || value < min || value > max) {
         throw new Error(`${label}需在 ${min}–${max} 之间`);
       }

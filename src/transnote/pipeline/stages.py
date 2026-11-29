@@ -413,6 +413,7 @@ def stage_transcribe(ctx: Ctx) -> None:
     if not _audio_present(store, manifest):
         ctx.log("音频已被清理，重新采集…")
         stage_acquire(ctx)
+        _refresh_artifact(ctx, "acquire")
         manifest = store.read_json(ctx.course.id, ep.idx, FILE_OF_STAGE["acquire"]) or manifest
         mode = manifest["mode"]
         if mode == "subtitle":
@@ -433,21 +434,53 @@ def stage_transcribe(ctx: Ctx) -> None:
         resumed: list[dict] = []
         start_ms = 0
         if partial.is_file():
+            header: dict = {}
             for line in partial.read_text(encoding="utf-8").splitlines():
                 line = line.strip()
                 if not line:
                     continue
                 try:
-                    resumed.append(json.loads(line))
+                    item = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if item.get("__asr_checkpoint__"):
+                    header = item
+                    continue
+                resumed.append(item)
+            expected = {
+                "model": ctx.spec.asr_model,
+                "engine": ctx.cfg.asr.provider,
+                "audio": (manifest.get("audio") or {}).get("full") or "",
+            }
+            if header and any(
+                str(header.get(k) or "") != str(v)
+                for k, v in expected.items()
+            ):
+                ctx.log("  ASR 模型/引擎/音频已变化，丢弃旧断点从头转写")
+                resumed = []
+                partial.unlink(missing_ok=True)
             if resumed:
                 start_ms = int(resumed[-1]["end_ms"])
                 ctx.log(f"  续写：已有 {len(resumed)} 段，从 {start_ms / 1000:.0f}s 继续")
 
         ctx.log(f"转写开始（{ctx.spec.asr_model}）…")
         _t0 = time.monotonic()
+        header_needed = not partial.exists() or partial.stat().st_size == 0
         with partial.open("a", encoding="utf-8") as fh:
+            if header_needed:
+                fh.write(
+                    json.dumps(
+                        {
+                            "__asr_checkpoint__": 1,
+                            "model": ctx.spec.asr_model,
+                            "engine": ctx.cfg.asr.provider,
+                            "audio": (manifest.get("audio") or {}).get("full") or "",
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+                fh.flush()
             def _sink(chunk) -> None:
                 # 引擎发现音频无法按采样点裁剪时会悄悄改回从头转写；此时
                 # 前 start_ms 秒已经在 partial 里，再写一遍就是重复内容。

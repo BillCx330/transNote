@@ -898,5 +898,9 @@ export default async function newTask() {
     if (!page.isConnected) return;
     refreshModelOptions();
   });
-  return { title: '新建任务', crumb: [] };
+  return {
+    title: '新建任务',
+    crumb: [],
+    unmount: () => { if (peekTimer) clearTimeout(peekTimer); peekTimer = null; },
+  };
 }

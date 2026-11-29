@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from ..domain.models import Section, Segment
 from ..llm.agent import Tool, ToolNotice, ToolsUnsupported, run_agent
+from ..util.timefmt import ts_to_ms
 
 # 强线索：基本一定伴随画面
 _STRONG = re.compile(
@@ -212,8 +213,19 @@ def agent_frame_plan(
                 return key
         return None
 
-    def _grab(at_ms: int, reason: str = "") -> str:
-        at = max(0, min(int(at_ms), max(0, duration_ms - 500)))
+    def _clamp_window(at_ms: int) -> int:
+        hi = max(window_start, min(window_end, max(0, duration_ms - 500)))
+        return max(window_start, min(int(at_ms), hi))
+
+    def _grab(at_ms: int | None = None, ts: str = "", reason: str = "") -> str:
+        if at_ms is None and ts:
+            try:
+                at_ms = ts_to_ms(str(ts))
+            except (TypeError, ValueError):
+                return "ERROR: ts 格式应为 mm:ss / hh:mm:ss"
+        if at_ms is None:
+            return "ERROR: 需要 at_ms 或 ts"
+        at = _clamp_window(at_ms)
         bucket = at // gap
         near = _near_bucket(at)
         if near is not None:
@@ -246,7 +258,10 @@ def agent_frame_plan(
         parts: list[str] = []
         for item in items[:8]:
             try:
-                at = max(0, min(int(item.get("at_ms")), max(0, duration_ms - 500)))
+                at = item.get("at_ms")
+                if at is None and item.get("ts"):
+                    at = ts_to_ms(str(item["ts"]))
+                at = _clamp_window(int(at))
                 reason = str(item.get("reason") or "")
             except (TypeError, ValueError, AttributeError):
                 parts.append("ERROR: 有一项缺少合法的 at_ms")
@@ -277,7 +292,7 @@ def agent_frame_plan(
         for (at, reason), caption in zip(cleaned, captions):
             caption = str(caption or "")
             if caption.startswith(
-                ("这一带已经取过", "这一批里", "已达截图上限", "ERROR:")
+                ("这一带已经取过", "这一批里", "这一帧和", "已达截图上限", "ERROR:")
             ):
                 parts.append(f"[{_ts(at)}] {caption}")
                 continue
@@ -317,9 +332,9 @@ def agent_frame_plan(
                 "type": "object",
                 "properties": {
                     "at_ms": {"type": "integer", "description": "毫秒时间戳"},
+                    "ts": {"type": "string", "description": "时间戳，如 12:34 或 1:02:03"},
                     "reason": {"type": "string", "description": "为什么需要看这一帧"},
                 },
-                "required": ["at_ms"],
             },
             handler=_grab,
         ),
@@ -343,9 +358,9 @@ def agent_frame_plan(
                                 "type": "object",
                                 "properties": {
                                     "at_ms": {"type": "integer", "description": "毫秒时间戳"},
+                                    "ts": {"type": "string", "description": "时间戳，如 12:34"},
                                     "reason": {"type": "string", "description": "为什么需要看这一帧"},
                                 },
-                                "required": ["at_ms"],
                             },
                         }
                     },

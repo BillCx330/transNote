@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import functools
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -101,6 +102,7 @@ class BiliClient:
         self.rate = self.rate or RateLimiter()
         self._cookie_header = ""
         self._login_state: bool | None = None
+        self._login_checked_at = 0.0
         if self.cookie_file and self.cookie_file.is_file():
             mtime = self.cookie_file.stat().st_mtime
             cookies = _cached_cookies(str(self.cookie_file), mtime)
@@ -114,7 +116,8 @@ class BiliClient:
         """True=已登录，False=无 Cookie 或已失效，None=暂时无法判断。"""
         if not self.has_cookie:
             return False
-        if self._login_state is not None:
+        now = time.monotonic()
+        if self._login_state is not None and now - self._login_checked_at < 300:
             return self._login_state
         try:
             payload = self.get_json("https://api.bilibili.com/x/web-interface/nav")
@@ -122,13 +125,15 @@ class BiliClient:
             text = f"{e.message} {e}"
             if "-101" in text or "未登录" in text:
                 self._login_state = False
+                self._login_checked_at = now
                 return False
             return None
         data = payload.get("data") or {}
         self._login_state = bool(data.get("isLogin"))
+        self._login_checked_at = now
         return self._login_state
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, *, with_cookie: bool = True) -> dict[str, str]:
         h = {
             "User-Agent": UA,
             "Referer": "https://www.bilibili.com/",
@@ -136,15 +141,17 @@ class BiliClient:
             # AI 字幕接口会根据语言头返回 ai-zh 或 ai-en；默认要中文。
             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
         }
-        if self._cookie_header:
+        if with_cookie and self._cookie_header:
             h["Cookie"] = self._cookie_header
         return h
 
-    def get_json(self, url: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def get_json(
+        self, url: str, params: dict[str, Any] | None = None, *, with_cookie: bool = True
+    ) -> dict[str, Any]:
         if params:
             url = f"{url}?{urllib.parse.urlencode(params)}"
         self.rate.acquire()
-        req = urllib.request.Request(url, headers=self._headers())
+        req = urllib.request.Request(url, headers=self._headers(with_cookie=with_cookie))
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 payload = json.loads(resp.read().decode("utf-8", errors="replace"))
@@ -241,10 +248,14 @@ class BiliClient:
         return merged
 
     def subtitle_body(self, subtitle_url: str) -> dict[str, Any]:
-        """字幕正文。URL 里的 auth_key 约 7 分钟过期，拿到后必须立刻下载。"""
+        """字幕正文。URL 里的 auth_key 约 7 分钟过期，拿到后必须立刻下载。
+
+        字幕 CDN 是另一套域，auth_key 已经在 URL 里；不要把 B 站 Cookie
+        跟着发过去，避免登录态泄露给第三方 CDN。
+        """
         if subtitle_url.startswith("//"):
             subtitle_url = "https:" + subtitle_url
-        return self.get_json(subtitle_url)
+        return self.get_json(subtitle_url, with_cookie=False)
 
     def history_for_bvid(self, bvid: str) -> dict | None:
         """找这个 bvid 的最近一次观看记录，返回它当时停在哪一集（cid）。

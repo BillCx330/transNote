@@ -639,6 +639,28 @@ def test_long_note_writes_by_plan_groups_without_global_merge():
     assert "组1" in summary.markdown and "组20" in summary.markdown
 
 
+def test_overlapping_section_ranges_do_not_duplicate_source():
+    from transnote.summarize.author import _group_plan_sections
+    from transnote.summarize.schema import NotePlan, PlanSection
+
+    segs = [
+        Segment(
+            id=f"ov{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
+            text="重叠内容" * 100, source="asr",
+        )
+        for i in range(6)
+    ]
+    plan = NotePlan(
+        sections=[
+            PlanSection(title="甲", from_line=1, to_line=4),
+            PlanSection(title="乙", from_line=3, to_line=6),
+        ]
+    )
+    groups = _group_plan_sections(plan, segs, segs, 20_000)
+    ids = [s.id for group in groups for _i, _t, part in group for s in part]
+    assert len(ids) == len(set(ids)) == len(segs)
+
+
 def test_plan_groups_do_not_drop_missing_from_to_sections():
     from transnote.summarize.author import _group_plan_sections
     from transnote.summarize.schema import NotePlan, PlanSection

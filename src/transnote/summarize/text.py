@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 from ..domain.models import Segment
+from ..util.timefmt import ms_to_ts
 from .schema import NotePlan
 
 
-def fmt_segments(segs: list[Segment]) -> str:
-    """带编号的转写行；编号只用于定位，不写进笔记。"""
+def fmt_segments(segs: list[Segment], *, with_ts: bool = False) -> str:
+    """带编号的转写行；编号只用于定位，不写进笔记。
+
+    `with_ts=True` 时再附上 `mm:ss`，写作模型才能可靠地调用取帧工具。
+    """
+    if with_ts:
+        return "\n".join(
+            f"[{i} {ms_to_ts(s.start_ms)}] {s.text}"
+            for i, s in enumerate(segs, start=1)
+        )
     return "\n".join(f"[{i}] {s.text}" for i, s in enumerate(segs, start=1))
 
 

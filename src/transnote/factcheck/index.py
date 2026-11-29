@@ -182,6 +182,12 @@ class SourceIndex:
             selected.append(hit)
             if len(selected) >= limit:
                 break
+        # 画面/PPT/界面类 claim 至少给一条视觉证据，避免 Top-K 被转写占满。
+        if any(k in query for k in ("画面", "PPT", "屏幕", "演示", "界面", "截图")):
+            if not any(h.span.kind == "visual" for h in selected):
+                visual = next((h for h in hits if h.span.kind == "visual"), None)
+                if visual is not None:
+                    selected = selected[: max(0, limit - 1)] + [visual]
         return selected
 
     def best_score(self, query: str) -> float:

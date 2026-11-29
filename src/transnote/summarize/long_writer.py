@@ -96,10 +96,29 @@ def _group_plan_sections(
     ranges = _section_time_ranges(plan, plan_segments)
     if not ranges:
         return []
+    # outline 按知识依赖排序时 from/to 可能重叠；同一个句子只归给重叠最多、
+    # 中心最近的唯一小节，避免同一段原文在两节里各写一遍。
+    owners: dict[str, tuple[tuple[int, float], int]] = {}
+    for idx, _sec in enumerate(plan.sections):
+        start, end = ranges[idx]
+        for seg in usable:
+            overlap = min(seg.end_ms, end) - max(seg.start_ms, start)
+            if overlap <= 0:
+                continue
+            distance = abs(
+                (seg.start_ms + seg.end_ms) / 2 - (start + end) / 2
+            )
+            score = (overlap, -distance)
+            old = owners.get(seg.id)
+            if old is None or score > old[0]:
+                owners[seg.id] = (score, idx)
     sections: list[tuple[int, PlanSection, list[Segment]]] = []
     covered: set[str] = set()
     for idx, sec in enumerate(plan.sections):
-        segs = _plan_section_segments(sec, plan_segments, usable, ranges[idx])
+        segs = [
+            s for s in _plan_section_segments(sec, plan_segments, usable, ranges[idx])
+            if owners.get(s.id, (None, idx))[1] == idx
+        ]
         segs.sort(key=lambda s: s.start_ms)
         if not segs:
             # 规划给了一个空/越界范围：拿时间中点最近的原文兜底，保证

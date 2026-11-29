@@ -38,11 +38,11 @@ programming / math / language / tool / general
 输出 JSON：
 {{
   "content_type": "上面五个之一",
-  "note_title": "本讲主题，16 字以内",
+  "note_title": "本讲主题",
   "learner_goal": "学完能达到什么，一句话",
   "sections": [
     {{
-      "title": "知识点名，16 字以内",
+      "title": "知识点名",
       "role": "定义|规则|示例|对比|步骤|易错|练习|延伸|背景",
       "hint": "这部分要说清哪几件事",
       "from": 1,

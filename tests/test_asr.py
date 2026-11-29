@@ -74,7 +74,7 @@ def test_resume_without_decodable_audio_does_not_shift_timestamps(monkeypatch, t
         return [], None
 
     eng = _engine(monkeypatch, fake_run)
-    monkeypatch.setattr("transnote.asr.faster_whisper._read_wav", lambda _p: None)
+    monkeypatch.setattr("transnote.asr.faster_whisper._read_wav", lambda _p, _start=0: None)
     wav = tmp_path / "a.wav"
     wav.write_bytes(b"")
 
@@ -98,7 +98,7 @@ def test_vad_settings_reach_the_model(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(eng, "_load", lambda: FakeModel())
     monkeypatch.setattr(
         "transnote.asr.faster_whisper._read_wav",
-        lambda _p: np.zeros(16000, dtype=np.float32),
+        lambda _p, _start=0: np.zeros(16000, dtype=np.float32),
     )
     wav = tmp_path / "a.wav"
     wav.write_bytes(b"")
@@ -122,7 +122,7 @@ def test_glossary_is_sent_as_hotwords(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(eng, "_load", lambda: FakeModel())
     monkeypatch.setattr(
         "transnote.asr.faster_whisper._read_wav",
-        lambda _p: np.zeros(16000, dtype=np.float32),
+        lambda _p, _start=0: np.zeros(16000, dtype=np.float32),
     )
     wav = tmp_path / "a.wav"
     wav.write_bytes(b"")
@@ -146,7 +146,7 @@ def test_transcribe_accepts_per_call_hotwords(monkeypatch, tmp_path: Path) -> No
     monkeypatch.setattr(eng, "_load", lambda: FakeModel())
     monkeypatch.setattr(
         "transnote.asr.faster_whisper._read_wav",
-        lambda _p: np.zeros(16000, dtype=np.float32),
+        lambda _p, _start=0: np.zeros(16000, dtype=np.float32),
     )
     wav = tmp_path / "a.wav"
     wav.write_bytes(b"")
@@ -173,7 +173,7 @@ def test_cuda_fallback_does_not_repeat_already_emitted_chunks(monkeypatch, tmp_p
     eng = _engine(monkeypatch, flaky_run)
     monkeypatch.setattr(
         "transnote.asr.faster_whisper._read_wav",
-        lambda _p: np.zeros(16000 * 10, dtype=np.float32),
+        lambda _p, _start=0: np.zeros(16000 * 10, dtype=np.float32),
     )
     wav = tmp_path / "a.wav"
     wav.write_bytes(b"")
@@ -199,7 +199,9 @@ def test_resume_still_offsets_when_audio_is_decodable(monkeypatch, tmp_path: Pat
     eng = _engine(monkeypatch, fake_run)
     monkeypatch.setattr(
         "transnote.asr.faster_whisper._read_wav",
-        lambda _p: np.zeros(16000 * 60, dtype=np.float32),
+        lambda _p, start=0: np.zeros(
+            max(0, 16000 * 60 - int(start * 16)), dtype=np.float32
+        ),
     )
     wav = tmp_path / "a.wav"
     wav.write_bytes(b"")

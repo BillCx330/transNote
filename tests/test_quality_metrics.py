@@ -251,6 +251,25 @@ def test_low_conf_ratio_is_not_a_content_warning():
     assert not any("置信度" in w for w in r.warnings)
 
 
+def test_currency_and_frame_paths_do_not_create_false_formula_warnings():
+    from transnote.summarize.quality import _math_format_issues, _structure_issues
+
+    body = (
+        "## 1. 价格\n\n价格 $19.9，截图 ![画面 00:01](frames/frame_0.jpg)。\n"
+    )
+    hard, _soft, _info = _structure_issues(body)
+    assert not any("$" in h for h in hard)
+    assert _math_format_issues(body, "math") == []
+
+
+def test_code_fence_heading_does_not_flip_visual_marker():
+    from transnote.summarize.quality import _fenced_blocks
+
+    md = "## 正文\n\n```python\n## 画面摘录\nprint(1)\n```\n"
+    blocks = list(_fenced_blocks(md))
+    assert blocks and blocks[0][3] is False
+
+
 def test_list_heavy_note_is_not_a_duplicate_warning():
     md = "## 1. 📋 问答\n\n" + "\n".join(
         f"- 这是第 {i} 条回答，内容足够长，用于说明列表型笔记不适合用段落重复率判断。"

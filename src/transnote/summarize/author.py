@@ -549,7 +549,7 @@ def write_note(
         glossary_block=_glossary_block(glossary),
         visual_block=_visual_block(visual),
         emoji_rule=emoji_rule,
-        lines=_fmt(segs),
+        lines=_fmt(segs, with_ts=True),
     )
     return _strip_h1(_write(client, prompt, tools))
 
@@ -577,7 +577,7 @@ def write_part(
         glossary_block=_glossary_block(glossary),
         visual_block=_visual_block(visual),
         emoji_rule=emoji_rule,
-        lines=_fmt(segs),
+        lines=_fmt(segs, with_ts=True),
     )
     return _strip_h1(_write(client, prompt, tools, max_tokens=12000))
 
@@ -667,7 +667,7 @@ def write_section_group(
         section_lines=section_lines,
         existing_block=existing_block,
         emoji_rule=emoji_rule,
-        lines=_fmt(segs),
+        lines=_fmt(segs, with_ts=True),
     )
     return _strip_h1(_write(client, prompt, tools, max_tokens=12000))
 

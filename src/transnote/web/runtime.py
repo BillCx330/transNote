@@ -80,6 +80,7 @@ class RunState:
     run_log_path: Path | None = None
     maintenance: str | None = None       # 维护操作令牌；与启动任务互斥
     logs: deque[str] = field(default_factory=lambda: deque(maxlen=300))
+    log_seq: int = 0
 
     def reset_for_run(
         self,
@@ -112,6 +113,7 @@ class RunState:
         self.profile_asr_model = None
         self.cancel.clear()
         self.logs.clear()
+        self.log_seq = 0
 
     def finish_run(self) -> None:
         """在已持有 `lock` 的情况下收尾：保留最后一帧进度，清掉会话标识。"""
@@ -187,6 +189,7 @@ class TaskRuntime:
         with self.state.lock:
             line = f"{datetime.now().strftime('%H:%M:%S')}  {msg}"
             self.state.logs.append(line)
+            self.state.log_seq += 1
             run_log = self.state.run_log_path
             self._apply_log_fallback(msg)
         if run_log:
@@ -302,6 +305,7 @@ class TaskRuntime:
                 s.tracker.tick(frac)
             if msg:
                 s.logs.append(f"{datetime.now().strftime('%H:%M:%S')}  · {msg}")
+                s.log_seq += 1
 
     # ------------------------------------------------------------ 任务生命周期
     @staticmethod
@@ -494,6 +498,7 @@ class TaskRuntime:
                 "remaining_episodes": remaining_eps,
                 "eta_s": round(eta_s, 1) if eta_s is not None else None,
             }
+            recent_logs = list(s.logs)[-80:]
             return {
                 "running": s.running,
                 "cancelling": s.cancel.is_set(),
@@ -505,5 +510,7 @@ class TaskRuntime:
                 "stage_labels": STAGE_LABELS,
                 "progress": progress,
                 "last_error": dict(s.last_error) if s.last_error else None,
-                "logs": list(s.logs)[-80:],
+                "logs": recent_logs,
+                "log_seq": s.log_seq,
+                "log_window_start": max(0, s.log_seq - len(recent_logs)),
             }

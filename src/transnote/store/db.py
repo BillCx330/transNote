@@ -34,69 +34,54 @@ _PRAGMAS = (
 _REQUIRED_TABLES = ("courses", "episodes", "jobs", "artifacts", "metrics", "meta", "runs", "trash")
 
 
-class _LockedConnection:
-    """把 sqlite 连接包一层锁，让多线程 worker 安全共享同一个连接。"""
-
-    def __init__(self, conn: sqlite3.Connection, lock: threading.RLock) -> None:
-        self._conn = conn
-        self._lock = lock
-
-    def execute(self, sql: str, params=()):
-        with self._lock:
-            return self._conn.execute(sql, params)
-
-    def executemany(self, sql: str, params):
-        with self._lock:
-            return self._conn.executemany(sql, params)
-
-    def executescript(self, sql: str):
-        with self._lock:
-            return self._conn.executescript(sql)
-
-    def commit(self):
-        with self._lock:
-            return self._conn.commit()
-
-    def rollback(self):
-        with self._lock:
-            return self._conn.rollback()
-
-    def close(self):
-        with self._lock:
-            return self._conn.close()
-
-    def __getattr__(self, name):
-        return getattr(self._conn, name)
-
-
 class Database:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
-        raw = sqlite3.connect(path, check_same_thread=False, timeout=30)
+        # 每个线程独立连接：SQLite 的写事务跨 execute/commit 两条语句，
+        # 只给单条语句加锁仍可能被别的线程插进事务中间。WAL + 线程本地连接
+        # 让每个 worker 的事务边界完整，也避免锁外迭代 Cursor。
+        self._local = threading.local()
+        self._connections: set[sqlite3.Connection] = set()
+        self._lock = threading.RLock()
+        self._schema_lock = threading.Lock()
+        self._schema_ready = False
+        _ = self.conn  # 构造线程先建连接并确保 schema
+
+    def _connect(self) -> sqlite3.Connection:
+        raw = sqlite3.connect(self.path, timeout=30)
         raw.row_factory = sqlite3.Row
         for pragma in _PRAGMAS:
             raw.execute(pragma)
-        self._lock = threading.RLock()
-        self.conn = _LockedConnection(raw, self._lock)
-        if not self._schema_present():
-            self.conn.executescript(_load_schema())
-            self.conn.commit()
+        return raw
 
-    def _schema_present(self) -> bool:
-        """建表脚本只跑一次。
+    @property
+    def conn(self) -> sqlite3.Connection:
+        raw = getattr(self._local, "conn", None)
+        if raw is None:
+            raw = self._connect()
+            self._local.conn = raw
+            with self._lock:
+                self._connections.add(raw)
+            self._ensure_schema(raw)
+        return raw
 
-        旧实现每次构造都 executescript 整份 schema：5.8 ms，而且 DDL 要拿
-        写锁——/api/status 每 4 秒开一次库，等于每 4 秒跟流水线抢一次锁。
-        用 sqlite_master 判断（亚毫秒）既省掉重复 DDL，也能正确处理
-        "库文件被删掉后重建"这种情况。
-        """
-        row = self.conn.execute(
-            "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN (%s)"
-            % ",".join("?" * len(_REQUIRED_TABLES)),
-            _REQUIRED_TABLES,
-        ).fetchone()
-        return int(row["n"]) == len(_REQUIRED_TABLES)
+    def _ensure_schema(self, conn: sqlite3.Connection) -> None:
+        if self._schema_ready:
+            return
+        with self._schema_lock:
+            if self._schema_ready:
+                return
+            row = conn.execute(
+                "SELECT count(*) AS n FROM sqlite_master "
+                "WHERE type='table' AND name IN (%s)"
+                % ",".join("?" * len(_REQUIRED_TABLES)),
+                _REQUIRED_TABLES,
+            ).fetchone()
+            if int(row["n"]) != len(_REQUIRED_TABLES):
+                conn.executescript(_load_schema())
+                conn.commit()
+            self._schema_ready = True
 
     # ---------- course / episode ----------
 
@@ -214,6 +199,16 @@ class Database:
             WHERE episode_id=? AND stage=?
             """,
             (status, code, msg, now_iso(), ep_id, stage),
+        )
+        self.conn.commit()
+
+    def renew_job(self, ep_id: str, stage: str, lease_s: int = 1800) -> None:
+        """长阶段心跳：避免 600s 租约在 3 小时课上提前过期。"""
+        lease = (datetime.now(UTC) + timedelta(seconds=lease_s)).strftime("%Y-%m-%dT%H:%M:%S")
+        self.conn.execute(
+            "UPDATE jobs SET lease_until=?, updated_at=? "
+            "WHERE episode_id=? AND stage=? AND status='running'",
+            (lease, now_iso(), ep_id, stage),
         )
         self.conn.commit()
 
@@ -599,4 +594,13 @@ class Database:
                 target.close()
 
     def close(self) -> None:
-        self.conn.close()
+        """关闭所有线程创建的连接；通常只在进程/任务收尾时调用。"""
+        self._local.conn = None
+        with self._lock:
+            conns = list(self._connections)
+            self._connections.clear()
+        for conn in conns:
+            try:
+                conn.close()
+            except Exception:
+                pass

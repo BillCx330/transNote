@@ -109,7 +109,7 @@ frames:
   vision_concurrency: 2       # 视觉转文字并发数（1–4）；截图仍串行
   max_per_episode: 30      # 同时是 agent 的取帧预算
   min_gap_ms: 2500         # 只挡连续重取，内容重复由画面文字判定
-  width: 800
+  width: 1280
   jpeg_quality: 3
 
 # 事实核查：只阻塞错误归属、虚构视频细节、原文可证伪的事实错误。

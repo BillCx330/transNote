@@ -53,6 +53,10 @@ def test_overset_multi_char_mark_stays_grouped():
     assert latex_to_text(r"$\underset{x\to 0}{\lim}$").replace(" ", "") == "lim_(x→0)"
 
 
+def test_empty_function_parentheses_are_kept():
+    assert "f()" in latex_to_text(r"$f()$")
+
+
 def test_currency_prices_are_not_treated_as_math():
     text = "从 $10 到 $20，价格另算。"
     assert render_math_text(text) == text

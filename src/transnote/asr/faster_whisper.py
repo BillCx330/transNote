@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import gc
 import inspect
 import math
 import os
@@ -88,12 +89,13 @@ def cuda_status() -> tuple[bool, str]:
     return True, f"{n} 张显卡，CUDA 库已就绪（{len(dirs)} 个目录）"
 
 
-def _read_wav(path: Path):
+def _read_wav(path: Path, start_ms: int = 0):
     """自己解 16k 单声道 wav，绕开 PyAV。
 
     原因很实际：faster-whisper 会调 `av.open(..., metadata_errors=...)`，
     而 PyAV 的版本一旦对不上就直接 TypeError。我们抽取音频时已经固定成
     16k/mono/s16le，用标准库 wave 解码既稳定又快，还少一层依赖行为差异。
+    `start_ms` 用于续写：直接 setpos 跳过已转写部分，不再把整段读进内存。
     返回 None 时回退给 faster-whisper 自己处理。
     """
     try:
@@ -109,12 +111,17 @@ def _read_wav(path: Path):
             total = w.getnframes()
             if total <= 0:
                 return None
+            start_frame = int(max(0, start_ms) * _SAMPLE_RATE / 1000)
+            if start_frame >= total:
+                return None
+            w.setpos(start_frame)
+            count = total - start_frame
             # 预分配 float32 后按块读取：避免"整段 bytes + 整段 float32"两份
             # 同时驻留（83 分钟约多占 160MB，jobs=2 时很可观）。
-            out = np.empty(total, dtype=np.float32)
+            out = np.empty(count, dtype=np.float32)
             pos = 0
-            while pos < total:
-                frames = w.readframes(min(65536, total - pos))
+            while pos < count:
+                frames = w.readframes(min(65536, count - pos))
                 if not frames:
                     break
                 chunk = np.frombuffer(frames, dtype=np.int16)
@@ -123,7 +130,7 @@ def _read_wav(path: Path):
                 pos = end
             if pos == 0:
                 return None
-            return out[:pos] if pos < total else out
+            return out[:pos] if pos < count else out
     except (wave.Error, OSError, EOFError):
         # EOFError：文件为空或被截断（抽取中途被杀）。这种情况必须回退给
         # faster-whisper 自己判断，而不是把 EOFError 抛给上层当成内部错误。
@@ -333,6 +340,17 @@ class FasterWhisperEngine:
             kwargs["hotwords"] = hotwords
         return fn(*args, **kwargs)
 
+    def _release_model(self) -> None:
+        """显式释放模型/显存，避免一次 CUDA OOM 后旧模型一直占着卡。"""
+        self._model = None
+        gc.collect()
+        try:
+            import torch  # type: ignore
+
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+
     def _transcribe(
         self,
         audio: Path,
@@ -344,7 +362,7 @@ class FasterWhisperEngine:
         hotwords: str | None = None,
     ) -> list[AsrChunk]:
         model = self._load()
-        arr = _read_wav(audio)
+        arr = _read_wav(audio, start_ms)
         if arr is None and start_ms > 0:
             # 解码不出采样点就没法裁剪音频。此时若仍按 start_ms 给时间戳偏移，
             # 会得到"内容重复 + 时间轴整体后移"的错笔记——这种错不会报错，
@@ -352,8 +370,6 @@ class FasterWhisperEngine:
             if on_progress:
                 on_progress(0.0, "音频无法按采样点裁剪，本次从头转写（放弃这次续写）")
             start_ms = 0
-        if arr is not None and start_ms > 0:
-            arr = arr[int(start_ms * _SAMPLE_RATE / 1000) :]
         audio_input = arr if arr is not None else str(audio)
         done: list[AsrChunk] = []
         # GPU 在中途炸掉时，前面已经通过 on_chunk 落盘/返回过一段。CPU 重跑
@@ -403,7 +419,7 @@ class FasterWhisperEngine:
             if on_progress:
                 on_progress(0.0, "GPU 不可用（缺少 CUDA 运行库），已切换 CPU")
             self.device = "cpu"
-            self._model = None
+            self._release_model()
             model = self._load()
             try:
                 segs, info = self._run_with_hotwords(

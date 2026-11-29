@@ -165,7 +165,7 @@ def grab_frame(
     at_ms: int,
     out: Path,
     *,
-    width: int = 800,
+    width: int = 1280,
     quality: int = 3,
     timeout_s: float = 60,
     proxy: str | None = None,

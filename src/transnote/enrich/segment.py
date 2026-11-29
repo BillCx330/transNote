@@ -33,6 +33,18 @@ def _snap_boundary(segments: list[Segment], target_ms: int, tolerance_ms: int = 
     if candidates:
         return min(candidates, key=lambda x: abs(x - target_ms))
 
+    # 无标点 ASR 字幕：退而求其次，找目标附近最大的静音停顿。
+    best: tuple[int, int] | None = None
+    for a, b in zip(segments, segments[1:]):
+        gap = b.start_ms - a.end_ms
+        if gap <= 0:
+            continue
+        mid = (a.end_ms + b.start_ms) // 2
+        if abs(mid - target_ms) <= tolerance_ms and (best is None or gap > best[0]):
+            best = (gap, mid)
+    if best is not None:
+        return best[1]
+
     for s in segments:
         if s.start_ms >= target_ms:
             return s.start_ms
@@ -72,10 +84,16 @@ def _from_chapters(segments: list[Segment], chapters: list[dict], duration_ms: i
         raw.append((title, start, end))
     raw.sort(key=lambda x: x[1])
 
-    # 章节首尾对齐到视频时长，避免官方数据有缝隙
+    # 官方章节首尾对齐到视频时长，并补齐相邻章节之间的空档，避免
+    # 空档里的转写没有 section、后续时间轴/截图归属丢段。
     if raw:
         raw[0] = (raw[0][0], min(raw[0][1], 0), raw[0][2])
         raw[-1] = (raw[-1][0], raw[-1][1], max(raw[-1][2], duration_ms))
+    for i in range(len(raw) - 1):
+        title, start, end = raw[i]
+        next_start = raw[i + 1][1]
+        if end < next_start:
+            raw[i] = (title, start, next_start)
 
     sections: list[Section] = []
     taken: set[str] = set()
