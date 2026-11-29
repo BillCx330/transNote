@@ -5,10 +5,14 @@ strict CSP in `index.html` (`script-src 'self'`). Do not load them from a CDN.
 
 | file | version | license | source |
 | --- | --- | --- | --- |
-| `marked.min.js` | see file header | MIT | https://github.com/markedjs/marked |
-| `katex.min.js`, `katex.min.css`, `auto-render.min.js`, `fonts/` | see file header | MIT | https://github.com/KaTeX/KaTeX |
-| `purify.es.js` | 3.4.18 | MPL-2.0 OR Apache-2.0 | https://github.com/cure53/DOMPurify |
+| `marked.min.js` | 15.0.12 | MIT | https://github.com/markedjs/marked |
+| `katex.min.js`, `katex.min.css`, `auto-render.min.js`, `fonts/` | 0.16.11 | MIT | https://github.com/KaTeX/KaTeX |
+| `purify.es.js` | 3.4.18 | MPL-2.0 OR Apache-2.0 (used here under Apache-2.0) | https://github.com/cure53/DOMPurify |
 | `qrcode.js` | 1.4.4 | MIT | https://github.com/kazuhikoarase/qrcode-generator |
+
+See [`THIRD_PARTY_NOTICES.md`](../../../../../THIRD_PARTY_NOTICES.md) for the
+full notices and license texts. Do not remove the license headers from the
+vendored files when updating them.
 
 ## Updating DOMPurify
 

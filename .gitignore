@@ -15,6 +15,17 @@ config.yml
 
 node_modules/
 dist/
+exports/
+
+# Agent/editor local state and generated logs
+.workbuddy/
+.DS_Store
+Thumbs.db
+.idea/
+*.log
+*.tmp
+*.bak
+.env.*
 
 # 覆盖率工具产物
 .coverage

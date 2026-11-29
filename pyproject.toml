@@ -5,9 +5,21 @@ build-backend = "hatchling.build"
 [project]
 name = "transnote"
 version = "0.1.0"
-description = "把 B 站课程视频转成结构化学习笔记（个人自用）"
+description = "把 B 站课程视频转成结构化学习笔记（本地运行，自带 Web UI）"
 requires-python = ">=3.11"
 readme = "README.md"
+authors = [{ name = "transNote contributors" }]
+license = { text = "MIT" }
+keywords = ["bilibili", "course-notes", "transcription", "whisper", "llm", "markdown"]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Education",
+  "Topic :: Multimedia :: Video",
+]
 dependencies = [
   "typer>=0.12",
   "rich>=13.7",

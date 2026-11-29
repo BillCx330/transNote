@@ -211,8 +211,27 @@ data/courses/{bvid}/episodes/p001/
 | [11-progress-and-quality.md](docs/11-progress-and-quality.md) | 改动说明、验证方案、实测数据 |
 | [12-web-ui.md](docs/12-web-ui.md) | 新版 Web UI 路由、设计方向与进度 |
 
-> 历史文档（调研稿、M0/M1 方案、验收记录）已删，git 历史可查。
+> 历史文档（调研稿、M0/M1 方案、验收记录）已删。
 
-## 说明
+## 许可证
 
-仅供个人学习使用。不提供视频下载功能，不绕过付费与权限控制，不采集弹幕与用户信息。
+本项目使用 [MIT License](LICENSE)。
+
+浏览器端内置了 marked、KaTeX、DOMPurify、qrcode-generator 等库，完整版权与许可证文本见
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。Python 依赖、ffmpeg、Whisper 模型和
+CUDA 运行库由用户自行安装，遵循各自的上游许可证。
+
+## 使用边界与版权
+
+- 本项目只处理用户有权访问的公开视频/字幕；请遵守哔哩哔哩的服务条款和内容授权范围。
+- 不提供视频下载、付费内容绕过、DRM 绕过、弹幕采集或用户信息采集功能。
+- 生成的笔记可能包含原视频作者的口述、字幕、截图和公式内容；公开发布或商用前请自行确认授权。
+- 仓库不附带任何下载的视频、字幕、截图或生成的课程笔记。`data/`、`notes/`、`secrets/` 和
+  `config.yaml` 已在 `.gitignore` 中排除。
+- transNote 与哔哩哔哩及其关联公司无隶属或背书关系；相关商标归各自权利人所有。
+
+## 安全
+
+请勿在 Issue、截图或日志中粘贴 API Key、Cookie、SESSDATA 或完整的本地路径。安全问题请按
+[SECURITY.md](SECURITY.md) 私下报告。
+
