@@ -235,3 +235,8 @@ CUDA 运行库由用户自行安装，遵循各自的上游许可证。
 请勿在 Issue、截图或日志中粘贴 API Key、Cookie、SESSDATA 或完整的本地路径。安全问题请按
 [SECURITY.md](SECURITY.md) 私下报告。
 
+## 参与贡献
+
+见 [CONTRIBUTING.md](CONTRIBUTING.md)。提交前请确认没有把 `data/`、`notes/`、`secrets/`、
+`config.yaml` 或生成产物带进仓库。
+
