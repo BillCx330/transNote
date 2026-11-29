@@ -1598,17 +1598,6 @@ def delete_episode(course_id: str, idx: int, req: DeleteEpisodeReq) -> dict:
                 note_name = note_basename(fake)
                 paths.append((base / note_name, f"notes/{folder}/{note_name}"))
                 paths.append((base / "assets" / ep["id"], f"notes/{folder}/assets/{ep['id']}"))
-                # 阅读页读的是 data/.../note.md，不是 notes/ 导出副本；
-                # 只删 notes 时也要把这份删掉，否则刷新后笔记又出现。
-                if not req.data:
-                    note_md = (
-                        cfg.data_dir / "courses" / course_id / "episodes"
-                        / f"p{idx:03d}" / "note.md"
-                    )
-                    paths.append((
-                        note_md,
-                        f"data/courses/{course_id}/episodes/p{idx:03d}/note.md",
-                    ))
                 paths.append((
                     cfg.data_dir / "exports" / f"{folder}-p{int(idx):03d}.docx",
                     f"exports/{folder}-p{int(idx):03d}.docx",
@@ -1621,6 +1610,17 @@ def delete_episode(course_id: str, idx: int, req: DeleteEpisodeReq) -> dict:
                     )
                 except OSError:
                     pass
+            # 阅读页读的是 data/.../note.md，不是 notes/ 导出副本；
+            # 只删 notes 时也要把这份删掉，否则刷新后笔记又出现。
+            if req.notes and not req.data:
+                note_md = (
+                    cfg.data_dir / "courses" / course_id / "episodes"
+                    / f"p{idx:03d}" / "note.md"
+                )
+                paths.append((
+                    note_md,
+                    f"data/courses/{course_id}/episodes/p{idx:03d}/note.md",
+                ))
             trash_id = _make_trash_entry(
                 cfg, db,
                 kind="episode", course_id=course_id, episode_idx=idx,
