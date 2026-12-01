@@ -10,13 +10,12 @@ import difflib
 import json
 import re
 
+from ..errors import AUTH_ERRORS, ErrorCode, TransNoteError
 from .index import SourceIndex, normalize_text
 from .models import Claim, ClaimCheck, FactReport
-from ..errors import AUTH_ERRORS, ErrorCode, TransNoteError
 
 VERIFY_SYSTEM = (
-    "你是课程笔记的事实核查员。只判断给定声明是否被给定证据支持，"
-    "不要因为文风、结构、篇幅或作者补充而判错。"
+    "你是课程笔记的事实核查员。只判断给定声明是否被给定证据支持，不要因为文风、结构、篇幅或作者补充而判错。"
 )
 
 VERIFY_PROMPT = """核对以下课程笔记事实声明。
@@ -72,9 +71,7 @@ _LOCAL_SPECIFIC = re.compile(
 )
 
 
-def _valid_quote(
-    quote: str, index: SourceIndex, hits, *, claim_text: str = ""
-) -> bool:
+def _valid_quote(quote: str, index: SourceIndex, hits, *, claim_text: str = "") -> bool:
     q = (quote or "").strip()
     if not q:
         return False
@@ -118,9 +115,7 @@ def _has_strong_hit(hits) -> bool:
 
 
 _NUM = re.compile(r"-?\d+(?:\.\d+)?")
-_NUMERIC_CLAIM = re.compile(
-    r"(差|多|少|倍|约|合计|总共|平均|比例|百分比|增长|下降|除以|乘以)"
-)
+_NUMERIC_CLAIM = re.compile(r"(差|多|少|倍|约|合计|总共|平均|比例|百分比|增长|下降|除以|乘以)")
 _INFERENCE = re.compile(
     r"(参数表|看不出来|看不出|隐藏|意味着|说明|实际上|更准确|严格来说|"
     r"我认为|推测|大概|可能|应该)"
@@ -141,10 +136,7 @@ def _numeric_derivable(claim: str, hits) -> bool:
     """作者用同一段候选证据里的数字算出的差值/比例，不按虚构处理。"""
     if not _NUMERIC_CLAIM.search(claim):
         return False
-    claimed = [
-        n for n in _numbers(claim)[:12]
-        if abs(n) >= 10 or not float(n).is_integer()
-    ]
+    claimed = [n for n in _numbers(claim)[:12] if abs(n) >= 10 or not float(n).is_integer()]
     if not claimed:
         return False
     for hit in hits[:6]:
@@ -174,6 +166,7 @@ def _local_supported(claim: Claim, index: SourceIndex) -> bool:
     if not tokens:
         return index.has_text(claim.quote)
     claim_negated = bool(_NEGATION.search(claim.quote))
+
     # 所有具体 token 必须在同一个证据 span 内，不能 A 处的文件名 + B 处的
     # 数字拼出一条“看起来支持”的假证据。
     def _token_in(token: str, hay: str) -> bool:
@@ -182,9 +175,7 @@ def _local_supported(claim: Claim, index: SourceIndex) -> bool:
             return False
         if re.fullmatch(r"\d+(?:\.\d+)?", t):
             # "1" 不能被 "100"/"2021" 子串命中。
-            return re.search(
-                rf"(?<![\d.]){re.escape(t)}(?![\d.])", hay
-            ) is not None
+            return re.search(rf"(?<![\d.]){re.escape(t)}(?![\d.])", hay) is not None
         return t in hay
 
     for span in index.spans:
@@ -209,11 +200,14 @@ def _check_claim(claim: Claim, raw: dict, index: SourceIndex, hits) -> ClaimChec
     if claim.relation in {"author_correction", "author_supplement"}:
         if status == "contradicted" and not _valid_quote(source_quote, index, hits, claim_text=claim.quote):
             return ClaimCheck(
-                claim.id, "uncertain", confidence="low",
+                claim.id,
+                "uncertain",
+                confidence="low",
                 detail="作者补充与证据的具体冲突无法核实",
             )
         return ClaimCheck(
-            claim.id, "author_correction_allowed" if claim.relation == "author_correction" else "supported",
+            claim.id,
+            "author_correction_allowed" if claim.relation == "author_correction" else "supported",
             source_quote=source_quote,
             source_span_ids=span_ids,
             confidence=confidence or "medium",
@@ -223,18 +217,24 @@ def _check_claim(claim: Claim, raw: dict, index: SourceIndex, hits) -> ClaimChec
 
     if not index.spans:
         return ClaimCheck(
-            claim.id, "uncertain", confidence="low",
+            claim.id,
+            "uncertain",
+            confidence="low",
             detail="没有可用的转写/画面证据，无法判定",
         )
 
     # 非严格的世界知识只提示，不阻塞；后续可用 strict 模式扩展。
     if claim.relation == "general_fact":
         if status == "contradicted" and _valid_quote(source_quote, index, hits, claim_text=claim.quote):
-            return ClaimCheck(claim.id, "contradicted", source_quote, span_ids, confidence or "medium", detail, replacement)
+            return ClaimCheck(
+                claim.id, "contradicted", source_quote, span_ids, confidence or "medium", detail, replacement
+            )
         return ClaimCheck(
             claim.id,
             "supported" if status == "supported" else "uncertain",
-            source_quote=source_quote if _valid_quote(source_quote, index, hits, claim_text=claim.quote) else "",
+            source_quote=source_quote
+            if _valid_quote(source_quote, index, hits, claim_text=claim.quote)
+            else "",
             source_span_ids=span_ids,
             confidence=confidence,
             detail=detail,
@@ -243,35 +243,40 @@ def _check_claim(claim: Claim, raw: dict, index: SourceIndex, hits) -> ClaimChec
     # 归属：默认只看转写；但“画面/PPT/屏幕/演示”本身就在主张视觉证据，
     # 必须把视觉 span 一起纳入，不能因为它是画面就直接判无证据。
     if claim.relation == "source_attribution":
-        visual_claim = any(
-            x in claim.quote for x in ("画面", "PPT", "屏幕", "演示", "界面")
-        )
-        attr_hits = hits if visual_claim else [
-            h for h in hits if h.span.kind == "transcript"
-        ]
+        visual_claim = any(x in claim.quote for x in ("画面", "PPT", "屏幕", "演示", "界面"))
+        attr_hits = hits if visual_claim else [h for h in hits if h.span.kind == "transcript"]
         if status == "misattributed":
             if _has_strong_hit(attr_hits):
                 return ClaimCheck(
-                    claim.id, "uncertain", confidence="low",
+                    claim.id,
+                    "uncertain",
+                    confidence="low",
                     detail="模型认为归属不符，但检索到相近转写，需人工核对",
                 )
             return ClaimCheck(
-                claim.id, "misattributed",
+                claim.id,
+                "misattributed",
                 confidence=confidence or "medium",
                 detail=detail or "原文没有对应归属依据",
                 replacement=replacement,
             )
         if not _valid_quote(source_quote, index, attr_hits, claim_text=claim.quote):
             return ClaimCheck(
-                claim.id, "uncertain", confidence="low",
+                claim.id,
+                "uncertain",
+                confidence="low",
                 detail="模型说支持，但没有给出可验证的原文引文",
             )
         if status == "contradicted":
-            return ClaimCheck(claim.id, "contradicted", source_quote, span_ids, confidence, detail, replacement)
+            return ClaimCheck(
+                claim.id, "contradicted", source_quote, span_ids, confidence, detail, replacement
+            )
         if status == "supported":
             return ClaimCheck(claim.id, "supported", source_quote, span_ids, confidence, detail)
         return ClaimCheck(
-            claim.id, "uncertain", confidence=confidence or "low",
+            claim.id,
+            "uncertain",
+            confidence=confidence or "low",
             detail=detail or "归属判定不确定",
         )
 
@@ -280,21 +285,28 @@ def _check_claim(claim: Claim, raw: dict, index: SourceIndex, hits) -> ClaimChec
         if status == "unsupported_video_specific":
             if _has_strong_hit(hits):
                 return ClaimCheck(
-                    claim.id, "uncertain", confidence="low",
+                    claim.id,
+                    "uncertain",
+                    confidence="low",
                     detail="模型认为无依据，但检索到相近原文，需人工核对",
                 )
             if _INFERENCE.search(claim.quote):
                 return ClaimCheck(
-                    claim.id, "uncertain", confidence="low",
+                    claim.id,
+                    "uncertain",
+                    confidence="low",
                     detail="这是作者推论/解释，不按视频具体事实阻塞；建议人工核对措辞",
                 )
             if _numeric_derivable(claim.quote, hits):
                 return ClaimCheck(
-                    claim.id, "author_correction_allowed", confidence="medium",
+                    claim.id,
+                    "author_correction_allowed",
+                    confidence="medium",
                     detail="数字可由原文数据计算得到，按作者换算处理，不阻塞",
                 )
             return ClaimCheck(
-                claim.id, "unsupported_video_specific",
+                claim.id,
+                "unsupported_video_specific",
                 confidence=confidence or "medium",
                 detail=detail or "原文/画面没有这条具体信息",
                 replacement=replacement,
@@ -302,15 +314,21 @@ def _check_claim(claim: Claim, raw: dict, index: SourceIndex, hits) -> ClaimChec
         if status == "contradicted":
             if not _valid_quote(source_quote, index, hits, claim_text=claim.quote):
                 return ClaimCheck(claim.id, "uncertain", confidence="low", detail="反证引文无法验证")
-            return ClaimCheck(claim.id, "contradicted", source_quote, span_ids, confidence, detail, replacement)
+            return ClaimCheck(
+                claim.id, "contradicted", source_quote, span_ids, confidence, detail, replacement
+            )
         if status != "supported":
             return ClaimCheck(
-                claim.id, "uncertain", confidence=confidence or "low",
+                claim.id,
+                "uncertain",
+                confidence=confidence or "low",
                 detail=detail or "具体事实判定不确定",
             )
         if not _valid_quote(source_quote, index, hits, claim_text=claim.quote):
             return ClaimCheck(
-                claim.id, "uncertain", confidence="low",
+                claim.id,
+                "uncertain",
+                confidence="low",
                 detail="模型说支持，但没有给出可验证的原文引文",
             )
         return ClaimCheck(claim.id, "supported", source_quote, span_ids, confidence, detail)
@@ -318,7 +336,9 @@ def _check_claim(claim: Claim, raw: dict, index: SourceIndex, hits) -> ClaimChec
     # 普通事实：只有带可验证反证时才升级为 contradicted。
     if status == "contradicted" and _valid_quote(source_quote, index, hits, claim_text=claim.quote):
         return ClaimCheck(claim.id, "contradicted", source_quote, span_ids, confidence, detail, replacement)
-    return ClaimCheck(claim.id, "supported" if status == "supported" else "uncertain", confidence=confidence, detail=detail)
+    return ClaimCheck(
+        claim.id, "supported" if status == "supported" else "uncertain", confidence=confidence, detail=detail
+    )
 
 
 def verify_claims(
@@ -351,7 +371,9 @@ def verify_claims(
         if claim.relation in {"author_correction", "author_supplement"}:
             checks.append(
                 ClaimCheck(
-                    claim.id, "author_correction_allowed", confidence="medium",
+                    claim.id,
+                    "author_correction_allowed",
+                    confidence="medium",
                     detail="作者补充/纠正，不要求原文出现",
                 )
             )
@@ -359,14 +381,18 @@ def verify_claims(
             # 普通叙述性事实默认只做提示；不把“世界知识”当硬阻塞。
             checks.append(
                 ClaimCheck(
-                    claim.id, "uncertain", confidence="low",
+                    claim.id,
+                    "uncertain",
+                    confidence="low",
                     detail="普通事实/作者观点，未做原文级阻塞",
                 )
             )
         elif _local_supported(claim, index):
             checks.append(
                 ClaimCheck(
-                    claim.id, "supported", confidence="high",
+                    claim.id,
+                    "supported",
+                    confidence="high",
                     detail="原文/画面中直接出现，无需模型复核",
                 )
             )
@@ -402,11 +428,7 @@ def verify_claims(
                 VERIFY_SYSTEM,
                 VERIFY_PROMPT.format(payload=json.dumps(payload, ensure_ascii=False)),
                 max_tokens=8000,
-                **(
-                    {"reasoning_effort": "low"}
-                    if getattr(client, "reasoning_effort", None)
-                    else {}
-                ),
+                **({"reasoning_effort": "low"} if getattr(client, "reasoning_effort", None) else {}),
             )
         except Exception as e:
             if isinstance(e, TransNoteError) and (
@@ -417,7 +439,9 @@ def verify_claims(
             for claim in batch:
                 checks.append(
                     ClaimCheck(
-                        claim.id, "uncertain", confidence="low",
+                        claim.id,
+                        "uncertain",
+                        confidence="low",
                         detail=f"本批核查失败（{type(e).__name__}），保留正文待核对",
                     )
                 )
@@ -440,7 +464,9 @@ def verify_claims(
         if claim.id not in returned:
             checks.append(
                 ClaimCheck(
-                    claim.id, "uncertain", confidence="low",
+                    claim.id,
+                    "uncertain",
+                    confidence="low",
                     detail="核查模型没有给出结论",
                 )
             )

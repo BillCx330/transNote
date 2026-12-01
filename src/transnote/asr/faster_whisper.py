@@ -22,7 +22,6 @@ from ..errors import ErrorCode, FatalError, RetryableError
 from ..quality import SUPPORTED_ASR
 from .base import AsrChunk, ProgressFn
 
-
 _SAMPLE_RATE = 16000
 _CUDA_DLL_DIRS: list[str] = []
 
@@ -41,7 +40,14 @@ def _cuda_dll_dirs() -> list[str]:
     except Exception:
         pass
     roots.append(str(Path(sys.prefix) / "Lib" / "site-packages"))
-    roots.append(str(Path(sys.prefix) / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "site-packages"))
+    roots.append(
+        str(
+            Path(sys.prefix)
+            / "lib"
+            / f"python{sys.version_info.major}.{sys.version_info.minor}"
+            / "site-packages"
+        )
+    )
 
     found: list[str] = []
     for root in dict.fromkeys(roots):
@@ -334,9 +340,7 @@ class FasterWhisperEngine:
             params = inspect.signature(fn).parameters
         except (TypeError, ValueError):
             params = {}
-        if "hotwords" in params or any(
-            p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
-        ):
+        if "hotwords" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
             kwargs["hotwords"] = hotwords
         return fn(*args, **kwargs)
 
@@ -451,9 +455,7 @@ MODEL_DOWNLOAD_MB: dict[str, int] = {
     "large-v3": 3_090,
 }
 
-_MODEL_REPOS = {
-    name: f"models--Systran--faster-whisper-{name}" for name in SUPPORTED_ASR
-}
+_MODEL_REPOS = {name: f"models--Systran--faster-whisper-{name}" for name in SUPPORTED_ASR}
 
 
 def model_cache_dirs() -> list[Path]:

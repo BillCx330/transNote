@@ -70,7 +70,7 @@ def test_fatal_error_is_not_made_retryable_by_its_code():
 
     assert not FatalError(ErrorCode.NETWORK).retryable
     assert FatalError(ErrorCode.NETWORK, retryable=True).retryable
-    assert TransNoteError(ErrorCode.NETWORK).retryable       # 裸异常按码判定
+    assert TransNoteError(ErrorCode.NETWORK).retryable  # 裸异常按码判定
     assert not TransNoteError(ErrorCode.PAID_CONTENT).retryable
 
 

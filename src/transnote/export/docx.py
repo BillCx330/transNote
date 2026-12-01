@@ -33,6 +33,7 @@ def _require_docx():
     try:
         import docx  # noqa: F401
         from docx import Document
+
         return Document
     except ImportError as e:  # pragma: no cover - 环境相关
         raise RuntimeError(
@@ -96,9 +97,7 @@ def _add_heading(doc, text: str, level: int):
     return p
 
 
-def _set_cell_text(
-    cell, text: str, bold: bool = False, base_dir: Path | None = None
-) -> None:
+def _set_cell_text(cell, text: str, bold: bool = False, base_dir: Path | None = None) -> None:
     p = cell.paragraphs[0]
     for run in list(p.runs):
         run._element.getparent().remove(run._element)
@@ -173,9 +172,7 @@ def _add_inline(paragraph, text: str, base_dir: Path | None = None) -> None:
                 if img and img.is_file():
                     try:
                         data = _image_blob(img)
-                        paragraph.add_run().add_picture(
-                            BytesIO(data), width=_picture_width(img, data)
-                        )
+                        paragraph.add_run().add_picture(BytesIO(data), width=_picture_width(img, data))
                     except Exception:
                         paragraph.add_run(f"[图片：{m.group(1)}]").italic = True
                 else:
@@ -341,10 +338,7 @@ def markdown_to_docx(md: str, out: Path, *, document=None, base_dir: Path | None
                 if _TABLE_SEP.match(row):
                     continue
                 protected, math_store = protect_math(row)
-                cells = [
-                    restore_math(c, math_store).strip()
-                    for c in protected.strip("|").split("|")
-                ]
+                cells = [restore_math(c, math_store).strip() for c in protected.strip("|").split("|")]
                 rows.append(cells)
             if rows:
                 ncol = max(len(r) for r in rows)

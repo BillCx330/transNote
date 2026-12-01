@@ -30,7 +30,7 @@ class FrameRequest:
     section_idx: int
     section_title: str
     cue: str
-    reason: str = ""   # agent 模式：模型说明"这帧补了什么"，keyword 模式为空
+    reason: str = ""  # agent 模式：模型说明"这帧补了什么"，keyword 模式为空
 
 
 def section_at(sections: list[Section], at_ms: int) -> Section | None:
@@ -130,10 +130,7 @@ def _ts(ms: int) -> str:
 def _section_outline(sections: list[Section]) -> str:
     if not sections:
         return "（没有章节信息）"
-    return "\n".join(
-        f"- 第{sec.idx}节 {_ts(sec.start_ms)}–{_ts(sec.end_ms)} {sec.title}"
-        for sec in sections
-    )
+    return "\n".join(f"- 第{sec.idx}节 {_ts(sec.start_ms)}–{_ts(sec.end_ms)} {sec.title}" for sec in sections)
 
 
 def _transcript_lines(segments: list[Segment], from_ms: int, to_ms: int, limit: int = 6000) -> str:
@@ -196,12 +193,10 @@ def agent_frame_plan(
         window_end = max(window_start, min(int(window_end_ms), int(duration_ms)))
     transcript_block = ""
     if inline_transcript:
-        transcript_block = _transcript_lines(
-            segments, window_start, window_end, limit=9000
-        )
+        transcript_block = _transcript_lines(segments, window_start, window_end, limit=9000)
 
     gap = max(2000, int(min_gap_ms))
-    grabbed: dict[int, tuple[int, str, str]] = {}   # bucket -> (at_ms, caption, reason)
+    grabbed: dict[int, tuple[int, str, str]] = {}  # bucket -> (at_ms, caption, reason)
     order: list[int] = []
 
     def _read(from_ms: int = 0, to_ms: int = 0) -> str:
@@ -234,7 +229,7 @@ def agent_frame_plan(
             return f"ERROR: 已达取帧上限 {max_frames}，请直接用现有画面信息收尾。"
         try:
             caption = str(grab(at, reason))
-        except FrameSkipped as e:      # 调用方（stage 层）已经判定过重复
+        except FrameSkipped as e:  # 调用方（stage 层）已经判定过重复
             return str(e)
         except Exception as e:  # 取帧失败当作工具错误反馈给模型
             return f"ERROR: 取帧失败（{type(e).__name__}: {e}）"
@@ -242,10 +237,7 @@ def agent_frame_plan(
         # 时间桶只能挡住"很近"，内容判断才能挡住"隔了一分钟还是同一页"。
         for _bucket, (other_at, other_cap, _r) in grabbed.items():
             if _caption_same(caption, other_cap):
-                return (
-                    f"这一帧和 {_ts(other_at)} 那帧画面内容相同，未计入；"
-                    "这一带不用再取，继续写或换别处。"
-                )
+                return f"这一帧和 {_ts(other_at)} 那帧画面内容相同，未计入；这一带不用再取，继续写或换别处。"
         grabbed[bucket] = (at, caption, reason)
         order.append(bucket)
         return caption or "（画面没有可读信息）"
@@ -269,9 +261,7 @@ def agent_frame_plan(
             bucket = at // gap
             near = _near_bucket(at)
             if near is not None:
-                parts.append(
-                    f"[{_ts(at)}] 这一带已经取过（{_ts(grabbed[near][0])}），跳过。"
-                )
+                parts.append(f"[{_ts(at)}] 这一带已经取过（{_ts(grabbed[near][0])}），跳过。")
                 continue
             if len(grabbed) + len(cleaned) >= max_frames:
                 parts.append(f"ERROR: 已达取帧上限 {max_frames}，其余帧不再取。")
@@ -285,15 +275,11 @@ def agent_frame_plan(
         else:
             # 单帧回调已经很熟：它自己会更新 grabbed 和内容去重，不能再拿
             # 返回的 caption 和 grabbed 比一次，否则每帧都会判成“和自己相同”。
-            return "\n\n".join(
-                f"[{_ts(at)}] {_grab(at, reason)}" for at, reason in cleaned
-            )
+            return "\n\n".join(f"[{_ts(at)}] {_grab(at, reason)}" for at, reason in cleaned)
 
-        for (at, reason), caption in zip(cleaned, captions):
+        for (at, reason), caption in zip(cleaned, captions, strict=False):
             caption = str(caption or "")
-            if caption.startswith(
-                ("这一带已经取过", "这一批里", "这一帧和", "已达截图上限", "ERROR:")
-            ):
+            if caption.startswith(("这一带已经取过", "这一批里", "这一帧和", "已达截图上限", "ERROR:")):
                 parts.append(f"[{_ts(at)}] {caption}")
                 continue
             duplicate_at = None
@@ -302,9 +288,7 @@ def agent_frame_plan(
                     duplicate_at = other_at
                     break
             if duplicate_at is not None:
-                parts.append(
-                    f"[{_ts(at)}] 这一帧和 {_ts(duplicate_at)} 那帧画面内容相同，未计入。"
-                )
+                parts.append(f"[{_ts(at)}] 这一帧和 {_ts(duplicate_at)} 那帧画面内容相同，未计入。")
                 continue
             bucket = at // gap
             grabbed[bucket] = (at, caption, reason)
@@ -397,7 +381,7 @@ def agent_frame_plan(
             user=user,
             tools=tools,
             max_steps=max_steps,
-            max_tool_calls=max_frames + 4,   # 读转写多给几次，取帧上限单独卡
+            max_tool_calls=max_frames + 4,  # 读转写多给几次，取帧上限单独卡
             max_tokens=3000,
             log=say,
         )

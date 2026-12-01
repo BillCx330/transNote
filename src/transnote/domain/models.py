@@ -165,7 +165,7 @@ class SubtitleDoc:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "SubtitleDoc":
+    def from_dict(cls, d: dict[str, Any]) -> SubtitleDoc:
         cues = [
             Cue(start_ms=int(round(c["from"] * 1000)), end_ms=int(round(c["to"] * 1000)), text=c["text"])
             for c in d.get("cues", [])
@@ -205,7 +205,7 @@ class Segment:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Segment":
+    def from_dict(cls, d: dict[str, Any]) -> Segment:
         return cls(
             id=d["id"],
             start_ms=int(d["start_ms"]),
@@ -239,7 +239,7 @@ class Section:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Section":
+    def from_dict(cls, d: dict[str, Any]) -> Section:
         return cls(
             id=d["id"],
             idx=int(d["idx"]),

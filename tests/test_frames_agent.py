@@ -29,8 +29,13 @@ def _call(name: str, args: dict, cid: str = "c1") -> dict:
 
 def _segments() -> list[Segment]:
     return [
-        Segment(id=f"s{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
-                text=f"第{i}段讲了一个知识点", source="asr")
+        Segment(
+            id=f"s{i}",
+            start_ms=i * 10_000,
+            end_ms=i * 10_000 + 9_000,
+            text=f"第{i}段讲了一个知识点",
+            source="asr",
+        )
         for i in range(6)
     ]
 
@@ -57,11 +62,17 @@ def _plan(client, grabbed, *, max_frames: int = 6, grab_many=None):
 
 def test_agent_grab_then_final_json():
     captured: list[tuple[int, str]] = []
-    client = ScriptedClient([
-        {"content": "", "tool_calls": [_call("read_transcript", {})]},
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 25_000, "reason": "公式推导"})]},
-        {"content": json.dumps({"frames": [{"at_ms": 25_000, "reason": "公式推导"}], "skipped": "其余口述"})},
-    ])
+    client = ScriptedClient(
+        [
+            {"content": "", "tool_calls": [_call("read_transcript", {})]},
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 25_000, "reason": "公式推导"})]},
+            {
+                "content": json.dumps(
+                    {"frames": [{"at_ms": 25_000, "reason": "公式推导"}], "skipped": "其余口述"}
+                )
+            },
+        ]
+    )
 
     out = _plan(client, captured)
 
@@ -77,9 +88,11 @@ def test_agent_grab_then_final_json():
 
 
 def test_agent_inlines_chunk_transcript_and_window():
-    client = ScriptedClient([
-        {"content": json.dumps({"frames": [], "skipped": "纯口述"})},
-    ])
+    client = ScriptedClient(
+        [
+            {"content": json.dumps({"frames": [], "skipped": "纯口述"})},
+        ]
+    )
     out = agent_frame_plan(
         client,
         course="线性代数",
@@ -106,16 +119,29 @@ def test_agent_inlines_chunk_transcript_and_window():
 
 def test_agent_can_grab_multiple_frames_in_one_batch():
     captured: list[tuple[int, str]] = []
-    client = ScriptedClient([
-        {"content": "", "tool_calls": [_call("grab_frames", {"items": [
-            {"at_ms": 25_000, "reason": "公式一"},
-            {"at_ms": 45_000, "reason": "公式二"},
-        ]})]},
-        {"content": json.dumps({"frames": [{"at_ms": 25_000}, {"at_ms": 45_000}], "skipped": ""})},
-    ])
+    client = ScriptedClient(
+        [
+            {
+                "content": "",
+                "tool_calls": [
+                    _call(
+                        "grab_frames",
+                        {
+                            "items": [
+                                {"at_ms": 25_000, "reason": "公式一"},
+                                {"at_ms": 45_000, "reason": "公式二"},
+                            ]
+                        },
+                    )
+                ],
+            },
+            {"content": json.dumps({"frames": [{"at_ms": 25_000}, {"at_ms": 45_000}], "skipped": ""})},
+        ]
+    )
 
     out = _plan(
-        client, captured,
+        client,
+        captured,
         grab_many=lambda items: [f"批量文字@{at}" for at, _ in items],
     )
 
@@ -128,10 +154,12 @@ def test_agent_can_grab_multiple_frames_in_one_batch():
 def test_agent_step_limit_keeps_grabbed_frames_without_json_error():
     """达到回合上限是正常收尾，不该报成“JSON 解析失败”。"""
     logs: list[str] = []
-    client = ScriptedClient([
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 25_000, "reason": "a"})]},
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 45_000, "reason": "b"})]},
-    ])
+    client = ScriptedClient(
+        [
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 25_000, "reason": "a"})]},
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 45_000, "reason": "b"})]},
+        ]
+    )
     out = agent_frame_plan(
         client,
         course="线性代数",
@@ -153,31 +181,37 @@ def test_agent_step_limit_keeps_grabbed_frames_without_json_error():
 
 def test_agent_drops_frames_it_did_not_choose():
     captured: list[tuple[int, str]] = []
-    client = ScriptedClient([
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 10_000}, "c1")]},
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 30_000}, "c2")]},
-        {"content": json.dumps({"frames": [{"at_ms": 30_000, "reason": "代码"}]})},
-    ])
+    client = ScriptedClient(
+        [
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 10_000}, "c1")]},
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 30_000}, "c2")]},
+            {"content": json.dumps({"frames": [{"at_ms": 30_000, "reason": "代码"}]})},
+        ]
+    )
     out = _plan(client, captured)
     assert [r.at_ms for r in out] == [30_000]
 
 
 def test_agent_says_no_frames():
-    client = ScriptedClient([
-        {"content": json.dumps({"frames": [], "skipped": "纯口述，不需要画面"})},
-    ])
+    client = ScriptedClient(
+        [
+            {"content": json.dumps({"frames": [], "skipped": "纯口述，不需要画面"})},
+        ]
+    )
     assert _plan(client, []) == []
 
 
 def test_agent_duplicate_grab_reuses_caption():
     captured: list[tuple[int, str]] = []
-    client = ScriptedClient([
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 10_000}, "c1")]},
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 12_000}, "c2")]},
-        {"content": json.dumps({"frames": [{"at_ms": 10_000, "reason": "x"}]})},
-    ])
+    client = ScriptedClient(
+        [
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 10_000}, "c1")]},
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 12_000}, "c2")]},
+            {"content": json.dumps({"frames": [{"at_ms": 10_000, "reason": "x"}]})},
+        ]
+    )
     out = _plan(client, captured)
-    assert len(captured) == 1                 # 8 秒内只真取一次
+    assert len(captured) == 1  # 8 秒内只真取一次
     assert len(out) == 1
     assert "已经取过" in client.seen[2][-1]["content"]
 
@@ -201,17 +235,27 @@ def test_agent_respects_frame_budget():
 
 
 def test_agent_grab_failure_is_reported_to_model():
-    client = ScriptedClient([
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 10_000})]},
-        {"content": json.dumps({"frames": []})},
-    ])
+    client = ScriptedClient(
+        [
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 10_000})]},
+            {"content": json.dumps({"frames": []})},
+        ]
+    )
 
     def boom(at_ms, reason=""):
         raise RuntimeError("ffmpeg 挂了")
 
     out = agent_frame_plan(
-        client, course="c", episode="e", segments=_segments(), sections=_sections(),
-        duration_ms=60_000, grab=boom, max_frames=3, min_gap_ms=8000, max_steps=4,
+        client,
+        course="c",
+        episode="e",
+        segments=_segments(),
+        sections=_sections(),
+        duration_ms=60_000,
+        grab=boom,
+        max_frames=3,
+        min_gap_ms=8000,
+        max_steps=4,
     )
     assert out == []
     assert "ffmpeg 挂了" in client.seen[1][-1]["content"]
@@ -219,10 +263,12 @@ def test_agent_grab_failure_is_reported_to_model():
 
 def test_agent_keeps_grabbed_frames_when_json_is_broken():
     captured: list[tuple[int, str]] = []
-    client = ScriptedClient([
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 20_000, "reason": "图"})]},
-        {"content": "我取了一帧，但忘了给 JSON"},
-    ])
+    client = ScriptedClient(
+        [
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 20_000, "reason": "图"})]},
+            {"content": "我取了一帧，但忘了给 JSON"},
+        ]
+    )
     out = _plan(client, captured)
     assert [r.at_ms for r in out] == [20_000]
 
@@ -240,32 +286,44 @@ def test_agent_falls_back_when_tools_unsupported():
 def test_same_screen_content_is_not_counted_twice():
     """隔一分钟又取到同一页 PPT：靠画面文字判重，而不是靠时间桶。"""
     captured: list[int] = []
-    client = ScriptedClient([
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 10_000}, "c1")]},
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 70_000}, "c2")]},
-        {"content": json.dumps({"frames": [{"at_ms": 10_000, "reason": "同一页"}]})},
-    ])
+    client = ScriptedClient(
+        [
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 10_000}, "c1")]},
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 70_000}, "c2")]},
+            {"content": json.dumps({"frames": [{"at_ms": 10_000, "reason": "同一页"}]})},
+        ]
+    )
 
     def grab(at_ms, reason=""):
         captured.append(at_ms)
         return "代码解释器：在沙盒中运行 Python，预装 pandas / numpy / matplotlib。"
 
     out = agent_frame_plan(
-        client, course="c", episode="e", segments=_segments(), sections=_sections(),
-        duration_ms=90_000, grab=grab, max_frames=3, min_gap_ms=2500, max_steps=4,
+        client,
+        course="c",
+        episode="e",
+        segments=_segments(),
+        sections=_sections(),
+        duration_ms=90_000,
+        grab=grab,
+        max_frames=3,
+        min_gap_ms=2500,
+        max_steps=4,
     )
-    assert captured == [10_000, 70_000]      # 两次都真取了（时间上离得远）
+    assert captured == [10_000, 70_000]  # 两次都真取了（时间上离得远）
     assert [r.at_ms for r in out] == [10_000]
     assert "内容相同" in client.seen[2][-1]["content"]
 
 
 def test_different_screens_are_both_kept():
     captured: list[int] = []
-    client = ScriptedClient([
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 10_000}, "c1")]},
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 70_000}, "c2")]},
-        {"content": json.dumps({"frames": [{"at_ms": 10_000}, {"at_ms": 70_000}]})},
-    ])
+    client = ScriptedClient(
+        [
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 10_000}, "c1")]},
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 70_000}, "c2")]},
+            {"content": json.dumps({"frames": [{"at_ms": 10_000}, {"at_ms": 70_000}]})},
+        ]
+    )
     captions = {
         10_000: "升级清单：GPT-4 Turbo、DALL·E 3、代码解释器，三项同时上线。",
         70_000: "价格页：个人版每月 20 美元，企业版按席位计费，年付有折扣。",
@@ -276,8 +334,16 @@ def test_different_screens_are_both_kept():
         return captions[at_ms]
 
     out = agent_frame_plan(
-        client, course="c", episode="e", segments=_segments(), sections=_sections(),
-        duration_ms=90_000, grab=grab, max_frames=3, min_gap_ms=2500, max_steps=4,
+        client,
+        course="c",
+        episode="e",
+        segments=_segments(),
+        sections=_sections(),
+        duration_ms=90_000,
+        grab=grab,
+        max_frames=3,
+        min_gap_ms=2500,
+        max_steps=4,
     )
     assert len(out) == 2
 
@@ -306,7 +372,7 @@ def test_grabber_respects_total_budget(tmp_path):
 
 
 def test_json_block_tolerates_prose_and_trailing_comma():
-    text = "收尾如下：\n{\"frames\": [{\"at_ms\": 1000, \"reason\": \"x\"},], \"skipped\": \"ok\"}\n以上。"
+    text = '收尾如下：\n{"frames": [{"at_ms": 1000, "reason": "x"},], "skipped": "ok"}\n以上。'
     data = _json_block(text)
     assert data["frames"][0]["at_ms"] == 1000
     assert data["skipped"] == "ok"

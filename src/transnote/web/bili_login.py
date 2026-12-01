@@ -30,9 +30,21 @@ _STATE_BY_CODE = {
 
 # 扫码成功后可能出现的 Cookie。只收 B 站域，避免把外站 Cookie 带进 secrets。
 _LOGIN_COOKIE_NAMES = {
-    "SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid",
-    "buvid3", "buvid4", "buvid_fp", "buvid_fp_plain", "b_nut",
-    "CURRENT_FNVAL", "CURRENT_QUALITY", "PVID", "rpdid", "LIVE_BUVID",
+    "SESSDATA",
+    "bili_jct",
+    "DedeUserID",
+    "DedeUserID__ckMd5",
+    "sid",
+    "buvid3",
+    "buvid4",
+    "buvid_fp",
+    "buvid_fp_plain",
+    "b_nut",
+    "CURRENT_FNVAL",
+    "CURRENT_QUALITY",
+    "PVID",
+    "rpdid",
+    "LIVE_BUVID",
     "_uuid",
 }
 

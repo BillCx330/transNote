@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import httpx
-import pytest
 
 import transnote.web.app as web_app
 from transnote.config import Config
@@ -95,7 +94,7 @@ def test_poll_success_merges_set_cookie_and_url_cookies(monkeypatch):
     monkeypatch.setattr(bili_login, "_client", lambda: _FakeClient([resp]))
     out = bili_login.poll("abcdefgh12345678")
     assert out["state"] == "success"
-    assert out["cookies"]["SESSDATA"] == "from-url"       # URL 是最终登录态，优先
+    assert out["cookies"]["SESSDATA"] == "from-url"  # URL 是最终登录态，优先
     assert out["cookies"]["bili_jct"] == "jj-url"
     assert out["cookies"]["DedeUserID"] == "42"
     assert out["cookies"]["buvid3"] == "buvid"

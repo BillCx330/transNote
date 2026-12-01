@@ -76,7 +76,9 @@ AUTH_ERRORS: frozenset[ErrorCode] = frozenset({ErrorCode.AUTH_REQUIRED, ErrorCod
 
 HINTS: dict[ErrorCode, str] = {
     ErrorCode.AUTH_REQUIRED: "更新 secrets/cookies.txt 后重跑；队列已暂停，避免 185 集全部失败",
-    ErrorCode.COOKIE_MISSING: "在浏览器登录 B 站后导出 cookie 到 secrets/cookies.txt，或改用 --subtitle-file 手动导入",
+    ErrorCode.COOKIE_MISSING: (
+        "在浏览器登录 B 站后导出 cookie 到 secrets/cookies.txt，或改用 --subtitle-file 手动导入"
+    ),
     ErrorCode.FFMPEG_MISSING: "Windows: winget install Gyan.FFmpeg；macOS: brew install ffmpeg",
     ErrorCode.NO_SUBTITLE: "可开启 asr_fallback 用音频转写，或用 --subtitle-file 提供字幕",
     ErrorCode.ASR_UNAVAILABLE: "安装可选依赖：pip install -e '.[asr-whisper]'",

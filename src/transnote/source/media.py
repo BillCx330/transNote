@@ -23,8 +23,12 @@ UA = (
 )
 
 _PROXY_KEYS = {
-    "http_proxy", "https_proxy", "all_proxy",
-    "no_proxy", "ftp_proxy", "socks_proxy",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "ftp_proxy",
+    "socks_proxy",
 }
 
 
@@ -68,13 +72,9 @@ def _run(cmd: list[str], timeout: float, proxy: str | None = None) -> None:
         err = proc.stderr.decode("utf-8", errors="replace").strip().splitlines()
         tail = " | ".join(err[-3:]) if err else "无输出"
         if "403" in tail:
-            raise FatalError(
-                ErrorCode.FORBIDDEN, f"媒体流返回 403，疑似直链过期或 Referer 缺失：{tail}"
-            )
+            raise FatalError(ErrorCode.FORBIDDEN, f"媒体流返回 403，疑似直链过期或 Referer 缺失：{tail}")
         if "5XX" in tail or "500" in tail or "502" in tail or "503" in tail:
-            raise RetryableError(
-                ErrorCode.NETWORK, f"CDN 返回 5XX（常见于代理干扰或直链过期）：{tail}"
-            )
+            raise RetryableError(ErrorCode.NETWORK, f"CDN 返回 5XX（常见于代理干扰或直链过期）：{tail}")
         raise RetryableError(ErrorCode.SOURCE_ERROR, f"ffmpeg 失败：{tail}")
 
 
@@ -89,9 +89,18 @@ def frame_dhash(path: Path, *, timeout_s: float = 10.0) -> str:
     except Exception:
         return ""
     cmd = [
-        exe, "-v", "error", "-i", str(path),
-        "-vf", "scale=9:8,format=gray", "-frames:v", "1",
-        "-f", "rawvideo", "-",
+        exe,
+        "-v",
+        "error",
+        "-i",
+        str(path),
+        "-vf",
+        "scale=9:8,format=gray",
+        "-frames:v",
+        "1",
+        "-f",
+        "rawvideo",
+        "-",
     ]
     try:
         proc = subprocess.run(cmd, capture_output=True, timeout=timeout_s)
@@ -173,11 +182,25 @@ def grab_frame(
     """按时间点抓一帧。只取单帧，不下载整段视频。"""
     out.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
-        find_ffmpeg(), "-y", "-nostdin", "-loglevel", "error",
-        "-ss", f"{at_ms / 1000:.3f}",
-        "-referer", REFERER, "-user_agent", UA,
-        "-i", url,
-        "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", str(quality),
+        find_ffmpeg(),
+        "-y",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-ss",
+        f"{at_ms / 1000:.3f}",
+        "-referer",
+        REFERER,
+        "-user_agent",
+        UA,
+        "-i",
+        url,
+        "-frames:v",
+        "1",
+        "-vf",
+        f"scale={width}:-2",
+        "-q:v",
+        str(quality),
         str(out),
     ]
     _run(cmd, timeout_s, proxy)

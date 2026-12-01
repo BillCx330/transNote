@@ -103,7 +103,7 @@ def test_cfg_is_cached_until_config_file_changes(tmp_path, monkeypatch):
     monkeypatch.setattr(config_mod, "config_path", lambda _p=None: p)
 
     first = web_app._cfg()
-    assert web_app._cfg() is first          # 命中缓存
+    assert web_app._cfg() is first  # 命中缓存
 
     p.write_text("app: {port: 22222}\n", encoding="utf-8")
     second = web_app._cfg()
@@ -180,9 +180,19 @@ def test_frontend_progress_payload_fields_match_backend():
     payload = web_app.running()
     assert {"progress", "stages", "stage_times", "stage_labels", "last_error"} <= set(payload)
     for key in (
-        "stage", "stage_index", "stage_total", "stage_percent", "stage_elapsed_s",
-        "stage_expected_s", "episode_percent", "course_percent", "elapsed_s",
-        "episodes_done", "episodes_total", "remaining_episodes", "eta_s",
+        "stage",
+        "stage_index",
+        "stage_total",
+        "stage_percent",
+        "stage_elapsed_s",
+        "stage_expected_s",
+        "episode_percent",
+        "course_percent",
+        "elapsed_s",
+        "episodes_done",
+        "episodes_total",
+        "remaining_episodes",
+        "eta_s",
     ):
         assert key in payload["progress"], key
 
@@ -193,21 +203,11 @@ def test_vision_concurrency_override_is_clamped(tmp_path):
     from transnote.web.app import GrabReq, _cfg_with_overrides
 
     cfg = Config(base_dir=tmp_path)
-    assert _cfg_with_overrides(
-        cfg, GrabReq(url="x", vision_concurrency=3)
-    ).frames.vision_concurrency == 3
-    assert _cfg_with_overrides(
-        cfg, GrabReq(url="x", vision_concurrency=99)
-    ).frames.vision_concurrency == 4
-    assert _cfg_with_overrides(
-        cfg, GrabReq(url="x", vision_concurrency=0)
-    ).frames.vision_concurrency == 1
-    assert _cfg_with_overrides(
-        cfg, GrabReq(url="x", frames_max=99)
-    ).frames.max_per_episode == 60
-    assert _cfg_with_overrides(
-        cfg, GrabReq(url="x", frames_steps=99)
-    ).frames.agent_max_steps == 24
+    assert _cfg_with_overrides(cfg, GrabReq(url="x", vision_concurrency=3)).frames.vision_concurrency == 3
+    assert _cfg_with_overrides(cfg, GrabReq(url="x", vision_concurrency=99)).frames.vision_concurrency == 4
+    assert _cfg_with_overrides(cfg, GrabReq(url="x", vision_concurrency=0)).frames.vision_concurrency == 1
+    assert _cfg_with_overrides(cfg, GrabReq(url="x", frames_max=99)).frames.max_per_episode == 60
+    assert _cfg_with_overrides(cfg, GrabReq(url="x", frames_steps=99)).frames.agent_max_steps == 24
 
 
 def test_llm_preset_then_explicit_override_wins(tmp_path):
@@ -237,9 +237,7 @@ llm:
         encoding="utf-8",
     )
     cfg = Config.load(cfg_path)
-    switched = _cfg_with_overrides(
-        cfg, GrabReq(url="x", llm_preset="deepseek", model="deepseek-chat")
-    )
+    switched = _cfg_with_overrides(cfg, GrabReq(url="x", llm_preset="deepseek", model="deepseek-chat"))
     assert switched.llm.active_preset == "deepseek"
     assert switched.llm.base_url == "https://api.deepseek.com/v1"
     assert switched.llm.model == "deepseek-chat"

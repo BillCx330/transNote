@@ -44,28 +44,24 @@ def _incremental_recheck(
         elif claim.quote in known_quotes:
             # 首轮被 max_claims 截断的低优先级句：修复后也不要重新送模型。
             reusable[claim.id] = ClaimCheck(
-                claim.id, "uncertain", confidence="low",
+                claim.id,
+                "uncertain",
+                confidence="low",
                 detail="首轮超出核查上限，未重新检查",
             )
         else:
             pending.append(claim)
     fresh = (
-        verify_claims(client, pending, index, note=note, max_claims=max_claims)
-        if pending
-        else FactReport()
+        verify_claims(client, pending, index, note=note, max_claims=max_claims) if pending else FactReport()
     )
     fresh_check = {c.claim_id: c for c in fresh.checks}
     checks = [
         reusable.get(c.id)
         or fresh_check.get(c.id)
-        or ClaimCheck(
-            c.id, "uncertain", confidence="low", detail="修复后未重新核查"
-        )
+        or ClaimCheck(c.id, "uncertain", confidence="low", detail="修复后未重新核查")
         for c in claims
     ]
-    return FactReport(
-        claims=claims, checks=checks, extra_warnings=fresh.extra_warnings
-    )
+    return FactReport(claims=claims, checks=checks, extra_warnings=fresh.extra_warnings)
 
 
 def audit_note(
@@ -97,9 +93,7 @@ def audit_note(
     if remaining:
         # 有些 claim 自带 replacement，有些没有；只把还没修的那几条交给
         # 定向修复，不能因为修好了 1 条就跳过其余 4 条。
-        fixed, more = propose_repairs(
-            client, fixed, report, claims, checks=remaining, index=index
-        )
+        fixed, more = propose_repairs(client, fixed, report, claims, checks=remaining, index=index)
         applied |= more
     if not applied:
         return report, note
@@ -107,8 +101,12 @@ def audit_note(
     # 只对修复后新增/变更的句子重跑核查；未变 claim 复用上次结论。
     claims2 = extract_claims(client, fixed, course=course, episode=episode)
     report2 = _incremental_recheck(
-        client, claims2, report, index,
-        note=fixed, max_claims=max_claims,
+        client,
+        claims2,
+        report,
+        index,
+        note=fixed,
+        max_claims=max_claims,
         previous_quotes=previous_quotes,
     )
     return report2, fixed

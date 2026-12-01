@@ -17,9 +17,7 @@ _SRT_TIME = re.compile(
     r"(\d{1,3}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,3}):(\d{2}):(\d{2})[,.](\d{1,3})"
 )
 # WebVTT 允许省略小时位：`00:12.500 --> 00:15.000`。
-_SRT_TIME_SHORT = re.compile(
-    r"(\d{1,3}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,3}):(\d{2})[,.](\d{1,3})"
-)
+_SRT_TIME_SHORT = re.compile(r"(\d{1,3}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,3}):(\d{2})[,.](\d{1,3})")
 
 
 def _to_ms(h: str, m: str, s: str, frac: str) -> int:
@@ -147,9 +145,7 @@ def evaluate(
 ) -> SubtitleDoc:
     """质量闸门：只判断，不修复。"""
     issues: list[str] = []
-    doc = SubtitleDoc(
-        source=source, lan=lan, is_machine=is_machine, cues=cues, duration_ms=duration_ms
-    )
+    doc = SubtitleDoc(source=source, lan=lan, is_machine=is_machine, cues=cues, duration_ms=duration_ms)
 
     if not cues:
         issues.append("empty")
@@ -174,7 +170,7 @@ def evaluate(
             issues.append(f"dense:{density:.1f}/s")
 
     # 大量重复（AI 字幕在静音段会重复上一句）
-    dup = sum(1 for a, b in zip(cues, cues[1:]) if a.text == b.text)
+    dup = sum(1 for a, b in zip(cues, cues[1:], strict=False) if a.text == b.text)
     if len(cues) > 20 and dup / len(cues) > 0.3:
         issues.append(f"repetitive:{dup / len(cues):.2f}")
 
@@ -185,6 +181,5 @@ def evaluate(
 def is_usable(doc: SubtitleDoc) -> bool:
     """能用 = 有内容且不是占位/串集字幕。覆盖率不足仍然可用（后续补缺口）。"""
     return bool(doc.cues) and not any(
-        i.startswith("placeholder") or i.startswith("dense") or i == "empty"
-        for i in doc.issues
+        i.startswith("placeholder") or i.startswith("dense") or i == "empty" for i in doc.issues
     )

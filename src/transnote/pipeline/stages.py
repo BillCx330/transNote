@@ -11,9 +11,9 @@ import inspect
 import json
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 from ..asr.base import build_engine
 from ..config import Config
@@ -26,15 +26,16 @@ from ..enrich.frames import (
 from ..enrich.normalize import normalize as normalize_segments
 from ..enrich.segment import build_sections
 from ..enrich.vision import (  # noqa: F401  (re-export for callers/tests)
-    FrameGrabber,
     VISION_PROMPT,
     VISION_SYSTEM,
+    FrameGrabber,
     _merge_usage,
     _same_screen_hash,
     _visual_brief,
     _visual_full,
 )
 from ..errors import ErrorCode, FatalError, RetryableError, TransNoteError
+from ..llm.client import build_client
 from ..quality import QualityTier
 from ..render.markdown import render_note
 from ..source.bili_api import BiliClient
@@ -47,12 +48,11 @@ from ..source.subtitle import (
     pick_subtitle_candidates,
 )
 from ..source.ytdlp_adapter import get_streams
-from ..llm.client import build_client
-from ..summarize import NoteSummary, summarize
-from ..util.timefmt import ms_to_ts
 from ..store.artifacts import ArtifactStore
 from ..store.db import Database
-from .spec import FILE_OF_STAGE, STAGES, STAGE_SPECS  # noqa: F401  (re-export for callers/tests)
+from ..summarize import NoteSummary, summarize
+from ..util.timefmt import ms_to_ts
+from .spec import FILE_OF_STAGE, STAGE_SPECS, STAGES  # noqa: F401  (re-export for callers/tests)
 
 # 取帧排在整理之前：模型看过的画面信息要参与正文写作，而不是只进附录。
 # 阶段声明集中在 pipeline/spec.py。
@@ -72,7 +72,7 @@ class Ctx:
     spec: QualityTier
     subtitle_file: Path | None = None
     force_extractive: bool = False
-    warned_no_subtitle: bool = False   # 字幕提示只打一次，避免重试时刷屏
+    warned_no_subtitle: bool = False  # 字幕提示只打一次，避免重试时刷屏
     log: Callable[[str], None] = lambda _msg: None
     # 当前阶段内的进度回调（0–1）。别在这里做课程级折算——那需要各阶段耗时权重。
     progress: Callable[[float, str], None] = lambda _f, _m: None
@@ -108,9 +108,7 @@ def stage_acquire(ctx: Ctx) -> None:
     if ctx.subtitle_file:
         ctx.log(f"使用手动导入字幕：{ctx.subtitle_file.name}")
         cues = load_subtitle_file(ctx.subtitle_file)
-        doc = evaluate(
-            cues, ep.duration_ms, source="manual", lan="manual", is_machine=False
-        )
+        doc = evaluate(cues, ep.duration_ms, source="manual", lan="manual", is_machine=False)
     else:
         try:
             player = ctx.client.player(ep.bvid, ep.cid, ctx.cfg.source.prefer_lang)
@@ -229,7 +227,8 @@ def stage_acquire(ctx: Ctx) -> None:
                     want = real
                 if expected_ms and abs(real - expected_ms) > 5000:
                     ctx.log(
-                        f"  元数据时长 {expected_ms / 1000:.0f}s 与实际音频 {real / 1000:.0f}s 不一致，以实际为准"
+                        f"  元数据时长 {expected_ms / 1000:.0f}s 与实际音频 "
+                        f"{real / 1000:.0f}s 不一致，以实际为准"
                     )
                     ep.duration_ms = real
                     ctx.db.set_duration(ep.id, real)
@@ -264,12 +263,13 @@ def stage_acquire(ctx: Ctx) -> None:
                 out = cid_dir / "audio" / f"gap_{i:02d}.wav"
                 ctx.log(f"抽取缺口音频 {i + 1}/{len(gaps)}：{start / 1000:.0f}s–{end / 1000:.0f}s")
                 _extract(
-                    out, end - start, start_ms=start, duration_ms=end - start,
+                    out,
+                    end - start,
+                    start_ms=start,
+                    duration_ms=end - start,
                     timeout_s=max(90, (end - start) / 1000 / 8),
                 )
-                manifest["audio"]["gaps"].append(
-                    {"start_ms": start, "end_ms": end, "path": store.rel(out)}
-                )
+                manifest["audio"]["gaps"].append({"start_ms": start, "end_ms": end, "path": store.rel(out)})
 
     store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["acquire"], manifest)
 
@@ -452,10 +452,7 @@ def stage_transcribe(ctx: Ctx) -> None:
                 "engine": ctx.cfg.asr.provider,
                 "audio": (manifest.get("audio") or {}).get("full") or "",
             }
-            if header and any(
-                str(header.get(k) or "") != str(v)
-                for k, v in expected.items()
-            ):
+            if header and any(str(header.get(k) or "") != str(v) for k, v in expected.items()):
                 ctx.log("  ASR 模型/引擎/音频已变化，丢弃旧断点从头转写")
                 resumed = []
                 partial.unlink(missing_ok=True)
@@ -481,6 +478,7 @@ def stage_transcribe(ctx: Ctx) -> None:
                     + "\n"
                 )
                 fh.flush()
+
             def _sink(chunk) -> None:
                 # 引擎发现音频无法按采样点裁剪时会悄悄改回从头转写；此时
                 # 前 start_ms 秒已经在 partial 里，再写一遍就是重复内容。
@@ -524,8 +522,12 @@ def stage_transcribe(ctx: Ctx) -> None:
         merged.sort(key=lambda x: x["start_ms"])
         segments = [
             Segment(
-                id=f"raw_{i:06d}", start_ms=int(m["start_ms"]), end_ms=int(m["end_ms"]),
-                text=str(m["text"]), source="asr", confidence=m.get("confidence"),
+                id=f"raw_{i:06d}",
+                start_ms=int(m["start_ms"]),
+                end_ms=int(m["end_ms"]),
+                text=str(m["text"]),
+                source="asr",
+                confidence=m.get("confidence"),
             )
             for i, m in enumerate(merged, start=1)
             if str(m.get("text") or "").strip()
@@ -535,6 +537,7 @@ def stage_transcribe(ctx: Ctx) -> None:
     elif mode == "asr_gap":
         base = _cues_to_segments(doc.cues, doc.source) if doc else []
         gaps = manifest["audio"]["gaps"]
+        n_gaps = len(gaps)
         all_chunks = []
         for i, gap in enumerate(gaps):
             audio = store.root / gap["path"]
@@ -542,7 +545,7 @@ def stage_transcribe(ctx: Ctx) -> None:
                 raise RetryableError(ErrorCode.INTERNAL, f"缺口音频缺失：{gap['path']}")
             ctx.log(f"补转缺口 {i + 1}/{len(gaps)}…")
 
-            def _cb(frac: float, msg: str, _i=i, _n=len(gaps)) -> None:
+            def _cb(frac: float, msg: str, _i=i, _n=n_gaps) -> None:
                 ctx.progress((_i + frac) / _n, msg)
 
             _t0 = time.monotonic()
@@ -571,8 +574,12 @@ def stage_transcribe(ctx: Ctx) -> None:
         merged = sorted(base + all_chunks, key=lambda s: s.start_ms)
         segments = [
             Segment(
-                id=f"raw_{i:06d}", start_ms=s.start_ms, end_ms=s.end_ms,
-                text=s.text, source=s.source, confidence=s.confidence,
+                id=f"raw_{i:06d}",
+                start_ms=s.start_ms,
+                end_ms=s.end_ms,
+                text=s.text,
+                source=s.source,
+                confidence=s.confidence,
             )
             for i, s in enumerate(merged, start=1)
         ]
@@ -633,7 +640,9 @@ def stage_segment(ctx: Ctx) -> None:
         min_sections=ctx.cfg.segment.min_sections,
     )
     ctx.store.write_json(
-        ctx.course.id, ep.idx, FILE_OF_STAGE["segment"],
+        ctx.course.id,
+        ep.idx,
+        FILE_OF_STAGE["segment"],
         {"schema_version": 1, "sections": [s.to_dict() for s in sections]},
     )
 
@@ -685,9 +694,7 @@ def stage_outline(ctx: Ctx) -> None:
     from ..summarize.author import _sample_for_plan, plan_note
     from ..summarize.sampling import plan_budget
 
-    client = build_client(
-        ctx.cfg.llm, session_id=f"transnote-{ctx.course.id}-{ep.id}-outline"
-    )
+    client = build_client(ctx.cfg.llm, session_id=f"transnote-{ctx.course.id}-{ep.id}-outline")
     if client is None:
         store.write_json(ctx.course.id, ep.idx, FILE_OF_STAGE["outline"], empty)
         return
@@ -711,10 +718,7 @@ def stage_outline(ctx: Ctx) -> None:
         total_chars = sum(len(s.text) for s in usable)
         max_chars = ctx.cfg.llm.max_transcript_chars
         budget = plan_budget(max_chars)
-        plan_segments = (
-            usable if total_chars <= max_chars
-            else _sample_for_plan(usable, budget)
-        )
+        plan_segments = usable if total_chars <= max_chars else _sample_for_plan(usable, budget)
         plan = plan_note(
             client,
             ctx.course.title,
@@ -780,12 +784,8 @@ def stage_summarize(ctx: Ctx) -> None:
     all_frames = list(frames_data.get("frames") or [])
     # 写作阶段补抓的帧标记 origin=summary；重跑 summarize 时只把 frames 阶段
     # 的帧当输入，避免上一次补抓的帧污染提示词和 max_per_episode 配额。
-    prev_frames = [
-        f for f in all_frames if str(f.get("origin") or "frames") != "summary"
-    ]
-    visual = _visual_brief(
-        prev_frames, include_images=ctx.cfg.render.inline_frames
-    )
+    prev_frames = [f for f in all_frames if str(f.get("origin") or "frames") != "summary"]
+    visual = _visual_brief(prev_frames, include_images=ctx.cfg.render.inline_frames)
     if visual:
         ctx.log(f"  画面信息 {len(prev_frames)} 帧参与写作")
 
@@ -808,10 +808,7 @@ def stage_summarize(ctx: Ctx) -> None:
     def _snapshot_summary_frames():
         if grabber is None:
             return []
-        return [
-            dict(f) for f in grabber.frames
-            if str(f.get("origin") or "frames") == "summary"
-        ]
+        return [dict(f) for f in grabber.frames if str(f.get("origin") or "frames") == "summary"]
 
     def _restore_summary_frames(frames):
         if grabber is None:
@@ -847,12 +844,8 @@ def stage_summarize(ctx: Ctx) -> None:
             force_extractive=ctx.force_extractive,
             visual=visual,
             grab=grab,
-            grab_many=(
-                getattr(grabber, "capture_many", None) if grabber is not None else None
-            ),
-            visual_getter=(
-                lambda: _visual_full(grabber.frames if grabber else prev_frames)
-            ),
+            grab_many=(getattr(grabber, "capture_many", None) if grabber is not None else None),
+            visual_getter=(lambda: _visual_full(grabber.frames if grabber else prev_frames)),
             plan=plan,
             partial_dir=ctx.store.episode_dir(ctx.course.id, ep.idx, create=True),
             partial_salt=(
@@ -868,9 +861,7 @@ def stage_summarize(ctx: Ctx) -> None:
         if grabber is not None:
             grabber.close()
 
-    old_summary_frames = [
-        f for f in all_frames if str(f.get("origin") or "frames") == "summary"
-    ]
+    old_summary_frames = [f for f in all_frames if str(f.get("origin") or "frames") == "summary"]
     added = len(grabber.frames) - len(prev_frames) if grabber is not None else 0
     # frames.json["usage"] 只记 frames 阶段的视觉开销；写作补帧单独记在
     # summary_usage。这样重跑 summarize 时丢掉旧补帧，也不会把旧开销留在
@@ -908,11 +899,7 @@ def stage_summarize(ctx: Ctx) -> None:
 
     # 写作模型有时不复制图片行：按规划知识点确定性补一张，保证正文里
     # 至少能看到关键电路图/表格/界面，而不是全堆在文末。
-    if (
-        ctx.cfg.render.inline_frames
-        and plan is not None
-        and summary.markdown.strip()
-    ):
+    if ctx.cfg.render.inline_frames and plan is not None and summary.markdown.strip():
         from ..summarize.figures import inline_frame_images
 
         summary.markdown, inlined = inline_frame_images(
@@ -930,9 +917,7 @@ def stage_summarize(ctx: Ctx) -> None:
     # 降级成抽取式或部分组失败时保留，下一次仍可接着写。
     if summary.mode == "llm" and not summary.usage.get("part_failures"):
         try:
-            (ctx.store.episode_dir(ctx.course.id, ep.idx) / "summary.groups.json").unlink(
-                missing_ok=True
-            )
+            (ctx.store.episode_dir(ctx.course.id, ep.idx) / "summary.groups.json").unlink(missing_ok=True)
         except OSError:
             pass
 
@@ -950,23 +935,19 @@ def _refresh_artifact(ctx: Ctx, stage: str) -> None:
             ensure_ascii=False,
         )
         rows = ctx.db.conn.execute(
-            "SELECT key, path, config_fp FROM artifacts "
-            "WHERE episode_id = ? AND stage = ? AND config_fp = ?",
+            "SELECT key, path, config_fp FROM artifacts WHERE episode_id = ? AND stage = ? AND config_fp = ?",
             (ctx.episode.id, stage, fp),
         ).fetchall()
         if not rows:
             # 测试或早期版本没有记录指纹时，退回按 episode/stage 更新。
             rows = ctx.db.conn.execute(
-                "SELECT key, path, config_fp FROM artifacts "
-                "WHERE episode_id = ? AND stage = ?",
+                "SELECT key, path, config_fp FROM artifacts WHERE episode_id = ? AND stage = ?",
                 (ctx.episode.id, stage),
             ).fetchall()
         for row in rows:
             path = ctx.store.root / row["path"]
             if path.is_file():
-                ctx.store.record(
-                    ctx.db, row["key"], ctx.episode.id, stage, path, row["config_fp"]
-                )
+                ctx.store.record(ctx.db, row["key"], ctx.episode.id, stage, path, row["config_fp"])
     except Exception as e:
         # 记账失败不该让整集笔记失败；最坏只是下次多跑一次 frames。
         log = getattr(ctx, "log", None)
@@ -985,13 +966,7 @@ def _frame_chunks(
     """长课按约 20 分钟切块选帧，并尽量把边界对齐到章节起点。"""
     if not segments or duration_ms <= 45 * 60 * 1000:
         return [(segments, 0, max(0, duration_ms))]
-    section_starts = sorted(
-        {
-            int(s.start_ms)
-            for s in (sections or [])
-            if 0 < int(s.start_ms) < duration_ms
-        }
-    )
+    section_starts = sorted({int(s.start_ms) for s in (sections or []) if 0 < int(s.start_ms) < duration_ms})
     chunks: list[tuple[list[Segment], int, int]] = []
     start = 0
     while start < duration_ms:
@@ -1000,7 +975,8 @@ def _frame_chunks(
         if section_starts:
             # 章首落在目标 ±20% 内时吸附过去，避免一章被硬劈成两半。
             near = [
-                b for b in section_starts
+                b
+                for b in section_starts
                 if start + FRAME_CHUNK_MS * 0.8 <= b <= target + FRAME_CHUNK_MS * 0.2
             ]
             if near:
@@ -1080,9 +1056,7 @@ def stage_frames(ctx: Ctx) -> None:
                             break
                         left = len(chunks) - ci + 1
                         budget = _share_frame_budget(remaining, left)
-                        part_sections = [
-                            s for s in sections if s.end_ms > c_start and s.start_ms < c_end
-                        ]
+                        part_sections = [s for s in sections if s.end_ms > c_start and s.start_ms < c_end]
                         before_ids = {id(f) for f in grabber.frames}
                         sub = agent_frame_plan(
                             grabber.client,
@@ -1120,10 +1094,7 @@ def stage_frames(ctx: Ctx) -> None:
                             requests.extend(sub)
                             remaining -= len(sub)
                         if ci < len(chunks):
-                            ctx.log(
-                                f"  第 {ci}/{len(chunks)} 段选帧："
-                                f"{len(sub)} 帧（剩余预算 {remaining}）"
-                            )
+                            ctx.log(f"  第 {ci}/{len(chunks)} 段选帧：{len(sub)} 帧（剩余预算 {remaining}）")
                     if unsupported:
                         requests = None
                         ctx.log("  分段选帧遇到不支持工具的模型，改用关键词规则")
@@ -1133,7 +1104,8 @@ def stage_frames(ctx: Ctx) -> None:
 
         if requests is None:
             requests = pick_frame_requests(
-                segments, sections,
+                segments,
+                sections,
                 max_frames=cfg.frames.max_per_episode,
                 min_gap_ms=cfg.frames.min_gap_ms,
             )
@@ -1207,8 +1179,15 @@ def stage_render(ctx: Ctx) -> None:
     frames = frames_data.get("frames") or []
 
     md = render_note(
-        ctx.course, ep, doc, segments, sections, ctx.cfg,
-        summary=summary, frames=frames, log=ctx.log,
+        ctx.course,
+        ep,
+        doc,
+        segments,
+        sections,
+        ctx.cfg,
+        summary=summary,
+        frames=frames,
+        log=ctx.log,
     )
     store.write_text(ctx.course.id, ep.idx, FILE_OF_STAGE["render"], md)
 

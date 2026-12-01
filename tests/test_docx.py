@@ -16,16 +16,17 @@ pytest.importorskip("docx")
 
 def _tiny_png(path: Path, width: int = 1, height: int = 1) -> None:
     """不依赖 PIL 的 PNG（python-docx 只读头部尺寸）。"""
+
     def chunk(tag: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(
-            ">I", zlib.crc32(tag + data) & 0xFFFFFFFF
+        return (
+            struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
         )
 
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     raw = b"".join(b"\x00" + b"\xff\x00\x00" * width for _ in range(height))
-    body = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(
-        b"IDAT", zlib.compress(raw)
-    ) + chunk(b"IEND", b"")
+    body = (
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(body)
 
@@ -70,11 +71,11 @@ def test_markdown_to_docx_keeps_text_table_code_and_image(tmp_path: Path) -> Non
 
     assert "概览" in text
     assert "加粗" in text and "行内代码" in text
-    assert "print" in text and "hello" in text        # 代码块没被吞
-    assert "测试笔记" in text                          # frontmatter 之后的一级标题
+    assert "print" in text and "hello" in text  # 代码块没被吞
+    assert "测试笔记" in text  # frontmatter 之后的一级标题
     assert len(doc.tables) == 1
     assert doc.tables[0].rows[0].cells[0].text.strip() == "名称"
-    assert len(doc.inline_shapes) == 1                 # 图片真的嵌进去了
+    assert len(doc.inline_shapes) == 1  # 图片真的嵌进去了
 
 
 def test_merge_to_docx_puts_both_episodes_in_one_file(tmp_path: Path) -> None:
@@ -141,10 +142,7 @@ def test_docx_headings_use_neutral_ink_not_word_theme_colors(tmp_path: Path) -> 
 
 def test_cpp_fence_does_not_swallow_following_sections(tmp_path: Path) -> None:
     """```c++ 不能被当成普通文本；否则闭合围栏会被误判，后面的章节全被吞。"""
-    md = (
-        "## 1. 代码\n\n```c++\n#include <iostream>\nint main() {}\n```\n\n"
-        "## 2. 后续\n\n正文。\n"
-    )
+    md = "## 1. 代码\n\n```c++\n#include <iostream>\nint main() {}\n```\n\n## 2. 后续\n\n正文。\n"
     out = tmp_path / "cpp.docx"
     markdown_to_docx(md, out)
 
@@ -254,9 +252,7 @@ def test_table_cell_math_with_pipe_does_not_split_columns(tmp_path: Path) -> Non
 
 
 def test_multiline_display_math_does_not_become_list_or_quote(tmp_path: Path) -> None:
-    md = (
-        "## 公式\n\n$$\n\\begin{aligned}\n> a &= b \\\\\n- c &= d\n\\end{aligned}\n$$\n"
-    )
+    md = "## 公式\n\n$$\n\\begin{aligned}\n> a &= b \\\\\n- c &= d\n\\end{aligned}\n$$\n"
     out = tmp_path / "display-math.docx"
     markdown_to_docx(md, out)
     from docx import Document
@@ -274,10 +270,7 @@ def test_normal_inline_code_keeps_consolas(tmp_path: Path) -> None:
     markdown_to_docx(md, out)
     from docx import Document
 
-    runs = [
-        run for p in Document(out).paragraphs for run in p.runs
-        if run.text == "print(x)"
-    ]
+    runs = [run for p in Document(out).paragraphs for run in p.runs if run.text == "print(x)"]
     assert runs
     assert runs[0].font.name == "Consolas"
 

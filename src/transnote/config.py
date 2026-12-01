@@ -77,7 +77,7 @@ class AppConfig(_Section):
     port: int = 8765
 
     @model_validator(mode="after")
-    def _guard_bind(self) -> "AppConfig":
+    def _guard_bind(self) -> AppConfig:
         if self.host not in {"127.0.0.1", "localhost", "::1"} and not self.allow_lan:
             raise ValueError(
                 f"host={self.host} 会暴露到局域网。本工具无鉴权，确认风险后请显式设置 allow_lan: true"
@@ -91,7 +91,7 @@ class CookieConfig(_Section):
     browser: str = "chrome"  # 预留：browser 模式尚未实现，配置会直接报错
 
     @model_validator(mode="after")
-    def _reject_unimplemented_browser(self) -> "CookieConfig":
+    def _reject_unimplemented_browser(self) -> CookieConfig:
         if self.mode == "browser":
             raise ValueError(
                 "cookie.mode=browser 尚未实现。请用网页右上角「设置」粘贴 Cookie"
@@ -110,7 +110,7 @@ class RetryConfig(_Section):
     backoff_ms: list[int] = Field(default_factory=lambda: [5000, 15000, 60000])
 
     @model_validator(mode="after")
-    def _guard_backoff(self) -> "RetryConfig":
+    def _guard_backoff(self) -> RetryConfig:
         if not self.backoff_ms:
             raise ValueError("retry.backoff_ms 不能为空，至少要有一档退避时间")
         return self
@@ -118,9 +118,7 @@ class RetryConfig(_Section):
 
 class SourceConfig(_Section):
     provider: Literal["ytdlp", "manual"] = "ytdlp"
-    prefer_lang: list[str] = Field(
-        default_factory=lambda: ["zh-CN", "zh-Hans", "zh", "ai-zh"]
-    )
+    prefer_lang: list[str] = Field(default_factory=lambda: ["zh-CN", "zh-Hans", "zh", "ai-zh"])
     asr_fallback: bool = True
     proxy: str | None = None
     # 媒体下载使用的代理。None = 直连，且会清掉环境变量里的全局代理。
@@ -176,7 +174,7 @@ class QualityConfig(_Section):
 
 class RenderConfig(_Section):
     export_dir: Path | None = Path("./notes")  # 额外导出一份到好找的目录
-    timestamps: bool = False       # 笔记正文不标时间（要点里的跳转链接）
+    timestamps: bool = False  # 笔记正文不标时间（要点里的跳转链接）
     # 标题前的 emoji：纯装饰，不少人不要。关掉后写作提示词、审校、质检一起改口径。
     emoji_headings: bool = True
     include_raw_subtitle: bool = False  # 是否在末尾附折叠的原始转写
@@ -286,7 +284,7 @@ class Config(_Section):
     base_dir: Path = Field(default=Path("."), exclude=True)
 
     @classmethod
-    def load(cls, path: Path | str | None = None) -> "Config":
+    def load(cls, path: Path | str | None = None) -> Config:
         cfg_path = _resolve_config_path(path)
         raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
         if not isinstance(raw, dict):
@@ -300,7 +298,7 @@ class Config(_Section):
             if isinstance(block, dict):
                 for key in drop:
                     block.pop(key, None)
-        rate_limit = ((raw.get("source") or {}).get("rate_limit"))
+        rate_limit = (raw.get("source") or {}).get("rate_limit")
         if isinstance(rate_limit, dict):
             rate_limit.pop("max_concurrency", None)
         cfg = cls(**raw, base_dir=cfg_path.parent.resolve())
@@ -309,7 +307,7 @@ class Config(_Section):
         _ = cfg.quality_spec  # 提前校验档位名/覆盖字段，启动即报错而不是跑到一半
         return cfg
 
-    def with_llm_preset(self, name: str | None) -> "Config":
+    def with_llm_preset(self, name: str | None) -> Config:
         """切换到指定 LLM preset。显式覆盖由调用方在此之后叠加。"""
         if not name:
             return self
@@ -332,7 +330,7 @@ class Config(_Section):
         )
         return self.model_copy(update={"llm": llm})
 
-    def with_absolute_paths(self) -> "Config":
+    def with_absolute_paths(self) -> Config:
         """把相对路径按配置文件目录展开。"""
         data = self.model_dump()
         data["app"]["data_dir"] = str(self._abspath(self.app.data_dir))

@@ -34,10 +34,33 @@ PROGRAMMING = CourseType(
         "模块、包、异常、接口、数据库、算法、数据结构"
     ),
     keywords=(
-        "python", "java", "javascript", "typescript", "c++", "c语言", "go语言",
-        "编程", "代码", "算法", "数据结构", "前端", "后端", "数据库", "机器学习",
-        "深度学习", "开发", "框架", "爬虫", "运维", "linux", "sql", "mysql",
-        "sqlite", "postgresql", "react", "vue",
+        "python",
+        "java",
+        "javascript",
+        "typescript",
+        "c++",
+        "c语言",
+        "go语言",
+        "编程",
+        "代码",
+        "算法",
+        "数据结构",
+        "前端",
+        "后端",
+        "数据库",
+        "机器学习",
+        "深度学习",
+        "开发",
+        "框架",
+        "爬虫",
+        "运维",
+        "linux",
+        "sql",
+        "mysql",
+        "sqlite",
+        "postgresql",
+        "react",
+        "vue",
     ),
 )
 
@@ -51,8 +74,19 @@ MATH = CourseType(
         "线性方程组、导数、积分、概率、分布、期望、方差"
     ),
     keywords=(
-        "数学", "线性代数", "矩阵", "微积分", "概率", "统计", "高等数学",
-        "离散数学", "几何", "方程", "函数", "导数", "积分",
+        "数学",
+        "线性代数",
+        "矩阵",
+        "微积分",
+        "概率",
+        "统计",
+        "高等数学",
+        "离散数学",
+        "几何",
+        "方程",
+        "函数",
+        "导数",
+        "积分",
     ),
 )
 
@@ -63,8 +97,22 @@ LANGUAGE = CourseType(
     reasoning_effort="medium",
     base_glossary="",
     keywords=(
-        "英语", "日语", "韩语", "法语", "德语", "西班牙语", "单词", "语法",
-        "口语", "听力", "阅读", "写作", "雅思", "托福", "四六级", "cet",
+        "英语",
+        "日语",
+        "韩语",
+        "法语",
+        "德语",
+        "西班牙语",
+        "单词",
+        "语法",
+        "口语",
+        "听力",
+        "阅读",
+        "写作",
+        "雅思",
+        "托福",
+        "四六级",
+        "cet",
     ),
 )
 
@@ -88,19 +136,105 @@ PROFILE_CHOICES = ("auto", "programming", "math", "language", "general", "none")
 
 # 课程标题里常见、但对 ASR 没帮助的词
 _STOP_LATIN = {
-    "the", "and", "for", "with", "from", "course", "video", "part", "episode",
-    "full", "hd", "p", "bv", "www", "com", "http", "https", "mp", "ai",
-    "min", "max", "sec", "hour", "hr", "vs", "ep", "vol", "no",
-    "data", "code", "file", "text", "image", "audio", "app", "main",
-    "true", "false", "none", "null", "name", "id", "ad", "nice", "ok",
-    "pc", "english", "chinese", "hello", "world", "please", "thanks",
-    "right", "wrong", "first", "second", "third", "using", "value", "result",
-    "print", "boss", "carbon", "flash", "cloud", "bug", "code", "note",
+    "the",
+    "and",
+    "for",
+    "with",
+    "from",
+    "course",
+    "video",
+    "part",
+    "episode",
+    "full",
+    "hd",
+    "p",
+    "bv",
+    "www",
+    "com",
+    "http",
+    "https",
+    "mp",
+    "ai",
+    "min",
+    "max",
+    "sec",
+    "hour",
+    "hr",
+    "vs",
+    "ep",
+    "vol",
+    "no",
+    "data",
+    "code",
+    "file",
+    "text",
+    "image",
+    "audio",
+    "app",
+    "main",
+    "true",
+    "false",
+    "none",
+    "null",
+    "name",
+    "id",
+    "ad",
+    "nice",
+    "ok",
+    "pc",
+    "english",
+    "chinese",
+    "hello",
+    "world",
+    "please",
+    "thanks",
+    "right",
+    "wrong",
+    "first",
+    "second",
+    "third",
+    "using",
+    "value",
+    "result",
+    "print",
+    "boss",
+    "carbon",
+    "flash",
+    "cloud",
+    "bug",
+    "note",
 }
 _ACRONYM_ALLOW = {
-    "AI", "API", "SQL", "CPU", "GPU", "LLM", "HTTP", "URL", "SDK", "IDE",
-    "CLI", "PDF", "CSV", "JSON", "HTML", "CSS", "JS", "TS", "GPT", "RAG",
-    "NLP", "CV", "ML", "DL", "VR", "AR", "USB", "IP", "DNS", "SSH",
+    "AI",
+    "API",
+    "SQL",
+    "CPU",
+    "GPU",
+    "LLM",
+    "HTTP",
+    "URL",
+    "SDK",
+    "IDE",
+    "CLI",
+    "PDF",
+    "CSV",
+    "JSON",
+    "HTML",
+    "CSS",
+    "JS",
+    "TS",
+    "GPT",
+    "RAG",
+    "NLP",
+    "CV",
+    "ML",
+    "DL",
+    "VR",
+    "AR",
+    "USB",
+    "IP",
+    "DNS",
+    "SSH",
 }
 _LATIN = re.compile(r"[A-Za-z][A-Za-z0-9+#.\-]{1,}")
 
@@ -121,9 +255,7 @@ def _keyword_hit(text: str, keyword: str) -> bool:
     """中文按子串匹配；纯英文关键词加词边界，避免 cet 命中 delete。"""
     kw = keyword.lower()
     if kw.isascii():
-        return re.search(
-            rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", text
-        ) is not None
+        return re.search(rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", text) is not None
     return kw in text
 
 
@@ -165,18 +297,12 @@ def infer_profile(title: str, episode_titles: list[str] | tuple[str, ...] = ()) 
     并且要求足够多的命中（>= 8 分）才下结论。
     """
     title_text = (title or "").lower()
-    title_scores = {
-        key: _keyword_score(title_text, key)
-        for key in ("programming", "math", "language")
-    }
+    title_scores = {key: _keyword_score(title_text, key) for key in ("programming", "math", "language")}
     if title_scores and max(title_scores.values()) > 0:
         return max(title_scores, key=title_scores.get)
 
     text = " ".join(episode_titles).lower()
-    scores = {
-        key: _keyword_score(text, key)
-        for key in ("programming", "math", "language")
-    }
+    scores = {key: _keyword_score(text, key) for key in ("programming", "math", "language")}
     best = max(scores, key=scores.get) if scores else "general"
     return best if scores.get(best, 0) >= 8 else "general"
 
@@ -355,11 +481,7 @@ def apply_course_profile(cfg, course, name: str | None):
     data["asr"] = asr
 
     llm = dict(data.get("llm") or {})
-    if (
-        p.reasoning_effort
-        and tier_key in {"balanced", "thorough"}
-        and not llm.get("reasoning_effort")
-    ):
+    if p.reasoning_effort and tier_key in {"balanced", "thorough"} and not llm.get("reasoning_effort"):
         llm["reasoning_effort"] = p.reasoning_effort
         changes["reasoning_effort"] = p.reasoning_effort
     data["llm"] = llm
@@ -376,9 +498,7 @@ def apply_course_profile(cfg, course, name: str | None):
         asr_model=changes.get("asr_model") if isinstance(changes.get("asr_model"), str) else None,
         glossary=changes.get("glossary") if isinstance(changes.get("glossary"), str) else "",
         reasoning_effort=(
-            changes.get("reasoning_effort")
-            if isinstance(changes.get("reasoning_effort"), str)
-            else None
+            changes.get("reasoning_effort") if isinstance(changes.get("reasoning_effort"), str) else None
         ),
     )
     return new_cfg, info

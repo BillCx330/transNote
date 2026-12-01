@@ -37,15 +37,16 @@ class Streams:
 def _host_rank(url: str) -> int:
     host = urlparse(url).netloc
     if "upos" in host:
-        return 0        # 官方源，最稳
+        return 0  # 官方源，最稳
     if "mcdn" in host:
-        return 1        # PCDN，可能慢或断流
+        return 1  # PCDN，可能慢或断流
     return 2
 
 
 def _audio_order(formats: list[dict[str, Any]]) -> list[str]:
     audios = [
-        f for f in formats
+        f
+        for f in formats
         if f.get("vcodec") == "none" and f.get("acodec") not in (None, "none") and f.get("url")
     ]
     audios.sort(key=lambda f: (_host_rank(f["url"]), -(f.get("abr") or 0)))
@@ -54,7 +55,8 @@ def _audio_order(formats: list[dict[str, Any]]) -> list[str]:
 
 def _pick_video(formats: list[dict[str, Any]]) -> dict | None:
     videos = [
-        f for f in formats
+        f
+        for f in formats
         if f.get("vcodec") not in (None, "none") and f.get("url") and (f.get("height") or 0) <= 1080
     ]
     return max(videos, key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), default=None)
@@ -70,7 +72,7 @@ def get_streams(page_url: str, cookie_file: Path | None = None) -> Streams:
         "noprogress": True,
         "skip_download": True,
         "noplaylist": True,
-        "writesubtitles": False,   # 字幕走 bili_api，避免多余请求
+        "writesubtitles": False,  # 字幕走 bili_api，避免多余请求
         "logger": _SilentLogger(),
         "socket_timeout": 20,
         "retries": 2,
@@ -85,9 +87,7 @@ def get_streams(page_url: str, cookie_file: Path | None = None) -> Streams:
         msg = str(e)
         low = msg.lower()
         if any(k in low for k in ("登录", "login", "cookie", "sessdata", "会员")):
-            raise FatalError(
-                ErrorCode.AUTH_REQUIRED, f"取流被拒，疑似登录态失效：{msg[:160]}"
-            ) from e
+            raise FatalError(ErrorCode.AUTH_REQUIRED, f"取流被拒，疑似登录态失效：{msg[:160]}") from e
         raise RetryableError(ErrorCode.SOURCE_ERROR, f"取流失败：{msg[:200]}") from e
 
     if not info:

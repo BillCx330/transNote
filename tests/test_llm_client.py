@@ -50,10 +50,13 @@ def _client(script: list) -> tuple[LlmClient, FakeHttp]:
 
 
 def _ok(content: str = '{"a": 1}') -> FakeResponse:
-    return FakeResponse(200, {
-        "choices": [{"message": {"content": content}}],
-        "usage": {"prompt_tokens": 10, "completion_tokens": 5},
-    })
+    return FakeResponse(
+        200,
+        {
+            "choices": [{"message": {"content": content}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+        },
+    )
 
 
 def test_retries_on_429_then_succeeds(monkeypatch):
@@ -113,10 +116,13 @@ def test_retry_after_does_not_overwrite_request_headers(monkeypatch):
 
 def test_chat_tools_retries_truncated_output(monkeypatch):
     monkeypatch.setattr(client_mod.time, "sleep", lambda _s: None)
-    truncated = FakeResponse(200, {
-        "choices": [{"message": {"content": "{\"a\":"}, "finish_reason": "length"}],
-        "usage": {"prompt_tokens": 10, "completion_tokens": 5},
-    })
+    truncated = FakeResponse(
+        200,
+        {
+            "choices": [{"message": {"content": '{"a":'}, "finish_reason": "length"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+        },
+    )
     c, http = _client([truncated, _ok()])
     reply = c.chat_tools([{"role": "user", "content": "x"}], [], max_tokens=100)
     assert len(http.payloads) == 2
@@ -130,9 +136,7 @@ def test_chat_vision_reasoning_is_independent(tmp_path):
     img.write_bytes(b"\xff\xd8\xff\xd9")
 
     def run(**kwargs) -> dict:
-        client = LlmClient(
-            "https://example.com/v1", "deepseek-flash", "sk-test", **kwargs
-        )
+        client = LlmClient("https://example.com/v1", "deepseek-flash", "sk-test", **kwargs)
         seen: dict = {}
 
         def fake_post(payload: dict) -> dict:

@@ -77,8 +77,11 @@ def _visual_full(frames: list[dict]) -> str:
 
 
 def _visual_brief(
-    frames: list[dict], total_limit: int | None = None, each_limit: int = 1200,
-    *, include_images: bool = False,
+    frames: list[dict],
+    total_limit: int | None = None,
+    each_limit: int = 1200,
+    *,
+    include_images: bool = False,
 ) -> str:
     """把截图文字压成一段能塞进写作提示词的摘要。
 
@@ -126,9 +129,7 @@ class FrameGrabber:
     `frames.json`，否则渲染时看不到——所以把"取帧"从函数闭包提升成对象。
     """
 
-    def __init__(
-        self, ctx: Ctx, existing: list[dict] | None = None, *, origin: str = "frames"
-    ) -> None:
+    def __init__(self, ctx: Ctx, existing: list[dict] | None = None, *, origin: str = "frames") -> None:
         self.ctx = ctx
         self.frames: list[dict] = [dict(x) for x in (existing or [])]
         self.origin = origin
@@ -142,9 +143,7 @@ class FrameGrabber:
         episode_key = getattr(ctx.episode, "id", None) or getattr(ctx.episode, "idx", "ep")
         self._course_key = course_key
         self._episode_key = episode_key
-        self._client = build_client(
-            ctx.cfg.llm, session_id=f"transnote-{course_key}-{episode_key}"
-        )
+        self._client = build_client(ctx.cfg.llm, session_id=f"transnote-{course_key}-{episode_key}")
         self._dir = ctx.store.episode_dir(ctx.course.id, ctx.episode.idx, create=True) / "frames"
         self._dir.mkdir(parents=True, exist_ok=True)
 
@@ -200,14 +199,19 @@ class FrameGrabber:
         return None
 
     def _sections(self) -> list[Section]:
-        sections_data = self.ctx.store.read_json(
-            self.ctx.course.id, self.ctx.episode.idx, FILE_OF_STAGE["segment"]
-        ) or {}
+        sections_data = (
+            self.ctx.store.read_json(self.ctx.course.id, self.ctx.episode.idx, FILE_OF_STAGE["segment"]) or {}
+        )
         return [Section.from_dict(s) for s in sections_data.get("sections", [])]
 
     def _vision_text(
-        self, out: Path, at_ms: int, sec: Section | None, reason: str,
-        *, client=None,
+        self,
+        out: Path,
+        at_ms: int,
+        sec: Section | None,
+        reason: str,
+        *,
+        client=None,
     ) -> tuple[str, float, bool]:
         """调视觉模型读一张图；并发时每次用独立 client，避免看门狗互杀。
 
@@ -224,9 +228,7 @@ class FrameGrabber:
                 seq = self._vision_seq
             client = build_client(
                 cfg.llm,
-                session_id=(
-                    f"transnote-{self._course_key}-{self._episode_key}-vision-{seq}"
-                ),
+                session_id=(f"transnote-{self._course_key}-{self._episode_key}-vision-{seq}"),
             )
             owned = True
         if client is None:
@@ -253,9 +255,7 @@ class FrameGrabber:
             else:
                 no_info = bool(raw)
         except Exception as e:
-            self._say(
-                f"  画面转文字失败（{type(e).__name__}: {str(e)[:100]}），只保留图片"
-            )
+            self._say(f"  画面转文字失败（{type(e).__name__}: {str(e)[:100]}），只保留图片")
         finally:
             if owned and client is not None:
                 usage = getattr(client, "usage", None)
@@ -266,8 +266,16 @@ class FrameGrabber:
         return text, time.monotonic() - started, no_info
 
     def _append(
-        self, at_ms: int, reason: str, sec: Section | None, out: Path,
-        text: str, grab_s: float, vision_s: float, *, include_image: bool,
+        self,
+        at_ms: int,
+        reason: str,
+        sec: Section | None,
+        out: Path,
+        text: str,
+        grab_s: float,
+        vision_s: float,
+        *,
+        include_image: bool,
         phash: str = "",
     ) -> str:
         entry = {
@@ -331,9 +339,13 @@ class FrameGrabber:
         out = self._dir / f"frame_{at_ms:09d}.jpg"
         grab_started = time.monotonic()
         grab_frame(
-            streams.video_url, at_ms, out,
-            width=cfg.frames.width, quality=cfg.frames.jpeg_quality,
-            proxy=cfg.source.proxy, timeout_s=60,
+            streams.video_url,
+            at_ms,
+            out,
+            width=cfg.frames.width,
+            quality=cfg.frames.jpeg_quality,
+            proxy=cfg.source.proxy,
+            timeout_s=60,
         )
         grab_s = time.monotonic() - grab_started
         phash = frame_dhash(out)
@@ -344,14 +356,9 @@ class FrameGrabber:
                 out.unlink(missing_ok=True)
             except OSError:
                 pass
-            raise FrameSkipped(
-                f"这一帧和 {ms_to_ts(int(similar['at_ms']))} 画面几乎相同，"
-                "跳过视觉转写。"
-            )
+            raise FrameSkipped(f"这一帧和 {ms_to_ts(int(similar['at_ms']))} 画面几乎相同，跳过视觉转写。")
         sec = section_at(self._sections(), at_ms)
-        text, vision_s, no_info = self._vision_text(
-            out, at_ms, sec, reason, client=self._client
-        )
+        text, vision_s, no_info = self._vision_text(out, at_ms, sec, reason, client=self._client)
         if no_info:
             try:
                 out.unlink(missing_ok=True)
@@ -359,13 +366,18 @@ class FrameGrabber:
                 pass
             raise FrameSkipped("画面没有有效信息，不占用帧数")
         return self._append(
-            at_ms, reason, sec, out, text, grab_s, vision_s,
-            include_image=include_image, phash=phash,
+            at_ms,
+            reason,
+            sec,
+            out,
+            text,
+            grab_s,
+            vision_s,
+            include_image=include_image,
+            phash=phash,
         )
 
-    def capture_many(
-        self, items: list[tuple[int, str]], *, include_image: bool = False
-    ) -> list[str]:
+    def capture_many(self, items: list[tuple[int, str]], *, include_image: bool = False) -> list[str]:
         """批量取帧：截图串行，视觉转文字并发。
 
         返回与 items 等长的结果列表；重复/超限的项返回提示文字，不抛异常，
@@ -388,14 +400,11 @@ class FrameGrabber:
                 hit = self._duplicate(at_ms)
                 if hit is not None:
                     results[i] = (
-                        f"这一带已经取过（{ms_to_ts(int(hit['at_ms']))}）："
-                        f"{(hit.get('text') or '')[:300]}"
+                        f"这一带已经取过（{ms_to_ts(int(hit['at_ms']))}）：{(hit.get('text') or '')[:300]}"
                     )
                     continue
                 reserved.append(at_ms)
-                jobs.append(
-                    (i, at_ms, reason, self._dir / f"frame_{at_ms:09d}.jpg", None)
-                )
+                jobs.append((i, at_ms, reason, self._dir / f"frame_{at_ms:09d}.jpg", None))
         if not jobs:
             return results
 
@@ -403,10 +412,7 @@ class FrameGrabber:
         if not streams.video_url:
             raise TransNoteError(ErrorCode.SOURCE_ERROR, "没有可用的视频流")
         sections = self._sections()
-        jobs = [
-            (i, at, reason, out, section_at(sections, at))
-            for i, at, reason, out, _sec in jobs
-        ]
+        jobs = [(i, at, reason, out, section_at(sections, at)) for i, at, reason, out, _sec in jobs]
         workers = max(1, min(int(cfg.frames.vision_concurrency), len(jobs)))
         if len(jobs) > 1:
             self._say(f"  画面转文字并发 {workers} 路")
@@ -418,15 +424,17 @@ class FrameGrabber:
                 started = time.monotonic()
                 try:
                     grab_frame(
-                        streams.video_url, at, out,
-                        width=cfg.frames.width, quality=cfg.frames.jpeg_quality,
-                        proxy=cfg.source.proxy, timeout_s=60,
+                        streams.video_url,
+                        at,
+                        out,
+                        width=cfg.frames.width,
+                        quality=cfg.frames.jpeg_quality,
+                        proxy=cfg.source.proxy,
+                        timeout_s=60,
                     )
                 except Exception as e:
                     results[i] = f"ERROR: 取帧失败（{type(e).__name__}: {e}）"
-                    self._say(
-                        f"  取帧 {ms_to_ts(at)} 失败（{type(e).__name__}），跳过"
-                    )
+                    self._say(f"  取帧 {ms_to_ts(at)} 失败（{type(e).__name__}），跳过")
                     continue
                 grab_s = time.monotonic() - started
 
@@ -445,15 +453,10 @@ class FrameGrabber:
                         out.unlink(missing_ok=True)
                     except OSError:
                         pass
-                    results[i] = (
-                        f"这一帧和 {ms_to_ts(duplicate_at)} 画面几乎相同，"
-                        "跳过视觉转写。"
-                    )
+                    results[i] = f"这一帧和 {ms_to_ts(duplicate_at)} 画面几乎相同，跳过视觉转写。"
                     continue
                 pending_hashes.append((phash, at))
-                future = executor.submit(
-                    self._vision_text, out, at, sec, reason, client=None
-                )
+                future = executor.submit(self._vision_text, out, at, sec, reason, client=None)
                 pending.append((i, at, reason, out, sec, grab_s, future, phash))
             for i, at, reason, out, sec, grab_s, future, phash in pending:
                 text, vision_s, no_info = future.result()
@@ -465,17 +468,22 @@ class FrameGrabber:
                     results[i] = "画面没有有效信息，未计入帧数"
                     continue
                 results[i] = self._append(
-                    at, reason, sec, out, text, grab_s, vision_s,
-                    include_image=include_image, phash=phash,
+                    at,
+                    reason,
+                    sec,
+                    out,
+                    text,
+                    grab_s,
+                    vision_s,
+                    include_image=include_image,
+                    phash=phash,
                 )
         finally:
             executor.shutdown(wait=True)
         return results
 
 
-VISION_SYSTEM = (
-    "你是课程视频截图的信息提取器。只提取画面中确实存在的信息，不要根据章节标题猜测。"
-)
+VISION_SYSTEM = "你是课程视频截图的信息提取器。只提取画面中确实存在的信息，不要根据章节标题猜测。"
 
 VISION_PROMPT = """这是课程视频在 {ts} 的截图，所属章节「{section}」，触发线索「{cue}」。
 

@@ -25,8 +25,8 @@ class PlanSection:
     """
 
     title: str
-    role: str = ""   # 定义 / 规则 / 示例 / 对比 / 步骤 / 易错 / 练习 / 背景
-    hint: str = ""   # 这一部分要说清什么
+    role: str = ""  # 定义 / 规则 / 示例 / 对比 / 步骤 / 易错 / 练习 / 背景
+    hint: str = ""  # 这一部分要说清什么
     from_line: int = 0
     to_line: int = 0
 
@@ -38,7 +38,7 @@ class PlanSection:
         return out
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "PlanSection":
+    def from_dict(cls, d: dict[str, Any]) -> PlanSection:
         def _int(value: Any) -> int:
             try:
                 return max(0, int(float(str(value).strip())))
@@ -70,7 +70,7 @@ class NotePlan:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "NotePlan":
+    def from_dict(cls, d: dict[str, Any]) -> NotePlan:
         return cls(
             content_type=str(d.get("content_type") or "general"),
             note_title=str(d.get("note_title") or "").strip(),
@@ -105,7 +105,7 @@ class NoteSummary:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "NoteSummary":
+    def from_dict(cls, d: dict[str, Any]) -> NoteSummary:
         return cls(
             mode=d.get("mode", "none"),
             model=d.get("model", ""),

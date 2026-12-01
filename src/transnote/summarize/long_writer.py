@@ -25,17 +25,13 @@ def _split_by_chars(segs: list[Segment], limit: int) -> list[list[Segment]]:
     return units
 
 
-def _section_time_ranges(
-    plan: NotePlan, plan_segments: list[Segment]
-) -> list[tuple[int, int]]:
+def _section_time_ranges(plan: NotePlan, plan_segments: list[Segment]) -> list[tuple[int, int]]:
     ranges: list[tuple[int, int] | None] = []
     for sec in plan.sections:
         if sec.from_line >= 1 and sec.to_line >= sec.from_line:
             sampled = plan_segments[sec.from_line - 1 : sec.to_line]
             if sampled:
-                ranges.append(
-                    (min(s.start_ms for s in sampled), max(s.end_ms for s in sampled))
-                )
+                ranges.append((min(s.start_ms for s in sampled), max(s.end_ms for s in sampled)))
                 continue
         ranges.append(None)
     valid = [(i, r[0], r[1]) for i, r in enumerate(ranges) if r]
@@ -105,9 +101,7 @@ def _group_plan_sections(
             overlap = min(seg.end_ms, end) - max(seg.start_ms, start)
             if overlap <= 0:
                 continue
-            distance = abs(
-                (seg.start_ms + seg.end_ms) / 2 - (start + end) / 2
-            )
+            distance = abs((seg.start_ms + seg.end_ms) / 2 - (start + end) / 2)
             score = (overlap, -distance)
             old = owners.get(seg.id)
             if old is None or score > old[0]:
@@ -116,7 +110,8 @@ def _group_plan_sections(
     covered: set[str] = set()
     for idx, sec in enumerate(plan.sections):
         segs = [
-            s for s in _plan_section_segments(sec, plan_segments, usable, ranges[idx])
+            s
+            for s in _plan_section_segments(sec, plan_segments, usable, ranges[idx])
             if owners.get(s.id, (None, idx))[1] == idx
         ]
         segs.sort(key=lambda s: s.start_ms)
@@ -179,5 +174,3 @@ def _group_plan_sections(
     if cur:
         groups.append(cur)
     return groups
-
-

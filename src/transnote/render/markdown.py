@@ -6,10 +6,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
-import hashlib
-from typing import Callable
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -19,13 +19,13 @@ from ..config import Config
 from ..domain.models import Course, Episode, Section, Segment, SubtitleDoc
 from ..summarize.schema import NoteSummary
 from ..util.timefmt import human_duration, ms_to_ts
-from .sanitize import sanitize
 
 # 这两个函数曾经在本模块也有一份实现（而且不跳代码块，会在代码里乱改 LaTeX），
 # 把 sanitize 的安全版本遮蔽了。现在只做 re-export：统一由卫生层提供，
 # 老的 `from transnote.render.markdown import normalize_math` 仍然可用。
 from .sanitize import _number_headings as _number_headings  # noqa: F401
 from .sanitize import normalize_math as normalize_math  # noqa: F401
+from .sanitize import sanitize
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
 
@@ -172,12 +172,7 @@ def _link_dest(name: str) -> str:
     CommonMark 认为空格后的 `1` 是标题、括号会被当成 destination 的边界。
     `%` 也必须先转义，否则已有的百分号会被当成转义序列。
     """
-    return (
-        name.replace("%", "%25")
-        .replace(" ", "%20")
-        .replace("(", "%28")
-        .replace(")", "%29")
-    )
+    return name.replace("%", "%25").replace(" ", "%20").replace("(", "%28").replace(")", "%29")
 
 
 def export_course_index(cfg: Config, course: Course, rows: list[dict]) -> Path | None:
@@ -261,7 +256,7 @@ def read_course_index(
 
     if not rows:
         return ""
-    return "\n".join(rows[-max(1, limit):])[:max_chars]
+    return "\n".join(rows[-max(1, limit) :])[:max_chars]
 
 
 def make_ts_link(page_url: str, ms: int) -> str:
@@ -345,10 +340,7 @@ def render_note(
     # 画面摘录：只放截图 + 视觉转文字；已在正文内联引用的帧不重复出现。
     if structured and frames and cfg.render.frame_appendix:
         inline = set(re.findall(r"!\[[^\]]*\]\(frames/([^)\s]+)\)", body))
-        frames = [
-            f for f in frames
-            if Path(str(f.get("image") or "")).name not in inline
-        ]
+        frames = [f for f in frames if Path(str(f.get("image") or "")).name not in inline]
     if structured and frames and cfg.render.frame_appendix:
         fl = ["", "## 画面摘录", ""]
         for f in frames:
@@ -374,8 +366,7 @@ def render_note(
         tl = ["", "## ⏱ 时间轴", ""]
         for sec in sections:
             tl.append(
-                f"- [{ms_to_ts(sec.start_ms)}]({make_ts_link(episode.page_url, sec.start_ms)}) "
-                f"{sec.title}"
+                f"- [{ms_to_ts(sec.start_ms)}]({make_ts_link(episode.page_url, sec.start_ms)}) {sec.title}"
             )
         md = md.rstrip() + "\n" + "\n".join(tl) + "\n"
 

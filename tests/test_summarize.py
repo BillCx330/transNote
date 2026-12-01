@@ -43,13 +43,21 @@ t = (1, 2, 3)
 class FakeClient:
     model = "fake-model"
 
-    def __init__(self, plan: dict | None = None, draft: str = "", reviews: list[dict] | None = None,
-                 review_fail: bool = False, plan_fail: bool = False):
+    def __init__(
+        self,
+        plan: dict | None = None,
+        draft: str = "",
+        reviews: list[dict] | None = None,
+        review_fail: bool = False,
+        plan_fail: bool = False,
+    ):
         self.plan = plan or {
             "content_type": "programming",
             "note_title": "元组 tuple",
             "learner_goal": "能定义、索引、切片元组",
-            "sections": [{"title": "元组的定义", "role": "定义", "hint": "写法与单元素陷阱", "from": 1, "to": 2}],
+            "sections": [
+                {"title": "元组的定义", "role": "定义", "hint": "写法与单元素陷阱", "from": 1, "to": 2}
+            ],
         }
         self.draft = draft
         self.reviews = list(reviews or [])
@@ -63,7 +71,9 @@ class FakeClient:
         self.md_users: list[str] = []
         self.md_tokens: list[int] = []
 
-    def chat_json(self, system: str, user: str, *, max_tokens: int = 3000, reasoning_effort: str | None = None) -> dict:
+    def chat_json(
+        self, system: str, user: str, *, max_tokens: int = 3000, reasoning_effort: str | None = None
+    ) -> dict:
         self.usage.calls += 1
         self.json_calls += 1
         if PLAN_PROMPT_MARK in user:
@@ -89,8 +99,13 @@ class FakeClient:
 
 def _segs(n: int = 30, pad: int = 0) -> list[Segment]:
     return [
-        Segment(id=f"seg_{i:06d}", start_ms=i * 5000, end_ms=i * 5000 + 4000,
-                text="元组用小括号定义" + ("内容" * pad), source="asr")
+        Segment(
+            id=f"seg_{i:06d}",
+            start_ms=i * 5000,
+            end_ms=i * 5000 + 4000,
+            text="元组用小括号定义" + ("内容" * pad),
+            source="asr",
+        )
         for i in range(1, n + 1)
     ]
 
@@ -99,7 +114,12 @@ def test_loop_revises_then_passes():
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 70, "issues": [{"type": "压缩", "detail": "延伸讲解被压成一句"}], "verdict": "revise", "revised": REVISED},
+            {
+                "score": 70,
+                "issues": [{"type": "压缩", "detail": "延伸讲解被压成一句"}],
+                "verdict": "revise",
+                "revised": REVISED,
+            },
             {"score": 88, "issues": [], "verdict": "pass", "revised": ""},
         ],
     )
@@ -108,10 +128,10 @@ def test_loop_revises_then_passes():
     assert summary.mode == "llm"
     assert summary.note_title == "元组 tuple"
     assert summary.content_type == "programming"
-    assert "老师的补充" in summary.markdown          # 采纳了第一轮修改
+    assert "老师的补充" in summary.markdown  # 采纳了第一轮修改
     assert summary.usage["quality_score"] == 88
     assert summary.usage["review_rounds"] == 2
-    assert client.md_calls == 1                       # 正文只写一次
+    assert client.md_calls == 1  # 正文只写一次
 
 
 def test_pass_on_first_round_keeps_draft():
@@ -135,10 +155,17 @@ def test_verdict_pass_can_converge_below_numeric_threshold():
 def test_rejects_revision_that_looks_truncated():
     client = FakeClient(
         draft=DRAFT,
-        reviews=[{"score": 60, "issues": [{"type": "结构", "detail": "x"}], "verdict": "revise", "revised": "## 1. 元组\n\n短。"}],
+        reviews=[
+            {
+                "score": 60,
+                "issues": [{"type": "结构", "detail": "x"}],
+                "verdict": "revise",
+                "revised": "## 1. 元组\n\n短。",
+            }
+        ],
     )
     summary = author_note(client, "c", "e", _segs())
-    assert summary.markdown == DRAFT.strip()          # 不肯用被截断的稿
+    assert summary.markdown == DRAFT.strip()  # 不肯用被截断的稿
     assert summary.usage["review_rounds"] == 1
 
 
@@ -154,15 +181,25 @@ def test_review_can_be_disabled():
     summary = author_note(client, "c", "e", _segs(), max_review_rounds=0)
     assert summary.markdown == DRAFT.strip()
     assert summary.usage["review_rounds"] == 0
-    assert client.json_calls == 1                     # 只有规划
+    assert client.json_calls == 1  # 只有规划
 
 
 def test_loop_stops_at_max_rounds():
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 50, "issues": [{"type": "遗漏", "detail": "x"}], "verdict": "revise", "revised": REVISED},
-            {"score": 55, "issues": [{"type": "遗漏", "detail": "y"}], "verdict": "revise", "revised": REVISED + "\n\n再补一段。"},
+            {
+                "score": 50,
+                "issues": [{"type": "遗漏", "detail": "x"}],
+                "verdict": "revise",
+                "revised": REVISED,
+            },
+            {
+                "score": 55,
+                "issues": [{"type": "遗漏", "detail": "y"}],
+                "verdict": "revise",
+                "revised": REVISED + "\n\n再补一段。",
+            },
         ],
     )
     summary = author_note(client, "c", "e", _segs(), max_review_rounds=2)
@@ -174,12 +211,17 @@ def test_high_score_with_fabrication_issue_keeps_looping():
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 90, "issues": [{"type": "编造", "detail": "编了一个 API"}], "verdict": "revise", "revised": REVISED},
+            {
+                "score": 90,
+                "issues": [{"type": "编造", "detail": "编了一个 API"}],
+                "verdict": "revise",
+                "revised": REVISED,
+            },
             {"score": 95, "issues": [], "verdict": "pass", "revised": ""},
         ],
     )
     summary = author_note(client, "c", "e", _segs())
-    assert summary.usage["review_rounds"] == 2        # 有编造不能直接放行
+    assert summary.usage["review_rounds"] == 2  # 有编造不能直接放行
 
 
 def test_refine_returns_draft_when_no_rounds():
@@ -209,15 +251,20 @@ def test_long_transcript_uses_parts_and_merge():
     segs = _segs(n=60, pad=400)
     client = FakeClient(draft=DRAFT)
     summary = author_note(client, "c", "e", segs, max_review_rounds=0, max_chars=3000)
-    assert client.md_calls >= 3                       # 多段撰写 + 合并
+    assert client.md_calls >= 3  # 多段撰写 + 合并
     assert "## 1." in summary.markdown
 
 
 def test_plan_gets_content_when_segments_are_few_but_long():
     """段数少、每段极长时，len//4 会等于 0——规划不能收到空转写。"""
     segs = [
-        Segment(id=f"seg_{i:06d}", start_ms=i * 600_000, end_ms=i * 600_000 + 300_000,
-                text="这一讲讲的是元组的不可变性" * 200, source="asr")
+        Segment(
+            id=f"seg_{i:06d}",
+            start_ms=i * 600_000,
+            end_ms=i * 600_000 + 300_000,
+            text="这一讲讲的是元组的不可变性" * 200,
+            source="asr",
+        )
         for i in (1, 2)
     ]
     client = FakeClient(draft=DRAFT)
@@ -227,11 +274,22 @@ def test_plan_gets_content_when_segments_are_few_but_long():
 
 def test_extractive_fallback_builds_markdown():
     segs = [
-        Segment(id="seg_000001", start_ms=0, end_ms=9000, text="元组是不可变序列，用小括号定义。", source="asr"),
-        Segment(id="seg_000002", start_ms=9000, end_ms=18000, text="元组支持索引访问和切片操作。", source="asr"),
+        Segment(
+            id="seg_000001", start_ms=0, end_ms=9000, text="元组是不可变序列，用小括号定义。", source="asr"
+        ),
+        Segment(
+            id="seg_000002", start_ms=9000, end_ms=18000, text="元组支持索引访问和切片操作。", source="asr"
+        ),
     ]
-    section = Section(id="sec_01", idx=1, title="元组基础", start_ms=0, end_ms=18000,
-                      seg_ids=["seg_000001", "seg_000002"], source="view_point")
+    section = Section(
+        id="sec_01",
+        idx=1,
+        title="元组基础",
+        start_ms=0,
+        end_ms=18000,
+        seg_ids=["seg_000001", "seg_000002"],
+        source="view_point",
+    )
     summary = summarize_extractive("元组", [section], segs)
     assert summary.mode == "extractive"
     assert summary.markdown.startswith("## 1. 元组基础")
@@ -243,8 +301,15 @@ def test_extractive_ignores_noise():
         Segment(id="seg_000001", start_ms=0, end_ms=1000, text="嗯", source="asr", flags=["noise"]),
         Segment(id="seg_000002", start_ms=1000, end_ms=9000, text="这是一句有效的内容描述。", source="asr"),
     ]
-    section = Section(id="sec_01", idx=1, title="第 1 节", start_ms=0, end_ms=9000,
-                      seg_ids=["seg_000001", "seg_000002"], source="fixed")
+    section = Section(
+        id="sec_01",
+        idx=1,
+        title="第 1 节",
+        start_ms=0,
+        end_ms=9000,
+        seg_ids=["seg_000001", "seg_000002"],
+        source="fixed",
+    )
     summary = summarize_extractive("t", [section], segs)
     assert "嗯" not in summary.markdown
 
@@ -254,13 +319,23 @@ def test_score_describes_the_kept_draft():
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 70, "issues": [{"type": "压缩", "detail": "x"}], "verdict": "revise", "revised": REVISED},
-            {"score": 71, "issues": [{"type": "压缩", "detail": "y"}], "verdict": "revise", "revised": REVISED + "\n补一句。"},
+            {
+                "score": 70,
+                "issues": [{"type": "压缩", "detail": "x"}],
+                "verdict": "revise",
+                "revised": REVISED,
+            },
+            {
+                "score": 71,
+                "issues": [{"type": "压缩", "detail": "y"}],
+                "verdict": "revise",
+                "revised": REVISED + "\n补一句。",
+            },
         ],
     )
     final, score, rounds = refine(client, DRAFT, _segs(), max_rounds=2, threshold=80)
-    assert final == REVISED.strip()      # 保留上一轮修改稿
-    assert score == 71                   # 71 描述的就是这份稿
+    assert final == REVISED.strip()  # 保留上一轮修改稿
+    assert score == 71  # 71 描述的就是这份稿
     assert rounds == 2
 
 
@@ -274,14 +349,18 @@ class _FakeLlmClient:
 def _summarize_inputs():
     from transnote.domain.models import Course, Episode
 
-    course = Course(id="BVx", source_url="u", bvid="BVx", title="课", up_name="up",
-                    cover_url="", structure="pages")
-    ep = Episode(id="e", course_id="BVx", idx=1, bvid="BVx", cid=1, title="第一讲",
-                 duration_ms=60_000, page_url="u")
-    sec = Section(id="sec_01", idx=1, title="第一章", start_ms=0, end_ms=60_000,
-                  seg_ids=["seg_000001"])
-    segs = [Segment(id="seg_000001", start_ms=0, end_ms=60_000,
-                    text="元组是不可变序列，用小括号定义。", source="asr")]
+    course = Course(
+        id="BVx", source_url="u", bvid="BVx", title="课", up_name="up", cover_url="", structure="pages"
+    )
+    ep = Episode(
+        id="e", course_id="BVx", idx=1, bvid="BVx", cid=1, title="第一讲", duration_ms=60_000, page_url="u"
+    )
+    sec = Section(id="sec_01", idx=1, title="第一章", start_ms=0, end_ms=60_000, seg_ids=["seg_000001"])
+    segs = [
+        Segment(
+            id="seg_000001", start_ms=0, end_ms=60_000, text="元组是不可变序列，用小括号定义。", source="asr"
+        )
+    ]
     return course, ep, [sec], segs
 
 
@@ -289,10 +368,10 @@ def test_auth_error_is_not_swallowed(monkeypatch):
     """登录失效必须上抛（触发熔断），不能伪装成"这集降级成抽取式"。"""
     import pytest
 
+    import transnote.summarize as summarize_mod
     from transnote.config import Config
     from transnote.errors import ErrorCode, FatalError
     from transnote.summarize import summarize as summarize_fn
-    import transnote.summarize as summarize_mod
 
     monkeypatch.setattr(summarize_mod, "build_client", lambda _cfg, **_k: _FakeLlmClient())
 
@@ -325,9 +404,7 @@ def test_summarize_passes_glossary_and_course_map_to_author(tmp_path, monkeypatc
         render={"export_dir": tmp_path / "notes"},
         asr={"initial_prompt": "Copilot、PyTorch"},
     )
-    index = (
-        tmp_path / "notes" / course_folder_name(course.title, course.id) / "00-目录.md"
-    )
+    index = tmp_path / "notes" / course_folder_name(course.title, course.id) / "00-目录.md"
     index.parent.mkdir(parents=True)
     index.write_text(
         "| # | 标题 | 一句话 |\n|---|---|---|\n"
@@ -352,10 +429,10 @@ def test_summarize_passes_glossary_and_course_map_to_author(tmp_path, monkeypatc
 
 
 def test_other_llm_failures_still_degrade(monkeypatch):
+    import transnote.summarize as summarize_mod
     from transnote.config import Config
     from transnote.errors import ErrorCode, FatalError
     from transnote.summarize import summarize as summarize_fn
-    import transnote.summarize as summarize_mod
 
     monkeypatch.setattr(summarize_mod, "build_client", lambda _cfg, **_k: _FakeLlmClient())
 
@@ -373,8 +450,18 @@ def test_mechanical_hints_only_feed_the_first_review_round():
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 60, "issues": [{"type": "遗漏", "detail": "x"}], "verdict": "revise", "revised": REVISED},
-            {"score": 70, "issues": [{"type": "遗漏", "detail": "y"}], "verdict": "revise", "revised": REVISED + "\n再补。"},
+            {
+                "score": 60,
+                "issues": [{"type": "遗漏", "detail": "x"}],
+                "verdict": "revise",
+                "revised": REVISED,
+            },
+            {
+                "score": 70,
+                "issues": [{"type": "遗漏", "detail": "y"}],
+                "verdict": "revise",
+                "revised": REVISED + "\n再补。",
+            },
         ],
     )
     refine(client, DRAFT, _segs(), max_rounds=2, threshold=95, hints=["特征值与对角化"])
@@ -409,7 +496,11 @@ def test_visual_context_reaches_the_writer():
     """画面文字要进写作提示词：转写把 Copilot 听成 CELINE 时，只有画面能校准。"""
     client = FakeClient(draft=DRAFT)
     author_note(
-        client, "c", "e", _segs(), max_review_rounds=0,
+        client,
+        "c",
+        "e",
+        _segs(),
+        max_review_rounds=0,
         visual="[00:06] 画面显示 Copilot、GPT-4 Turbo、DALL·E 3；未见 GB14top",
     )
     writes = [u for u in client.md_users if "结构：" in u]
@@ -431,10 +522,18 @@ def test_refine_collects_all_issues():
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 60, "issues": [{"type": "遗漏", "detail": "a"}, {"type": "编造", "detail": "b"}],
-             "verdict": "revise", "revised": REVISED},
-            {"score": 70, "issues": [{"type": "重复", "detail": "c"}], "verdict": "revise",
-             "revised": REVISED},
+            {
+                "score": 60,
+                "issues": [{"type": "遗漏", "detail": "a"}, {"type": "编造", "detail": "b"}],
+                "verdict": "revise",
+                "revised": REVISED,
+            },
+            {
+                "score": 70,
+                "issues": [{"type": "重复", "detail": "c"}],
+                "verdict": "revise",
+                "revised": REVISED,
+            },
         ],
     )
     sink: list[dict] = []
@@ -445,8 +544,14 @@ def test_refine_collects_all_issues():
 def test_author_note_stores_review_issues():
     client = FakeClient(
         draft=DRAFT,
-        reviews=[{"score": 60, "issues": [{"type": "遗漏", "detail": "少了一节"}],
-                  "verdict": "revise", "revised": REVISED}],
+        reviews=[
+            {
+                "score": 60,
+                "issues": [{"type": "遗漏", "detail": "少了一节"}],
+                "verdict": "revise",
+                "revised": REVISED,
+            }
+        ],
     )
     summary = author_note(client, "c", "e", _segs(), max_review_rounds=1, quality_threshold=95)
     issues = summary.usage["review"]["issues"]
@@ -455,6 +560,7 @@ def test_author_note_stores_review_issues():
 
 def test_short_merge_falls_back_to_concatenated_parts():
     """合并调用可能把内容压掉：明显变短（<80%）就改用各段拼接，而不是照样落盘。"""
+
     class ShortMerge(FakeClient):
         def chat_markdown(self, system, user, *, max_tokens=4000):
             self.usage.calls += 1
@@ -465,10 +571,8 @@ def test_short_merge_falls_back_to_concatenated_parts():
             return self.draft
 
     client = ShortMerge(draft=DRAFT)
-    summary = author_note(
-        client, "c", "e", _segs(n=60, pad=400), max_review_rounds=0, max_chars=3000
-    )
-    assert summary.markdown.count("## ") >= 2   # 拼接稿保留了各段小节，不是那条极简合并
+    summary = author_note(client, "c", "e", _segs(n=60, pad=400), max_review_rounds=0, max_chars=3000)
+    assert summary.markdown.count("## ") >= 2  # 拼接稿保留了各段小节，不是那条极简合并
     assert "太短了" not in summary.markdown
 
 
@@ -477,8 +581,12 @@ def test_second_review_carries_previous_issues():
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 60, "issues": [{"type": "遗漏", "detail": "没写代码解释器"}],
-             "verdict": "revise", "revised": REVISED},
+            {
+                "score": 60,
+                "issues": [{"type": "遗漏", "detail": "没写代码解释器"}],
+                "verdict": "revise",
+                "revised": REVISED,
+            },
             {"score": 62, "issues": [], "verdict": "pass", "revised": ""},
         ],
     )
@@ -494,26 +602,35 @@ def test_issue_count_dropping_keeps_iterating():
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 70, "issues": [{"type": "a", "detail": "1"}, {"type": "b", "detail": "2"},
-                                     {"type": "c", "detail": "3"}], "verdict": "revise",
-             "revised": REVISED},
-            {"score": 70, "issues": [{"type": "a", "detail": "1"}], "verdict": "revise",
-             "revised": REVISED + "\n再改。"},
+            {
+                "score": 70,
+                "issues": [
+                    {"type": "a", "detail": "1"},
+                    {"type": "b", "detail": "2"},
+                    {"type": "c", "detail": "3"},
+                ],
+                "verdict": "revise",
+                "revised": REVISED,
+            },
+            {
+                "score": 70,
+                "issues": [{"type": "a", "detail": "1"}],
+                "verdict": "revise",
+                "revised": REVISED + "\n再改。",
+            },
             {"score": 72, "issues": [], "verdict": "pass", "revised": ""},
         ],
     )
     _, _, rounds = refine(client, DRAFT, _segs(), max_rounds=3, threshold=95)
-    assert rounds == 3          # 没有在第二轮停掉
+    assert rounds == 3  # 没有在第二轮停掉
 
 
 def test_issue_count_and_score_stalled_stops():
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 70, "issues": [{"type": "a", "detail": "1"}], "verdict": "revise",
-             "revised": REVISED},
-            {"score": 70, "issues": [{"type": "a", "detail": "1"}], "verdict": "revise",
-             "revised": REVISED},
+            {"score": 70, "issues": [{"type": "a", "detail": "1"}], "verdict": "revise", "revised": REVISED},
+            {"score": 70, "issues": [{"type": "a", "detail": "1"}], "verdict": "revise", "revised": REVISED},
         ],
     )
     _, _, rounds = refine(client, DRAFT, _segs(), max_rounds=3, threshold=95)
@@ -524,10 +641,18 @@ def test_issue_round_is_recorded():
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 60, "issues": [{"type": "遗漏", "detail": "a"}], "verdict": "revise",
-             "revised": REVISED},
-            {"score": 61, "issues": [{"type": "重复", "detail": "b"}], "verdict": "revise",
-             "revised": REVISED},
+            {
+                "score": 60,
+                "issues": [{"type": "遗漏", "detail": "a"}],
+                "verdict": "revise",
+                "revised": REVISED,
+            },
+            {
+                "score": 61,
+                "issues": [{"type": "重复", "detail": "b"}],
+                "verdict": "revise",
+                "revised": REVISED,
+            },
         ],
     )
     sink: list[dict] = []
@@ -541,15 +666,23 @@ def test_worse_revision_rolls_back_to_best_draft():
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 79, "issues": [{"type": "遗漏", "detail": "少了单元素陷阱"}],
-             "verdict": "revise", "revised": longer},
-            {"score": 62, "issues": [{"type": "压缩", "detail": "删太多"}],
-             "verdict": "revise", "revised": longer},
+            {
+                "score": 79,
+                "issues": [{"type": "遗漏", "detail": "少了单元素陷阱"}],
+                "verdict": "revise",
+                "revised": longer,
+            },
+            {
+                "score": 62,
+                "issues": [{"type": "压缩", "detail": "删太多"}],
+                "verdict": "revise",
+                "revised": longer,
+            },
         ],
     )
     draft, score, rounds = refine(client, DRAFT, _segs(), max_rounds=2, threshold=80)
     assert score == 79
-    assert draft == DRAFT          # 回到第一稿，而不是被改坏的那版
+    assert draft == DRAFT  # 回到第一稿，而不是被改坏的那版
     assert rounds == 2
 
 
@@ -578,8 +711,11 @@ def test_plan_sample_covers_tail_and_spreads_across_course():
 
     segs = [
         Segment(
-            id=f"s{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
-            text="课程内容" * 125, source="asr",
+            id=f"s{i}",
+            start_ms=i * 10_000,
+            end_ms=i * 10_000 + 9_000,
+            text="课程内容" * 125,
+            source="asr",
         )
         for i in range(200)
     ]
@@ -597,8 +733,8 @@ def test_merge_by_headings_keeps_code_blocks_and_blank_lines():
     b = "## 代码\n\n```python\ndef f():\n    return 1\n\ndef g():\n    return 1\n```\n"
     out = merge_by_headings([a, b])
     assert out.count("## 代码") == 1
-    assert out.count("```") == 2          # 闭合围栏不能被去重删掉
-    assert out.count("return 1") == 2     # 代码块内部重复行必须保留
+    assert out.count("```") == 2  # 闭合围栏不能被去重删掉
+    assert out.count("return 1") == 2  # 代码块内部重复行必须保留
     assert "\n\n" in out
 
 
@@ -620,19 +756,25 @@ def test_long_note_writes_by_plan_groups_without_global_merge():
             return super().chat_markdown(system, user, max_tokens=max_tokens)
 
     segs = [
-        Segment(id=f"L{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
-                text="长课内容" * 125, source="asr")
+        Segment(
+            id=f"L{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000, text="长课内容" * 125, source="asr"
+        )
         for i in range(200)
     ]
     plan = NotePlan(
         sections=[
-            PlanSection(title=f"知识点{i + 1}", from_line=i * 50 + 1, to_line=(i + 1) * 50)
-            for i in range(4)
+            PlanSection(title=f"知识点{i + 1}", from_line=i * 50 + 1, to_line=(i + 1) * 50) for i in range(4)
         ]
     )
     client = GroupClient(plan)
     summary = author_note(
-        client, "c", "e", segs, plan=plan, max_chars=1, max_review_rounds=0,
+        client,
+        "c",
+        "e",
+        segs,
+        plan=plan,
+        max_chars=1,
+        max_review_rounds=0,
     )
     assert len(client.group_users) >= 2
     assert client.merge_calls == 0
@@ -645,8 +787,11 @@ def test_overlapping_section_ranges_do_not_duplicate_source():
 
     segs = [
         Segment(
-            id=f"ov{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
-            text="重叠内容" * 100, source="asr",
+            id=f"ov{i}",
+            start_ms=i * 10_000,
+            end_ms=i * 10_000 + 9_000,
+            text="重叠内容" * 100,
+            source="asr",
         )
         for i in range(6)
     ]
@@ -666,8 +811,7 @@ def test_plan_groups_do_not_drop_missing_from_to_sections():
     from transnote.summarize.schema import NotePlan, PlanSection
 
     segs = [
-        Segment(id=f"m{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
-                text="内容" * 200, source="asr")
+        Segment(id=f"m{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000, text="内容" * 200, source="asr")
         for i in range(6)
     ]
     plan = NotePlan(
@@ -689,8 +833,7 @@ def test_plan_groups_split_oversized_single_section():
     from transnote.summarize.schema import NotePlan, PlanSection
 
     segs = [
-        Segment(id=f"o{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
-                text="长内容" * 500, source="asr")
+        Segment(id=f"o{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000, text="长内容" * 500, source="asr")
         for i in range(4)
     ]
     plan = NotePlan(sections=[PlanSection(title="超长", from_line=1, to_line=4)])
@@ -704,15 +847,11 @@ def test_plan_groups_split_by_knowledge_sections():
     from transnote.summarize.schema import NotePlan, PlanSection
 
     segs = [
-        Segment(id=f"g{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
-                text="内容" * 500, source="asr")
+        Segment(id=f"g{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000, text="内容" * 500, source="asr")
         for i in range(4)
     ]
     plan = NotePlan(
-        sections=[
-            PlanSection(title=f"知识点{i + 1}", from_line=i + 1, to_line=i + 1)
-            for i in range(4)
-        ]
+        sections=[PlanSection(title=f"知识点{i + 1}", from_line=i + 1, to_line=i + 1) for i in range(4)]
     )
     groups = _group_plan_sections(plan, segs, segs, 2500)
     assert len(groups) == 2
@@ -741,8 +880,7 @@ def test_group_writer_resumes_completed_groups(tmp_path):
             raise AssertionError("已完成组不应再调模型")
 
     segs = [
-        Segment(id=f"c{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
-                text=f"第{i}段内容", source="asr")
+        Segment(id=f"c{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000, text=f"第{i}段内容", source="asr")
         for i in range(2)
     ]
     plan = NotePlan(
@@ -756,19 +894,23 @@ def test_group_writer_resumes_completed_groups(tmp_path):
         [(1, plan.sections[1], [segs[1]])],
     ]
     kwargs = dict(
-        visual="", glossary="", grab=None, grab_many=None,
-        inline_frames=False, write_tools=False, emoji_rule="",
-        group_limit=15000, partial_dir=tmp_path, partial_salt="v1",
-        on_progress=None, log=None,
+        visual="",
+        glossary="",
+        grab=None,
+        grab_many=None,
+        inline_frames=False,
+        write_tools=False,
+        emoji_rule="",
+        group_limit=15000,
+        partial_dir=tmp_path,
+        partial_salt="v1",
+        on_progress=None,
+        log=None,
     )
     first = GroupClient()
-    out1, failures, _used = _write_by_plan_groups(
-        first, "c", "e", plan, groups, segs, **kwargs
-    )
+    out1, failures, _used = _write_by_plan_groups(first, "c", "e", plan, groups, segs, **kwargs)
     assert first.calls == 2 and failures == 0
-    out2, failures2, used2 = _write_by_plan_groups(
-        NoCallClient(), "c", "e", plan, groups, segs, **kwargs
-    )
+    out2, failures2, used2 = _write_by_plan_groups(NoCallClient(), "c", "e", plan, groups, segs, **kwargs)
     assert failures2 == 0
     assert out2 == out1
     assert used2 == set()
@@ -789,20 +931,29 @@ def test_group_cache_restores_extra_frames(tmp_path):
 
     def snapshot():
         snaps["n"] += 1
-        return [] if snaps["n"] == 1 else [
-            {"image": "frames/a.jpg", "text": "图", "origin": "summary"}
-        ]
+        return [] if snaps["n"] == 1 else [{"image": "frames/a.jpg", "text": "图", "origin": "summary"}]
 
-    restore = lambda items: frames.extend(items)
+    def restore(items):
+        frames.extend(items)
+
     seg = Segment(id="a", start_ms=0, end_ms=1000, text="甲", source="asr")
     plan = NotePlan(sections=[PlanSection(title="甲", from_line=1, to_line=1)])
     groups = [[(0, plan.sections[0], [seg])]]
     common = dict(
-        visual="", glossary="", grab=None, grab_many=None,
-        inline_frames=False, write_tools=False, emoji_rule="",
-        group_limit=10000, partial_dir=tmp_path, partial_salt="v1",
-        frame_snapshot=snapshot, frame_restore=restore,
-        on_progress=None, log=None,
+        visual="",
+        glossary="",
+        grab=None,
+        grab_many=None,
+        inline_frames=False,
+        write_tools=False,
+        emoji_rule="",
+        group_limit=10000,
+        partial_dir=tmp_path,
+        partial_salt="v1",
+        frame_snapshot=snapshot,
+        frame_restore=restore,
+        on_progress=None,
+        log=None,
     )
     _write_by_plan_groups(OneClient(), "c", "e", plan, groups, [seg], **common)
 
@@ -811,9 +962,7 @@ def test_group_cache_restores_extra_frames(tmp_path):
             raise AssertionError("应命中组缓存")
 
     frames.clear()
-    out, failures, _used = _write_by_plan_groups(
-        NoCall(), "c", "e", plan, groups, [seg], **common
-    )
+    out, failures, _used = _write_by_plan_groups(NoCall(), "c", "e", plan, groups, [seg], **common)
     assert failures == 0
     assert "frames/a.jpg" in out
     assert frames and frames[0]["image"] == "frames/a.jpg"
@@ -839,8 +988,7 @@ def test_group_writer_retries_sections_skipped_by_a_group():
             return super().chat_markdown(system, user, max_tokens=max_tokens)
 
     segs = [
-        Segment(id=f"r{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
-                text=f"第{i}段内容", source="asr")
+        Segment(id=f"r{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000, text=f"第{i}段内容", source="asr")
         for i in range(2)
     ]
     plan = NotePlan(
@@ -855,10 +1003,22 @@ def test_group_writer_retries_sections_skipped_by_a_group():
     ]
     client = SkipOne()
     out, failures, used = _write_by_plan_groups(
-        client, "c", "e", plan, groups, segs,
-        visual="", glossary="", grab=None, grab_many=None,
-        inline_frames=False, write_tools=False, emoji_rule="",
-        group_limit=15000, on_progress=None, log=None,
+        client,
+        "c",
+        "e",
+        plan,
+        groups,
+        segs,
+        visual="",
+        glossary="",
+        grab=None,
+        grab_many=None,
+        inline_frames=False,
+        write_tools=False,
+        emoji_rule="",
+        group_limit=15000,
+        on_progress=None,
+        log=None,
     )
     assert failures == 0
     assert used == set()
@@ -882,12 +1042,9 @@ def test_repair_plan_coverage_inserts_missing_section_in_plan_order():
             return super().chat_markdown(system, user, max_tokens=max_tokens)
 
     segs = [
-        Segment(id="a", start_ms=0, end_ms=10_000,
-                text="苹果香蕉苹果香蕉苹果香蕉", source="asr"),
-        Segment(id="b", start_ms=10_000, end_ms=20_000,
-                text="橙子柠檬橙子柠檬橙子柠檬", source="asr"),
-        Segment(id="c", start_ms=20_000, end_ms=30_000,
-                text="葡萄西瓜葡萄西瓜葡萄西瓜", source="asr"),
+        Segment(id="a", start_ms=0, end_ms=10_000, text="苹果香蕉苹果香蕉苹果香蕉", source="asr"),
+        Segment(id="b", start_ms=10_000, end_ms=20_000, text="橙子柠檬橙子柠檬橙子柠檬", source="asr"),
+        Segment(id="c", start_ms=20_000, end_ms=30_000, text="葡萄西瓜葡萄西瓜葡萄西瓜", source="asr"),
     ]
     plan = NotePlan(
         sections=[
@@ -899,8 +1056,17 @@ def test_repair_plan_coverage_inserts_missing_section_in_plan_order():
     draft = "## 甲\n\n苹果香蕉苹果香蕉。\n\n## 丙\n\n葡萄西瓜葡萄西瓜。\n"
     client = RepairClient()
     out = _repair_plan_coverage(
-        client, "c", "e", plan, segs, segs, draft,
-        visual="", glossary="", emoji_rule="", log=None,
+        client,
+        "c",
+        "e",
+        plan,
+        segs,
+        segs,
+        draft,
+        visual="",
+        glossary="",
+        emoji_rule="",
+        log=None,
     )
     assert out.index("## 甲") < out.index("## 乙") < out.index("## 丙")
     assert "橙子柠檬" in out
@@ -913,8 +1079,9 @@ def test_final_review_does_not_enable_thinking_by_default():
             super().__init__()
             self.efforts: list[str | None] = []
 
-        def chat_json(self, system: str, user: str, *, max_tokens: int = 3000,
-                      reasoning_effort: str | None = None) -> dict:
+        def chat_json(
+            self, system: str, user: str, *, max_tokens: int = 3000, reasoning_effort: str | None = None
+        ) -> dict:
             self.efforts.append(reasoning_effort)
             return {"score": 90, "issues": [], "verdict": "pass", "revised": ""}
 
@@ -957,14 +1124,26 @@ def test_thin_repair_rejects_shorter_replacement_and_keeps_images():
             return super().chat_markdown(system, user, max_tokens=max_tokens)
 
     seg = Segment(
-        id="s1", start_ms=0, end_ms=60_000,
-        text="老师展开的原文内容。" * 200, source="asr",
+        id="s1",
+        start_ms=0,
+        end_ms=60_000,
+        text="老师展开的原文内容。" * 200,
+        source="asr",
     )
     plan = NotePlan(sections=[PlanSection(title="长节", from_line=1, to_line=1)])
     draft = "## 长节\n\n旧稿保留。\n\n![画面 01:00](frames/a.jpg)\n"
     out = _repair_thin_sections(
-        ShortClient(), "c", "e", plan, [seg], [seg], draft,
-        visual="", glossary="", emoji_rule="", log=None,
+        ShortClient(),
+        "c",
+        "e",
+        plan,
+        [seg],
+        [seg],
+        draft,
+        visual="",
+        glossary="",
+        emoji_rule="",
+        log=None,
     )
     assert "旧稿保留" in out
     assert "![画面 01:00](frames/a.jpg)" in out
@@ -973,14 +1152,8 @@ def test_thin_repair_rejects_shorter_replacement_and_keeps_images():
 def test_replace_h2_section_keeps_drifted_target_and_filters_neighbours():
     from transnote.summarize.author import _replace_h2_section
 
-    draft = (
-        "## 内存模型详解\n\n旧正文。\n\n"
-        "## 垃圾回收\n\n已有邻节正文。\n"
-    )
-    extra = (
-        "## 内存模型详解\n\n扩写后的内存模型正文。\n\n"
-        "## 垃圾回收\n\n不该重复插入。\n"
-    )
+    draft = "## 内存模型详解\n\n旧正文。\n\n## 垃圾回收\n\n已有邻节正文。\n"
+    extra = "## 内存模型详解\n\n扩写后的内存模型正文。\n\n## 垃圾回收\n\n不该重复插入。\n"
     out = _replace_h2_section(draft, extra, "内存模型")
     assert "扩写后的内存模型正文" in out
     assert "旧正文" not in out
@@ -1017,8 +1190,7 @@ def test_retry_groups_success_clears_all_failed_sections(tmp_path):
             return super().chat_markdown(system, user, max_tokens=max_tokens)
 
     segs = [
-        Segment(id=f"f{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
-                text=f"第{i}段内容", source="asr")
+        Segment(id=f"f{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000, text=f"第{i}段内容", source="asr")
         for i in range(3)
     ]
     plan = NotePlan(
@@ -1035,11 +1207,24 @@ def test_retry_groups_success_clears_all_failed_sections(tmp_path):
     ]
     client = FlakyClient()
     out, failures, _used = _write_by_plan_groups(
-        client, "c", "e", plan, groups, segs,
-        visual="", glossary="", grab=None, grab_many=None,
-        inline_frames=False, write_tools=False, emoji_rule="",
-        group_limit=15000, partial_dir=tmp_path, partial_salt="v1",
-        on_progress=None, log=None,
+        client,
+        "c",
+        "e",
+        plan,
+        groups,
+        segs,
+        visual="",
+        glossary="",
+        grab=None,
+        grab_many=None,
+        inline_frames=False,
+        write_tools=False,
+        emoji_rule="",
+        group_limit=15000,
+        partial_dir=tmp_path,
+        partial_salt="v1",
+        on_progress=None,
+        log=None,
     )
     # 两个失败组在补写阶段合并成一组；成功后 part_failures 必须归零。
     assert client.group_calls == 4
@@ -1058,12 +1243,7 @@ def test_visual_slice_handles_long_video_timestamps():
     assert ts_prefix_ms("[3:01:54] x") == 10_914_000
     assert ts_prefix_ms("没有时间戳") is None
 
-    visual = (
-        "[59:59] 快到一小时\n"
-        "[1:00:05] 一小时后\n"
-        "[100:00] 一百分钟\n"
-        "[3:01:54] 三小时末\n"
-    )
+    visual = "[59:59] 快到一小时\n[1:00:05] 一小时后\n[100:00] 一百分钟\n[3:01:54] 三小时末\n"
     target = ts_prefix_ms("[3:01:54] x")
     assert target is not None
     out = _visual_slice(visual, target, target + 60_000)
@@ -1079,8 +1259,11 @@ def test_group_plan_sections_resplits_after_gap_fill():
     covered = Segment(id="s0", start_ms=0, end_ms=1_000, text="a" * 50, source="asr")
     gap = [
         Segment(
-            id=f"g{i}", start_ms=10_000 + i * 1_000,
-            end_ms=10_500 + i * 1_000, text="b" * 50, source="asr",
+            id=f"g{i}",
+            start_ms=10_000 + i * 1_000,
+            end_ms=10_500 + i * 1_000,
+            text="b" * 50,
+            source="asr",
         )
         for i in range(5)
     ]
@@ -1147,17 +1330,27 @@ def test_thin_source_section_is_expanded_and_replaced():
             return super().chat_markdown(system, user, max_tokens=max_tokens)
 
     seg = Segment(
-        id="s1", start_ms=0, end_ms=60_000,
-        text="老师展开的原文内容。" * 200, source="asr",
+        id="s1",
+        start_ms=0,
+        end_ms=60_000,
+        text="老师展开的原文内容。" * 200,
+        source="asr",
     )
-    plan = NotePlan(
-        sections=[PlanSection(title="长节", from_line=1, to_line=1)]
-    )
+    plan = NotePlan(sections=[PlanSection(title="长节", from_line=1, to_line=1)])
     draft = "## 长节\n\n旧的一小段。\n"
     client = ExpandClient()
     out = _repair_thin_sections(
-        client, "c", "e", plan, [seg], [seg], draft,
-        visual="", glossary="", emoji_rule="", log=None,
+        client,
+        "c",
+        "e",
+        plan,
+        [seg],
+        [seg],
+        draft,
+        visual="",
+        glossary="",
+        emoji_rule="",
+        log=None,
     )
     assert "旧的一小段" not in out
     assert "补足后的老师延伸内容" in out
@@ -1181,8 +1374,17 @@ def test_group_continuation_keeps_its_own_section_writable():
     seg = Segment(id="s1", start_ms=0, end_ms=1000, text="长节内容", source="asr")
     plan = NotePlan(sections=[PlanSection(title="长节", from_line=1, to_line=1)])
     write_section_group(
-        client, "c", "e", plan, [(0, plan.sections[0], [seg])], 1, 2,
-        already=["长节"], visual="", glossary="", emoji_rule="",
+        client,
+        "c",
+        "e",
+        plan,
+        [(0, plan.sections[0], [seg])],
+        1,
+        2,
+        already=["长节"],
+        visual="",
+        glossary="",
+        emoji_rule="",
     )
     prompt = client.md_users[-1]
     assert "本组是同一知识点的续写块" in prompt
@@ -1204,10 +1406,11 @@ def test_merge_by_headings_unions_same_section():
     b = "## 1. 元组\n\n定义 B\n\n定义 C\n\n## 2. 列表\n\n定义 L\n"
     out = merge_by_headings([a, b])
 
-    assert out.count("## 元组") == 1            # 同名小节不再重复（编号由渲染统一加）
+    assert out.count("## 元组") == 1  # 同名小节不再重复（编号由渲染统一加）
     assert "定义 A" in out and "定义 C" in out
-    assert out.count("定义 B") == 1              # 重复正文去重
+    assert out.count("定义 B") == 1  # 重复正文去重
     assert "## 列表" in out
+
 
 def test_profile_hint_is_passed_to_plan_prompt():
     client = FakeClient(draft=DRAFT)
@@ -1215,13 +1418,19 @@ def test_profile_hint_is_passed_to_plan_prompt():
     assert "课程级类型预设" in client.plan_user
     assert "数学" in client.plan_user
 
+
 def test_strict_issue_revision_is_reviewed_in_last_round():
     """事实/归属问题仍会阻塞；但最后一轮只复核上一版，不再多写一版。"""
     revised = DRAFT + "\n\n## 2. 修正后\n\n这是第一轮修正，已对照原文。\n"
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 84, "issues": [{"type": "编造", "detail": "第二个需求写错"}], "verdict": "revise", "revised": revised},
+            {
+                "score": 84,
+                "issues": [{"type": "编造", "detail": "第二个需求写错"}],
+                "verdict": "revise",
+                "revised": revised,
+            },
             {"score": 90, "issues": [], "verdict": "pass", "revised": ""},
         ],
     )
@@ -1229,7 +1438,9 @@ def test_strict_issue_revision_is_reviewed_in_last_round():
     assert "已对照原文" in summary.markdown
     assert summary.usage["review_rounds"] == 2
     assert summary.usage["quality_score"] == 90
-    assert not [x for x in summary.usage["review"]["final_issues"] if x.get("type") in {"事实错误", "编造", "归属"}]
+    assert not [
+        x for x in summary.usage["review"]["final_issues"] if x.get("type") in {"事实错误", "编造", "归属"}
+    ]
 
 
 def test_accuracy_wording_issue_does_not_trigger_rewrite():
@@ -1258,8 +1469,18 @@ def test_last_review_round_is_verify_only():
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 84, "issues": [{"type": "事实错误", "detail": "API 写错"}], "verdict": "revise", "revised": revised},
-            {"score": 96, "issues": [], "verdict": "pass", "revised": "## 2. 复核时偷写的正文\n\nFINAL-EXTRA"},
+            {
+                "score": 84,
+                "issues": [{"type": "事实错误", "detail": "API 写错"}],
+                "verdict": "revise",
+                "revised": revised,
+            },
+            {
+                "score": 96,
+                "issues": [],
+                "verdict": "pass",
+                "revised": "## 2. 复核时偷写的正文\n\nFINAL-EXTRA",
+            },
         ],
     )
     summary = author_note(client, "c", "e", _segs(), max_review_rounds=2)
@@ -1278,54 +1499,71 @@ def test_factcheck_replaces_legacy_review_loop():
         def chat_json(self, system, user, *, max_tokens=3000, reasoning_effort=None):
             if "事实声明抽取器" in system:
                 return {
-                    "claims": [{
-                        "quote": "运行结果写成了 50W。",
-                        "kind": "number",
-                        "scope": "video",
-                        "relation": "video_specific",
-                    }]
+                    "claims": [
+                        {
+                            "quote": "运行结果写成了 50W。",
+                            "kind": "number",
+                            "scope": "video",
+                            "relation": "video_specific",
+                        }
+                    ]
                 }
             if "事实核查员" in system:
                 return {
-                    "checks": [{
-                        "claim_id": "c1",
-                        "status": "unsupported_video_specific",
-                        "confidence": "high",
-                        "detail": "原文和画面没有 50W 这个结果",
-                    }]
+                    "checks": [
+                        {
+                            "claim_id": "c1",
+                            "status": "unsupported_video_specific",
+                            "confidence": "high",
+                            "detail": "原文和画面没有 50W 这个结果",
+                        }
+                    ]
                 }
-            return super().chat_json(
-                system, user, max_tokens=max_tokens, reasoning_effort=reasoning_effort
-            )
+            return super().chat_json(system, user, max_tokens=max_tokens, reasoning_effort=reasoning_effort)
 
     client = FactClient(draft=draft)
     segs = [
         Segment(
-            id="t1", start_ms=0, end_ms=1000,
-            text="画面显示输出 44.67W。", source="asr",
+            id="t1",
+            start_ms=0,
+            end_ms=1000,
+            text="画面显示输出 44.67W。",
+            source="asr",
         )
     ]
     summary = author_note(
-        client, "c", "e", segs,
-        max_review_rounds=2, factcheck=True,
+        client,
+        "c",
+        "e",
+        segs,
+        max_review_rounds=2,
+        factcheck=True,
     )
     assert summary.usage["review_rounds"] == 0
     assert client.review_users == []
     assert summary.usage["factcheck"]["blocking_count"] == 1
     # 事实核查后允许 sanitize 调整空行；内容不能被旧审校重写。
-    assert "\n".join(
-        line for line in summary.markdown.splitlines() if line.strip()
-    ) == "\n".join(line for line in draft.splitlines() if line.strip())
+    assert "\n".join(line for line in summary.markdown.splitlines() if line.strip()) == "\n".join(
+        line for line in draft.splitlines() if line.strip()
+    )
 
 
 def test_last_unreviewed_revision_is_not_returned():
     client = FakeClient(
         draft=DRAFT,
-        reviews=[{"score": 70, "issues": [{"type": "压缩", "detail": "太短"}], "verdict": "revise", "revised": REVISED}],
+        reviews=[
+            {
+                "score": 70,
+                "issues": [{"type": "压缩", "detail": "太短"}],
+                "verdict": "revise",
+                "revised": REVISED,
+            }
+        ],
     )
     summary = author_note(client, "c", "e", _segs(), max_review_rounds=1)
     assert "老师的补充" not in summary.markdown
     assert summary.usage["quality_score"] == 70
+
 
 def test_60k_transcript_takes_parts_without_crashing():
     segs = _segs(n=150, pad=400)
@@ -1343,17 +1581,19 @@ def _review_client(payload: dict) -> FakeClient:
 def test_review_normalizes_score_text_and_missing_issue_types():
     """模型给 “85分”、问题条目缺 type 时，review 出口必须给出可用结构。"""
     res = review_once(
-        _review_client({
-            "score": "85分",
-            "issues": [
-                {"detail": "缺少单元素陷阱"},
-                "整段重复",
-                {"type": "编造", "detail": "API 写错"},
-                None,
-            ],
-            "verdict": "revise",
-            "revised": REVISED,
-        }),
+        _review_client(
+            {
+                "score": "85分",
+                "issues": [
+                    {"detail": "缺少单元素陷阱"},
+                    "整段重复",
+                    {"type": "编造", "detail": "API 写错"},
+                    None,
+                ],
+                "verdict": "revise",
+                "revised": REVISED,
+            }
+        ),
         DRAFT,
         _segs(),
     )
@@ -1378,6 +1618,7 @@ def test_review_score_is_clamped_and_never_raises():
 
 def test_part_failure_keeps_successful_parts():
     """单段网络失败只损失该段，不能把整集降级成抽取式。"""
+
     class PartTwoFails(FakeClient):
         def __init__(self):
             super().__init__(draft=DRAFT)
@@ -1392,9 +1633,7 @@ def test_part_failure_keeps_successful_parts():
             return super().chat_markdown(system, user, max_tokens=max_tokens)
 
     client = PartTwoFails()
-    summary = author_note(
-        client, "c", "e", _segs(n=60, pad=400), max_review_rounds=0, max_chars=3000
-    )
+    summary = author_note(client, "c", "e", _segs(n=60, pad=400), max_review_rounds=0, max_chars=3000)
     assert summary.mode == "llm"
     assert summary.usage["part_failures"] == 1
     assert "第1节" in summary.markdown or "第3节" in summary.markdown
@@ -1403,6 +1642,7 @@ def test_part_failure_keeps_successful_parts():
 
 def test_merge_failure_falls_back_to_deterministic_merge():
     """合并调用网络失败时，用已成功 parts 做标题合并，而不是整集丢弃。"""
+
     class MergeFails(FakeClient):
         def __init__(self):
             super().__init__(draft=DRAFT)
@@ -1417,9 +1657,7 @@ def test_merge_failure_falls_back_to_deterministic_merge():
             return super().chat_markdown(system, user, max_tokens=max_tokens)
 
     client = MergeFails()
-    summary = author_note(
-        client, "c", "e", _segs(n=60, pad=400), max_review_rounds=0, max_chars=3000
-    )
+    summary = author_note(client, "c", "e", _segs(n=60, pad=400), max_review_rounds=0, max_chars=3000)
     assert summary.mode == "llm"
     assert summary.usage["merge_fallback"] is True
     assert "第1节" in summary.markdown
@@ -1438,8 +1676,12 @@ def test_all_parts_failing_raises_for_extractive_fallback():
 
     with pytest.raises(RuntimeError, match="所有分段撰写均失败"):
         author_note(
-            AllPartsFail(draft=DRAFT), "c", "e", _segs(n=60, pad=400),
-            max_review_rounds=0, max_chars=3000,
+            AllPartsFail(draft=DRAFT),
+            "c",
+            "e",
+            _segs(n=60, pad=400),
+            max_review_rounds=0,
+            max_chars=3000,
         )
 
 
@@ -1456,12 +1698,17 @@ def test_oversized_section_is_split_to_budget():
     from transnote.summarize.author import _units_by_sections
 
     segs = [
-        Segment(id=f"seg_{i:06d}", start_ms=i * 1000, end_ms=(i + 1) * 1000,
-                text="长内容" * 200, source="asr")
+        Segment(
+            id=f"seg_{i:06d}", start_ms=i * 1000, end_ms=(i + 1) * 1000, text="长内容" * 200, source="asr"
+        )
         for i in range(8)
     ]
     sec = Section(
-        id="sec_01", idx=1, title="超长章节", start_ms=0, end_ms=8000,
+        id="sec_01",
+        idx=1,
+        title="超长章节",
+        start_ms=0,
+        end_ms=8000,
         seg_ids=[s.id for s in segs],
     )
     units = _units_by_sections(segs, [sec], limit=2000)
@@ -1474,29 +1721,43 @@ def test_oversized_section_is_split_to_budget():
 def test_author_note_splits_oversized_section_before_writing():
     """端到端：超长章节会产生多个 part，而不是一个超长 write_part。"""
     segs = [
-        Segment(id=f"seg_{i:06d}", start_ms=i * 1000, end_ms=(i + 1) * 1000,
-                text="长内容" * 200, source="asr")
+        Segment(
+            id=f"seg_{i:06d}", start_ms=i * 1000, end_ms=(i + 1) * 1000, text="长内容" * 200, source="asr"
+        )
         for i in range(8)
     ]
     sec = Section(
-        id="sec_01", idx=1, title="超长章节", start_ms=0, end_ms=8000,
+        id="sec_01",
+        idx=1,
+        title="超长章节",
+        start_ms=0,
+        end_ms=8000,
         seg_ids=[s.id for s in segs],
     )
     client = FakeClient(draft=DRAFT)
     summary = author_note(
-        client, "c", "e", segs, sections=[sec],
-        max_review_rounds=0, max_chars=4000,
+        client,
+        "c",
+        "e",
+        segs,
+        sections=[sec],
+        max_review_rounds=0,
+        max_chars=4000,
     )
 
     assert summary.mode == "llm"
-    assert client.md_calls >= 4     # 3 个 part + 1 次合并；旧逻辑只有 2 次
+    assert client.md_calls >= 4  # 3 个 part + 1 次合并；旧逻辑只有 2 次
 
 
 def test_author_note_review_gets_plan_and_visual_context():
     """审校要看到规划（核对覆盖度）和画面（校准专名），否则两边信息不对称。"""
     client = FakeClient(draft=DRAFT)
     author_note(
-        client, "c", "e", _segs(), max_review_rounds=1,
+        client,
+        "c",
+        "e",
+        _segs(),
+        max_review_rounds=1,
         visual="[00:06] 画面显示 Copilot、GPT-4 Turbo",
     )
 
@@ -1536,8 +1797,12 @@ def test_high_score_with_substantive_issue_keeps_reviewing():
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 88, "issues": [{"type": "遗漏", "detail": "count/index 与列表同类方法"}],
-             "verdict": "pass", "revised": REVISED},
+            {
+                "score": 88,
+                "issues": [{"type": "遗漏", "detail": "count/index 与列表同类方法"}],
+                "verdict": "pass",
+                "revised": REVISED,
+            },
             {"score": 92, "issues": [], "verdict": "pass", "revised": ""},
         ],
     )
@@ -1551,8 +1816,12 @@ def test_high_score_with_only_style_issue_stops():
     client = FakeClient(
         draft=DRAFT,
         reviews=[
-            {"score": 88, "issues": [{"type": "重复", "detail": "小结可以更短"}],
-             "verdict": "pass", "revised": REVISED},
+            {
+                "score": 88,
+                "issues": [{"type": "重复", "detail": "小结可以更短"}],
+                "verdict": "pass",
+                "revised": REVISED,
+            },
         ],
     )
     summary = author_note(client, "c", "e", _segs(), max_review_rounds=2)
@@ -1598,8 +1867,11 @@ def test_plan_sampling_uses_wider_budget_than_writing():
     segs = _segs(n=60, pad=400)
     marker = "独特标记：拉格朗日乘子法与对偶问题。" * 20
     segs[20] = Segment(
-        id=segs[20].id, start_ms=segs[20].start_ms, end_ms=segs[20].end_ms,
-        text=marker, source="asr",
+        id=segs[20].id,
+        start_ms=segs[20].start_ms,
+        end_ms=segs[20].end_ms,
+        text=marker,
+        source="asr",
     )
     client = FakeClient(draft=DRAFT)
     author_note(client, "c", "e", segs, max_review_rounds=0, max_chars=3000)
@@ -1610,8 +1882,13 @@ def test_plan_sampling_uses_wider_budget_than_writing():
 def test_glossary_and_course_map_reach_plan_and_write_prompts():
     client = FakeClient(draft=DRAFT)
     author_note(
-        client, "c", "e", _segs(), max_review_rounds=0,
-        glossary="NumPy、ndarray", course_map="上一讲：数组的创建与索引",
+        client,
+        "c",
+        "e",
+        _segs(),
+        max_review_rounds=0,
+        glossary="NumPy、ndarray",
+        course_map="上一讲：数组的创建与索引",
     )
 
     assert "NumPy、ndarray" in client.plan_user
@@ -1627,8 +1904,13 @@ def test_glossary_and_course_map_reach_plan_and_write_prompts():
 def test_glossary_reaches_part_prompts():
     client = FakeClient(draft=DRAFT)
     author_note(
-        client, "c", "e", _segs(n=60, pad=400), max_review_rounds=0,
-        max_chars=3000, glossary="NumPy、ndarray",
+        client,
+        "c",
+        "e",
+        _segs(n=60, pad=400),
+        max_review_rounds=0,
+        max_chars=3000,
+        glossary="NumPy、ndarray",
     )
 
     part_prompts = [u for u in client.md_users if "这是同一讲课程的第" in u]
@@ -1685,8 +1967,12 @@ def test_three_quarter_merge_is_rejected():
 
     client = ThreeQuarterMerge()
     summary = author_note(
-        client, "c", "e", _segs(n=60, pad=400),
-        max_review_rounds=0, max_chars=3000,
+        client,
+        "c",
+        "e",
+        _segs(n=60, pad=400),
+        max_review_rounds=0,
+        max_chars=3000,
     )
 
     assert summary.usage["merge_fallback"] is True

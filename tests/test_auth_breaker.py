@@ -65,6 +65,6 @@ def test_auth_error_stops_the_queue(monkeypatch, tmp_path):
     cfg = Config(app={"data_dir": tmp_path}, base_dir=tmp_path)
     report = run_course(cfg, "https://example.com/BVauth", jobs=1)
 
-    assert calls == [1]                 # 没有继续提交第 2、3 集
+    assert calls == [1]  # 没有继续提交第 2、3 集
     assert len(report.results) == 1
     assert report.results[0].error_code == ErrorCode.AUTH_REQUIRED

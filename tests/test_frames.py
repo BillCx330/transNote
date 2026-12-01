@@ -5,26 +5,30 @@ from __future__ import annotations
 import base64
 from pathlib import Path
 
+from tests.test_render import _build
 from transnote.config import Config
 from transnote.domain.models import Section, Segment
 from transnote.enrich.frames import pick_frame_requests
-from transnote.pipeline.stages import _visual_brief
 from transnote.llm.client import LlmClient
+from transnote.pipeline.stages import _visual_brief
 from transnote.render.markdown import export_note, render_note
-from tests.test_render import _build
 
 
 def _seg(i: int, text: str, start: int, flags: list[str] | None = None) -> Segment:
     return Segment(
-        id=f"s{i}", start_ms=start, end_ms=start + 5000, text=text,
-        source="asr", flags=flags or [],
+        id=f"s{i}",
+        start_ms=start,
+        end_ms=start + 5000,
+        text=text,
+        source="asr",
+        flags=flags or [],
     )
 
 
 def test_pick_frame_requests_dedupes_and_caps() -> None:
     segs = [
         _seg(1, "大家看这张图", 1_000),
-        _seg(2, "如图所示的流程", 3_000),       # 8 秒内，去重
+        _seg(2, "如图所示的流程", 3_000),  # 8 秒内，去重
         _seg(3, "这段代码要注意", 20_000),
         _seg(4, "普通的一句话", 30_000),
         _seg(5, "我们看公式", 40_000),
@@ -65,10 +69,7 @@ def test_visual_brief_skips_no_information_markers() -> None:
 
 def test_visual_brief_gives_every_frame_a_share() -> None:
     """12 帧时不能只让前几帧吃完预算；后半节课的画面也要露脸。"""
-    frames = [
-        {"at_ms": i * 60_000, "text": f"画面{i}：" + ("公式和代码说明" * 100)}
-        for i in range(12)
-    ]
+    frames = [{"at_ms": i * 60_000, "text": f"画面{i}：" + ("公式和代码说明" * 100)} for i in range(12)]
     brief = _visual_brief(frames)
     assert all(f"[{i:02d}:00]" in brief for i in range(12))
     assert len(brief) <= 6000
@@ -83,10 +84,7 @@ def test_visual_brief_keeps_line_breaks() -> None:
 
 def test_visual_brief_scales_budget_for_long_videos() -> None:
     """长课帧数多时预算要放大，不能只让前十几帧露脸。"""
-    frames = [
-        {"at_ms": i * 60_000, "text": f"画面{i}：" + ("公式和代码说明" * 100)}
-        for i in range(40)
-    ]
+    frames = [{"at_ms": i * 60_000, "text": f"画面{i}：" + ("公式和代码说明" * 100)} for i in range(40)]
     brief = _visual_brief(frames)
     assert all(f"[{i:02d}:00]" in brief for i in range(40))
     assert 6000 < len(brief) <= 24000
@@ -97,8 +95,11 @@ def test_long_video_frame_chunks_cover_whole_timeline() -> None:
 
     segs = [
         Segment(
-            id=f"c{i}", start_ms=i * 60_000, end_ms=i * 60_000 + 59_000,
-            text="内容", source="asr",
+            id=f"c{i}",
+            start_ms=i * 60_000,
+            end_ms=i * 60_000 + 59_000,
+            text="内容",
+            source="asr",
         )
         for i in range(180)
     ]
@@ -124,14 +125,16 @@ def test_frame_chunks_snap_to_section_boundary() -> None:
 
     segs = [
         Segment(
-            id=f"s{i}", start_ms=i * 60_000, end_ms=i * 60_000 + 59_000,
-            text="内容", source="asr",
+            id=f"s{i}",
+            start_ms=i * 60_000,
+            end_ms=i * 60_000 + 59_000,
+            text="内容",
+            source="asr",
         )
         for i in range(180)
     ]
     sections = [
-        Section(id="sec_01", idx=1, title="第一章", start_ms=18 * 60_000,
-                end_ms=40 * 60_000, seg_ids=[]),
+        Section(id="sec_01", idx=1, title="第一章", start_ms=18 * 60_000, end_ms=40 * 60_000, seg_ids=[]),
     ]
     chunks = _frame_chunks(segs, 180 * 60_000, sections)
     assert chunks[0][2] == 18 * 60_000
@@ -161,9 +164,21 @@ def test_visual_brief_can_include_markdown_images() -> None:
 def test_render_includes_frame_section() -> None:
     course, ep, doc, segs, secs, cfg, summary = _build(timestamps=False)
     md = render_note(
-        course, ep, doc, segs, secs, cfg, summary=summary,
-        frames=[{"at_ms": 50_000, "section_title": "概念", "image": "x/frames/frame_01.jpg",
-                 "text": "公式：$a^2+b^2=c^2$"}],
+        course,
+        ep,
+        doc,
+        segs,
+        secs,
+        cfg,
+        summary=summary,
+        frames=[
+            {
+                "at_ms": 50_000,
+                "section_title": "概念",
+                "image": "x/frames/frame_01.jpg",
+                "text": "公式：$a^2+b^2=c^2$",
+            }
+        ],
     )
     assert "画面摘录" in md
     assert "🖼" not in md
@@ -179,8 +194,12 @@ def test_export_note_copies_frame_assets(tmp_path: Path) -> None:
     src.parent.mkdir(parents=True)
     src.write_bytes(b"\xff\xd8\xff\xd9")
     out = export_note(
-        "![画面 00:01](frames/frame_01.jpg)", cfg, course, ep,
-        frames=[{"image": "ep/frames/frame_01.jpg"}], frames_root=tmp_path,
+        "![画面 00:01](frames/frame_01.jpg)",
+        cfg,
+        course,
+        ep,
+        frames=[{"image": "ep/frames/frame_01.jpg"}],
+        frames_root=tmp_path,
     )
     assert out is not None
     assert (out.parent / "assets" / ep.id / "frame_01.jpg").is_file()
@@ -191,9 +210,7 @@ def test_chat_vision_does_not_inherit_text_reasoning(tmp_path: Path) -> None:
     """看图主要是 OCR；文本侧开高思考不能把视觉也拖进思考模式。"""
     img = tmp_path / "x.jpg"
     img.write_bytes(b"\xff\xd8\xff\xd9")
-    client = LlmClient(
-        "https://example.com/v1", "deepseek-flash", "sk-test", reasoning_effort="high"
-    )
+    client = LlmClient("https://example.com/v1", "deepseek-flash", "sk-test", reasoning_effort="high")
     seen: dict = {}
 
     def fake_post(payload: dict) -> dict:
@@ -272,7 +289,13 @@ def test_render_frame_section_without_emoji(tmp_path: Path) -> None:
     course, ep, doc, segs, secs, _cfg, summary = _build(timestamps=False)
     cfg = Config(render={"emoji_headings": False})
     md = render_note(
-        course, ep, doc, segs, secs, cfg, summary=summary,
+        course,
+        ep,
+        doc,
+        segs,
+        secs,
+        cfg,
+        summary=summary,
         frames=[{"at_ms": 50_000, "section_title": "概念", "image": "x.jpg", "text": "内容"}],
     )
     assert "画面摘录" in md

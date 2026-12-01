@@ -231,8 +231,14 @@ def test_course_index_encodes_special_chars(tmp_path) -> None:
     from transnote.render.markdown import export_course_index
 
     course = Course(
-        id="BV1test", source_url="https://www.bilibili.com/video/BV1test", bvid="BV1test",
-        title="测试课", up_name="up", cover_url="", structure="pages", pages=[],
+        id="BV1test",
+        source_url="https://www.bilibili.com/video/BV1test",
+        bvid="BV1test",
+        title="测试课",
+        up_name="up",
+        cover_url="",
+        structure="pages",
+        pages=[],
     )
     rows = [
         {
@@ -268,7 +274,12 @@ def test_frontmatter_yaml_escapes_titles_and_newlines() -> None:
         summary.note_title = '笔记 "标题":\n第二行'
         summary.model = "model\\x"
         md = render_note(
-            course, ep, doc, segs, secs, cfg,
+            course,
+            ep,
+            doc,
+            segs,
+            secs,
+            cfg,
             summary=summary if structured else None,
         )
         frontmatter = md.split("---", 2)[1]

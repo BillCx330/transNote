@@ -5,8 +5,7 @@ from __future__ import annotations
 import json
 
 from transnote.domain.models import Segment
-from transnote.llm.client import ToolReply, Usage
-from transnote.llm.client import ToolsUnsupported
+from transnote.llm.client import ToolReply, ToolsUnsupported, Usage
 from transnote.summarize.author import WriteTools, write_note
 from transnote.summarize.schema import NotePlan, PlanSection
 
@@ -20,8 +19,13 @@ PLAN = NotePlan(
 
 def _segs() -> list[Segment]:
     return [
-        Segment(id=f"s{i}", start_ms=i * 10_000, end_ms=i * 10_000 + 9_000,
-                text=f"第{i}段：讲代码解释器的用法", source="asr")
+        Segment(
+            id=f"s{i}",
+            start_ms=i * 10_000,
+            end_ms=i * 10_000 + 9_000,
+            text=f"第{i}段：讲代码解释器的用法",
+            source="asr",
+        )
         for i in range(5)
     ]
 
@@ -53,10 +57,12 @@ def _call(name: str, args: dict, cid: str = "c1") -> dict:
 
 def test_writer_can_grab_a_frame_midway():
     grabbed: list[tuple[int, str]] = []
-    client = AgentFake([
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 25_000, "reason": "看不到公式"})]},
-        {"content": "## 1. 代码解释器\n\n画面里是 pandas 示例。\n"},
-    ])
+    client = AgentFake(
+        [
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 25_000, "reason": "看不到公式"})]},
+            {"content": "## 1. 代码解释器\n\n画面里是 pandas 示例。\n"},
+        ]
+    )
     tools = WriteTools(grab=lambda at, reason="": grabbed.append((at, reason)) or "画面：pandas 示例")
 
     md = write_note(client, "c", "e", PLAN, _segs(), tools=tools)
@@ -71,13 +77,25 @@ def test_writer_can_grab_a_frame_midway():
 
 def test_writer_can_batch_grab_frames():
     grabbed: list[tuple[int, str]] = []
-    client = AgentFake([
-        {"content": "", "tool_calls": [_call("grab_frames", {"items": [
-            {"at_ms": 25_000, "reason": "公式一"},
-            {"at_ms": 45_000, "reason": "公式二"},
-        ]})]},
-        {"content": "## 1. 代码解释器\n\n两处画面都看过了。\n"},
-    ])
+    client = AgentFake(
+        [
+            {
+                "content": "",
+                "tool_calls": [
+                    _call(
+                        "grab_frames",
+                        {
+                            "items": [
+                                {"at_ms": 25_000, "reason": "公式一"},
+                                {"at_ms": 45_000, "reason": "公式二"},
+                            ]
+                        },
+                    )
+                ],
+            },
+            {"content": "## 1. 代码解释器\n\n两处画面都看过了。\n"},
+        ]
+    )
     tools = WriteTools(
         grab_many=lambda items, include_image=False: [
             grabbed.append((at, reason)) or f"画面@{at}" for at, reason in items
@@ -100,13 +118,20 @@ def test_writer_tools_accept_timestamp_strings():
         seen.append(at)
         return "画面文字"
 
-    tools = WriteTools(grab=grab, grab_many=lambda items, include_image=False: [
-        "一", "二",
-    ])
+    tools = WriteTools(
+        grab=grab,
+        grab_many=lambda items, include_image=False: [
+            "一",
+            "二",
+        ],
+    )
     assert tools._grab_handler(ts="1:15", reason="公式") == "画面文字"
-    assert tools._grab_many_handler([
-        {"ts": "0:10", "reason": "a"}, {"ts": "2:00", "reason": "b"},
-    ])
+    assert tools._grab_many_handler(
+        [
+            {"ts": "0:10", "reason": "a"},
+            {"ts": "2:00", "reason": "b"},
+        ]
+    )
     assert seen == [75_000]
 
 
@@ -117,10 +142,12 @@ def test_writer_can_embed_a_grabbed_frame_inline():
         grabbed.append((at, reason, include_image))
         return "画面里是一个关系图。\n\n![画面 00:25](frames/frame_000025000.jpg)"
 
-    client = AgentFake([
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 25_000, "reason": "关系图"})]},
-        {"content": "## 1. 关系图\n\n下图展示依赖关系。\n\n![画面 00:25](frames/frame_000025000.jpg)\n"},
-    ])
+    client = AgentFake(
+        [
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 25_000, "reason": "关系图"})]},
+            {"content": "## 1. 关系图\n\n下图展示依赖关系。\n\n![画面 00:25](frames/frame_000025000.jpg)\n"},
+        ]
+    )
     md = write_note(client, "c", "e", PLAN, _segs(), tools=WriteTools(grab=grab))
 
     assert "frames/frame_000025000.jpg" in md
@@ -135,19 +162,23 @@ def test_writer_can_disable_inline_frame_images():
         seen.append(include_image)
         return "画面文字"
 
-    client = AgentFake([
-        {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 25_000})]},
-        {"content": "## 1. 内容\n\n正文。\n"},
-    ])
+    client = AgentFake(
+        [
+            {"content": "", "tool_calls": [_call("grab_frame", {"at_ms": 25_000})]},
+            {"content": "## 1. 内容\n\n正文。\n"},
+        ]
+    )
     write_note(client, "c", "e", PLAN, _segs(), tools=WriteTools(grab=grab, inline_frames=False))
     assert seen == [False]
 
 
 def test_writer_can_read_full_transcript():
-    client = AgentFake([
-        {"content": "", "tool_calls": [_call("read_transcript", {"from_ms": 0, "to_ms": 20_000})]},
-        {"content": "## 1. 回顾\n\n写好了。\n"},
-    ])
+    client = AgentFake(
+        [
+            {"content": "", "tool_calls": [_call("read_transcript", {"from_ms": 0, "to_ms": 20_000})]},
+            {"content": "## 1. 回顾\n\n写好了。\n"},
+        ]
+    )
     tools = WriteTools(segments=_segs())
 
     write_note(client, "c", "e", PLAN, _segs()[:1], tools=tools)
@@ -172,7 +203,7 @@ def test_writer_without_tools_is_one_call():
     md = write_note(client, "c", "e", PLAN, _segs())
     assert md == "## 1. 普通正文"
     assert client.md_calls == 1
-    assert not client.seen       # 没走工具通道
+    assert not client.seen  # 没走工具通道
 
 
 def test_writer_forces_final_answer_when_tools_hit_limit():

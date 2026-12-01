@@ -19,9 +19,7 @@ from transnote.summarize import NoteSummary
 def test_engine_cache_ignores_per_episode_glossary_and_is_bounded(monkeypatch) -> None:
     """术语表按集变化，但模型不该跟着每集重新加载；缓存也不能无限增长。"""
     built: list[dict] = []
-    monkeypatch.setattr(
-        stages, "build_engine", lambda **kw: built.append(kw) or object()
-    )
+    monkeypatch.setattr(stages, "build_engine", lambda **kw: built.append(kw) or object())
     stages._ENGINE_CACHE.clear()
 
     def ctx_for(cfg: Config):
@@ -46,9 +44,7 @@ def test_engine_cache_ignores_per_episode_glossary_and_is_bounded(monkeypatch) -
         stages._ENGINE_CACHE.clear()
 
 
-def test_frame_filename_uses_timestamp_and_does_not_overwrite_existing(
-    tmp_path, monkeypatch
-) -> None:
+def test_frame_filename_uses_timestamp_and_does_not_overwrite_existing(tmp_path, monkeypatch) -> None:
     """agent 丢弃过帧后列表长度会回退，补取不能覆盖同名旧图。"""
     cfg = Config(
         frames={"enabled": True, "mode": "agent"},
@@ -72,9 +68,7 @@ def test_frame_filename_uses_timestamp_and_does_not_overwrite_existing(
     )
     monkeypatch.setattr(vision, "build_client", lambda *_a, **_k: None)
     monkeypatch.setattr(vision, "page_url", lambda *_a, **_k: "https://example/v")
-    monkeypatch.setattr(
-        vision, "get_streams", lambda *_a, **_k: SimpleNamespace(video_url="v")
-    )
+    monkeypatch.setattr(vision, "get_streams", lambda *_a, **_k: SimpleNamespace(video_url="v"))
 
     def fake_grab(_url, _at_ms, out, **_kw) -> None:
         out.write_bytes(b"new")
@@ -136,9 +130,7 @@ def test_capture_many_runs_vision_concurrently(tmp_path, monkeypatch) -> None:
         log=lambda _m: None,
     )
     monkeypatch.setattr(vision, "page_url", lambda *_a, **_k: "https://example/v")
-    monkeypatch.setattr(
-        vision, "get_streams", lambda *_a, **_k: SimpleNamespace(video_url="v")
-    )
+    monkeypatch.setattr(vision, "get_streams", lambda *_a, **_k: SimpleNamespace(video_url="v"))
 
     def fake_grab(_url, _at_ms, out, **_kw) -> None:
         out.write_bytes(b"jpg")
@@ -174,9 +166,7 @@ def test_capture_many_runs_vision_concurrently(tmp_path, monkeypatch) -> None:
     assert [f["at_ms"] for f in grabber.frames] == [5_000, 15_000, 25_000]
 
 
-def test_summarize_refreshes_frames_artifact_after_adding_frames(
-    tmp_path, monkeypatch
-) -> None:
+def test_summarize_refreshes_frames_artifact_after_adding_frames(tmp_path, monkeypatch) -> None:
     """写作阶段补帧后 frames.json 变大，artifacts 记录必须同步，否则下次重取帧。"""
     cfg = Config(
         frames={"enabled": True, "mode": "agent"},
@@ -187,32 +177,55 @@ def test_summarize_refreshes_frames_artifact_after_adding_frames(
     db = Database(tmp_path / "t.db")
     store = ArtifactStore(tmp_path)
     course = Course(
-        id="BVx", source_url="u", bvid="BVx", title="测试课程", up_name="up",
-        cover_url="", structure="pages",
+        id="BVx",
+        source_url="u",
+        bvid="BVx",
+        title="测试课程",
+        up_name="up",
+        cover_url="",
+        structure="pages",
         pages=[Page(cid=1, page=1, title="第一讲", duration_ms=60_000)],
     )
     ep = Episode(
-        id="BVx_p001", course_id="BVx", idx=1, bvid="BVx", cid=1,
-        title="第一讲", duration_ms=60_000, page_url="u?p=1",
+        id="BVx_p001",
+        course_id="BVx",
+        idx=1,
+        bvid="BVx",
+        cid=1,
+        title="第一讲",
+        duration_ms=60_000,
+        page_url="u?p=1",
     )
     db.upsert_course(course)
     db.upsert_episode(ep)
     try:
         segment = Segment(
-            "seg_000001", 0, 60_000,
-            "这是一段足够长的课程讲解文本。" * 8, "subtitle",
+            "seg_000001",
+            0,
+            60_000,
+            "这是一段足够长的课程讲解文本。" * 8,
+            "subtitle",
         )
         store.write_segments(course.id, ep.idx, [segment])
         section = Section(
-            id="sec_01", idx=1, title="全文", start_ms=0, end_ms=60_000,
-            seg_ids=[segment.id], source="fixed",
+            id="sec_01",
+            idx=1,
+            title="全文",
+            start_ms=0,
+            end_ms=60_000,
+            seg_ids=[segment.id],
+            source="fixed",
         )
         store.write_json(
-            course.id, ep.idx, "sections.json",
+            course.id,
+            ep.idx,
+            "sections.json",
             {"schema_version": 1, "sections": [section.to_dict()]},
         )
         frames_path = store.write_json(
-            course.id, ep.idx, "frames.json",
+            course.id,
+            ep.idx,
+            "frames.json",
             {"enabled": True, "mode": "agent", "frames": []},
         )
         artifact_key = "frames-artifact-key"
@@ -249,7 +262,9 @@ def test_summarize_refreshes_frames_artifact_after_adding_frames(
             assert grab is not None
             assert grab(12_000, "补一帧") == "画面里写着公式"
             return NoteSummary(
-                mode="llm", model="fake", note_title="第一讲",
+                mode="llm",
+                model="fake",
+                note_title="第一讲",
                 markdown="## 1. 测试\n- 要点",
             )
 
@@ -257,8 +272,13 @@ def test_summarize_refreshes_frames_artifact_after_adding_frames(
         monkeypatch.setattr(stages, "summarize", fake_summarize)
 
         ctx = Ctx(
-            cfg=cfg, db=db, store=store, client=None,  # type: ignore[arg-type]
-            course=course, episode=ep, spec=cfg.quality_spec,
+            cfg=cfg,
+            db=db,
+            store=store,
+            client=None,  # type: ignore[arg-type]
+            course=course,
+            episode=ep,
+            spec=cfg.quality_spec,
         )
         stages.stage_summarize(ctx)
 

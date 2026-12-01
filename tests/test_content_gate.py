@@ -38,7 +38,5 @@ def test_short_but_meaningful_is_not_low_content() -> None:
 
 def test_long_silence_with_short_text_is_low_content() -> None:
     """20 分钟里只有十几秒说话（约 70 字）：更像是画面演示，判定低内容。"""
-    segs = [
-        Segment(id="s0", start_ms=0, end_ms=15_000, text="这是一个演示。" * 10, source="asr")
-    ]
+    segs = [Segment(id="s0", start_ms=0, end_ms=15_000, text="这是一个演示。" * 10, source="asr")]
     assert low_content_reason(segs, 1_200_000)

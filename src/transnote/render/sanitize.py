@@ -42,9 +42,7 @@ _TABLE_ROW = re.compile(r"^\s*\|(.+)\|\s*$")
 _HALF_PUNCT = {",": "，", "?": "？", "!": "！", ":": "：", ";": "；"}
 # 行内受保护片段：行内代码、块级公式、行内公式。这些地方一个字符都不能改。
 _INLINE_PROTECT = re.compile(r"(`+[^`]*?`+|\$\$[\s\S]*?\$\$|\$[^$\n]*?\$)")
-_FRONTMATTER = re.compile(
-    r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)", re.S
-)
+_FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
 
 
 def _split_frontmatter(md: str) -> tuple[str, str]:
@@ -52,7 +50,7 @@ def _split_frontmatter(md: str) -> tuple[str, str]:
     m = _FRONTMATTER.match(md)
     if not m or ":" not in m.group(0):
         return "", md
-    return m.group(0), md[m.end():]
+    return m.group(0), md[m.end() :]
 
 
 def _is_fence(line: str) -> bool:
@@ -137,6 +135,7 @@ def _unwrap_math_code(md: str, fixes: list[str]) -> str:
         if _is_fence(line):
             in_fence = not in_fence
         if not in_fence:
+
             def repl(m: re.Match) -> str:
                 nonlocal changed
                 inner = m.group(1)
@@ -160,6 +159,7 @@ def normalize_math(text: str) -> str:
 
     代码块和行内代码里绝不能转：`re.sub(r"\((\d+)\)")` 这种正则会变成 `$...$`。
     """
+
     def _conv(s: str) -> str:
         s = _MATH_PAREN_BLOCK.sub(r"$$\1$$", s)
         return _MATH_PAREN_INLINE.sub(r"$\1$", s)
@@ -195,9 +195,7 @@ def _tidy_blank_lines(md: str) -> str:
         if ln == "":
             prev = next((x for x in reversed(out) if x), "")
             nxt = next((x for x in lines[i + 1 :] if x), "")
-            if (_is_list_line(prev) and _is_list_line(nxt)) or (
-                _is_table_line(prev) and _is_table_line(nxt)
-            ):
+            if (_is_list_line(prev) and _is_list_line(nxt)) or (_is_table_line(prev) and _is_table_line(nxt)):
                 continue
             if out and out[-1] == "":
                 continue
@@ -346,9 +344,7 @@ def _fix_tables(md: str, fixes: list[str], warnings: list[str]) -> str:
                     cells += [""] * (target - len(cells))
                 elif len(cells) > target:
                     # 宁可把溢出的内容并进最后一列，也不静默丢列。
-                    cells = cells[: target - 1] + [
-                        "；".join(c.strip() for c in cells[target - 1 :])
-                    ]
+                    cells = cells[: target - 1] + ["；".join(c.strip() for c in cells[target - 1 :])]
                 fixed.append("| " + " | ".join(c.strip() for c in cells) + " |")
             fixes.append(f"表格列数不齐（{sorted(set(widths))}）→ 对齐到 {target} 列")
             block = fixed
@@ -425,6 +421,7 @@ def _normalize_punct(md: str) -> str:
     只处理中文紧邻的标点，并且跳过代码与公式——
     ``print("你好,世界")`` 里的逗号是代码，不是排版问题。
     """
+
     def _conv(s: str) -> str:
         chars = []
         for i, ch in enumerate(s):

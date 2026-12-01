@@ -17,7 +17,7 @@ from rich.table import Table
 
 from . import __version__
 from .config import Config
-from .errors import ErrorCode, FatalError, TransNoteError
+from .errors import TransNoteError
 from .util.pages import EpisodeSpecError, parse_episode_spec
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, help="B 站课程视频 → 结构化学习笔记")
@@ -138,7 +138,9 @@ def doctor(config: Path = typer.Option(None, "--config", "-c", help="配置文�
         client = BiliClient(cookie_file=cookie if cookie.is_file() else None, timeout=8)
         t0 = time.monotonic()
         d = client.view("BV1GJ411x7h7")
-        table.add_row("网络", "[green]ok[/green]", f"api.bilibili.com {int((time.monotonic() - t0) * 1000)}ms")
+        table.add_row(
+            "网络", "[green]ok[/green]", f"api.bilibili.com {int((time.monotonic() - t0) * 1000)}ms"
+        )
         _ = d
     except TransNoteError as e:
         ok = False
@@ -204,29 +206,38 @@ def grab(
     url: str = typer.Argument(..., help="B 站视频/合集链接，支持 b23.tv 短链"),
     p: str = typer.Option(None, "--p", "-p", help="只处理指定单集，如 3、1,2,5 或 1-9,12"),
     limit: int = typer.Option(None, "--limit", "-n", help="只处理前 N 个分集"),
-    subtitle_file: Path = typer.Option(None, "--subtitle-file", "-s", help="手动导入字幕（.srt/.json），只用于第一个分集"),
-    quality: str = typer.Option(None, "--quality", "-q", help="质量档位：draft/fast/balanced/thorough/custom"),
+    subtitle_file: Path = typer.Option(
+        None, "--subtitle-file", "-s", help="手动导入字幕（.srt/.json），只用于第一个分集"
+    ),
+    quality: str = typer.Option(
+        None, "--quality", "-q", help="质量档位：draft/fast/balanced/thorough/custom"
+    ),
     force: bool = typer.Option(False, "--force", help="忽略已有产物，全部重跑"),
     no_llm: bool = typer.Option(False, "--no-llm", help="不用大模型，改用抽取式摘要"),
     frames: bool = typer.Option(None, "--frames/--no-frames", help="按需截图并用视觉模型转文字"),
-    factcheck: bool = typer.Option(
-        None, "--factcheck/--no-factcheck", help="claim 级事实核查（默认读配置）"
-    ),
+    factcheck: bool = typer.Option(None, "--factcheck/--no-factcheck", help="claim 级事实核查（默认读配置）"),
     model: str = typer.Option(None, "--model", "-m", help="本次使用的模型（默认读 config 的 llm.model）"),
-    llm_preset: str = typer.Option(None, "--llm-preset", help="本次使用的供应商 preset（如 opencode/deepseek）"),
+    llm_preset: str = typer.Option(
+        None, "--llm-preset", help="本次使用的供应商 preset（如 opencode/deepseek）"
+    ),
     glossary_mode: str = typer.Option(
-        None, "--glossary-mode",
+        None,
+        "--glossary-mode",
         help="术语表来源：off/title/subtitle/title+subtitle（默认读配置）",
     ),
     course_profile: str = typer.Option(
-        "auto", "--profile",
+        "auto",
+        "--profile",
         help="课程类型预设：auto/programming/math/language/general/none",
     ),
     all_pages: bool = typer.Option(False, "--all", help="处理整个合集（默认只处理链接里 ?p= 指定的那一集）"),
     jobs: int = typer.Option(1, "--jobs", "-j", help="并发分集数（ASR 为 GPU 密集任务，建议 1–2）"),
-    timeout_s: float = typer.Option(0, "--timeout", help="单阶段超时秒数，0=自动按视频时长（防 hang，不是限制作业）"),
+    timeout_s: float = typer.Option(
+        0, "--timeout", help="单阶段超时秒数，0=自动按视频时长（防 hang，不是限制作业）"
+    ),
     from_stage: str = typer.Option(
-        None, "--from-stage",
+        None,
+        "--from-stage",
         help="从指定阶段重跑（acquire/transcribe/normalize/segment/frames/outline/summarize/render），上游仍走缓存",
     ),
     config: Path = typer.Option(None, "--config", "-c"),
@@ -234,7 +245,7 @@ def grab(
     """抓取并生成文字稿。"""
     cfg = _load(config)
     if course_profile not in {"auto", "programming", "math", "language", "general", "none"}:
-        console.print(f"[red]--profile 只能是 auto/programming/math/language/general/none[/red]")
+        console.print("[red]--profile 只能是 auto/programming/math/language/general/none[/red]")
         raise typer.Exit(2)
     if glossary_mode and glossary_mode not in {"off", "title", "subtitle", "title+subtitle"}:
         console.print("[red]--glossary-mode 只能是 off/title/subtitle/title+subtitle[/red]")
@@ -273,10 +284,20 @@ def grab(
 
     try:
         report = run_course(
-            cfg, url, only=only, limit=limit, subtitle_file=subtitle_file,
-            force=force, from_stage=from_stage, no_llm=no_llm,
-            course_profile=course_profile, all_pages=all_pages,
-            jobs=jobs, timeout_s=timeout_s, log=_log, progress=_progress,
+            cfg,
+            url,
+            only=only,
+            limit=limit,
+            subtitle_file=subtitle_file,
+            force=force,
+            from_stage=from_stage,
+            no_llm=no_llm,
+            course_profile=course_profile,
+            all_pages=all_pages,
+            jobs=jobs,
+            timeout_s=timeout_s,
+            log=_log,
+            progress=_progress,
         )
     except TransNoteError as e:
         console.print(f"\n[red]{e.user_text()}[/red]")
@@ -387,11 +408,13 @@ def status(
 def retry(
     course: str = typer.Argument(..., help="课程 ID 前缀，或标题里的片段"),
     course_profile: str = typer.Option(
-        "auto", "--profile",
+        "auto",
+        "--profile",
         help="课程类型预设：auto/programming/math/language/general/none",
     ),
     glossary_mode: str = typer.Option(
-        None, "--glossary-mode",
+        None,
+        "--glossary-mode",
         help="术语表来源：off/title/subtitle/title+subtitle（默认读配置）",
     ),
     config: Path = typer.Option(None, "--config", "-c"),
@@ -409,7 +432,8 @@ def retry(
         data["base_dir"] = str(cfg.base_dir)
         data["asr"] = {**data["asr"], "glossary_mode": glossary_mode}
         cfg = Config(**data)
-    from .pipeline.runner import run_course, status as get_status
+    from .pipeline.runner import run_course
+    from .pipeline.runner import status as get_status
 
     rows = get_status(cfg)
     hits = [r for r in rows if r["course_id"].startswith(course) or course in r["title"]]
@@ -424,8 +448,12 @@ def retry(
     console.print(f"重试 {row['title'][:30]} 的 {len(idxs)} 个失败分集：{idxs}")
     try:
         report = run_course(
-            cfg, row["source_url"], only=idxs, course_profile=course_profile,
-            log=_log, progress=_progress,
+            cfg,
+            row["source_url"],
+            only=idxs,
+            course_profile=course_profile,
+            log=_log,
+            progress=_progress,
         )
     except TransNoteError as e:
         console.print(f"[red]{e.user_text()}[/red]")
@@ -497,7 +525,9 @@ def plan(
 
     total_ms = sum(p.duration_ms for p in course.pages)
     console.print(f"{course.title} ｜ {course.up_name}")
-    console.print(f"结构：{course.structure} ｜ {len(course.pages)} 个分集 ｜ 总时长 {total_ms / 3_600_000:.1f} 小时\n")
+    console.print(
+        f"结构：{course.structure} ｜ {len(course.pages)} 个分集 ｜ 总时长 {total_ms / 3_600_000:.1f} 小时\n"
+    )
 
     t = Table(box=None, padding=(0, 2))
     t.add_column("P", style="cyan", justify="right")
@@ -509,10 +539,7 @@ def plan(
     console.print(t)
     if len(course.pages) > limit:
         console.print(f"… 还有 {len(course.pages) - limit} 个分集（用 -n 调整显示数量）")
-    console.print(
-        f"\n处理示例：\n  transnote grab \"{url}\" --p 1-3,5\n"
-        f"  transnote grab \"{url}\" --limit 5"
-    )
+    console.print(f'\n处理示例：\n  transnote grab "{url}" --p 1-3,5\n  transnote grab "{url}" --limit 5')
 
 
 @app.command()
@@ -520,7 +547,8 @@ def estimate(
     url: str = typer.Argument(..., help="B 站链接"),
     quality: str = typer.Option("balanced", "--quality", "-q"),
     course_profile: str = typer.Option(
-        "auto", "--profile",
+        "auto",
+        "--profile",
         help="课程类型预设：auto/programming/math/language/general/none",
     ),
     config: Path = typer.Option(None, "--config", "-c"),
@@ -578,9 +606,7 @@ def estimate(
         device = cfg.asr.device
         if device == "auto":
             device = "cuda" if gpu_ok else "cpu"
-        measured = db.get_metric(
-            f"asr_speed:{cfg.asr.provider}:{spec.asr_model}:{device}"
-        )
+        measured = db.get_metric(f"asr_speed:{cfg.asr.provider}:{spec.asr_model}:{device}")
         if measured is None and device == "cuda":
             # 旧版本只记了模型维度的指标，而当时几乎都是 GPU 跑出来的；
             # CPU 不能套用这个值，否则会把估算低估好几倍。
@@ -602,7 +628,9 @@ def estimate(
     if est["speed_source"] != "measured":
         src += "，跑一次后按实测修正"
 
-    console.print(f"课程：{course.title} ｜ {len(course.pages)} 个分集 ｜ 总时长 {total_ms / 3_600_000:.1f} 小时")
+    console.print(
+        f"课程：{course.title} ｜ {len(course.pages)} 个分集 ｜ 总时长 {total_ms / 3_600_000:.1f} 小时"
+    )
     console.print(f"档位：{spec.label} — ASR {spec.asr_model}")
     console.print(f"速度：{speed:.1f}× 实时（{src}）")
     console.print(
@@ -737,7 +765,9 @@ def quality(
             "[dim]对比方法：改提示词前先 --json 存一份，重跑同样几集后再跑一次，diff 这两个文件。[/dim]"
         )
     else:
-        console.print("[dim]这些笔记是旧版本生成的（没有 quality 指标）；用 --from-stage summarize 重跑即可补齐。[/dim]")
+        console.print(
+            "[dim]这些笔记是旧版本生成的（没有 quality 指标）；用 --from-stage summarize 重跑即可补齐。[/dim]"
+        )
 
 
 @app.command()
@@ -792,7 +822,9 @@ def eval_asr(
         ref = "".join(c["text"] for c in cues)
 
     punct = _re.compile(r"[\s，。！？、；：\"'“”‘’（）()\[\]【】《》…—·,.!?;:/\\|*#`~$^&+=<>-]+")
-    norm = lambda s: punct.sub("", s).lower()
+
+    def norm(s: str) -> str:
+        return punct.sub("", s).lower()
 
     def cer(a: str, b: str) -> float | None:
         a, b = norm(a), norm(b)
@@ -817,9 +849,12 @@ def eval_asr(
     for model in [m.strip() for m in models.split(",") if m.strip()]:
         for label, prompt in prompts:
             eng = FasterWhisperEngine(
-                model=model, device=cfg.asr.device if cfg.asr.device != "auto" else "cuda",
-                compute_type="int8", language=cfg.asr.language,
-                initial_prompt=prompt, vad_enabled=cfg.asr.vad.enabled,
+                model=model,
+                device=cfg.asr.device if cfg.asr.device != "auto" else "cuda",
+                compute_type="int8",
+                language=cfg.asr.language,
+                initial_prompt=prompt,
+                vad_enabled=cfg.asr.vad.enabled,
             )
             t0 = _time.time()
             chunks = eng.transcribe(wav, 0)
@@ -828,8 +863,10 @@ def eval_asr(
             score = cer(ref, text)
             hits = sum(1 for x in term_list if norm(x) in norm(text))
             table.add_row(
-                model, label or "无", f"{dt:.1f}s",
-                "—" if score is None else f"{score*100:.1f}%",
+                model,
+                label or "无",
+                f"{dt:.1f}s",
+                "—" if score is None else f"{score * 100:.1f}%",
                 f"{hits}/{len(term_list)}" if term_list else "—",
             )
             (out_dir / f"eval_{model}_{label or 'base'}.txt").write_text(text, encoding="utf-8")

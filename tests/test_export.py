@@ -6,11 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_render import _build
 from transnote.config import Config
 from transnote.domain.models import Course
 from transnote.render.markdown import export_course_index, render_note
-from transnote.summarize.schema import NoteSummary
-from tests.test_render import _build
 
 
 def _course() -> Course:

@@ -35,7 +35,7 @@ def _snap_boundary(segments: list[Segment], target_ms: int, tolerance_ms: int = 
 
     # 无标点 ASR 字幕：退而求其次，找目标附近最大的静音停顿。
     best: tuple[int, int] | None = None
-    for a, b in zip(segments, segments[1:]):
+    for a, b in zip(segments, segments[1:], strict=False):
         gap = b.start_ms - a.end_ms
         if gap <= 0:
             continue
@@ -115,9 +115,7 @@ def _from_chapters(segments: list[Segment], chapters: list[dict], duration_ms: i
     return sections
 
 
-def _from_windows(
-    segments: list[Segment], duration_ms: int, window_ms: int
-) -> list[Section]:
+def _from_windows(segments: list[Segment], duration_ms: int, window_ms: int) -> list[Section]:
     boundaries = [0]
     t = window_ms
     while t < duration_ms - window_ms // 3:

@@ -6,8 +6,8 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from ..config import Config
 from ..domain.models import Course, Episode, Section, Segment
@@ -43,9 +43,7 @@ def _tag_settings(summary: NoteSummary, cfg: Config) -> NoteSummary:
             "prompt_version": cfg.llm.prompt_version,
             "asr_model": cfg.quality_spec.asr_model,
             "glossary_chars": len(glossary),
-            "glossary_hash": (
-                hashlib.sha1(glossary.encode("utf-8")).hexdigest()[:12] if glossary else ""
-            ),
+            "glossary_hash": (hashlib.sha1(glossary.encode("utf-8")).hexdigest()[:12] if glossary else ""),
             "course_profile": cfg.course_profile,
             "factcheck": cfg.factcheck.enabled,
             "factcheck_prompt_version": 1,
@@ -81,6 +79,7 @@ def summarize(
         "language": "语言",
         "general": "通识",
     }.get(cfg.course_profile, "")
+
     def _say(msg: str) -> None:
         if log:
             log(msg)

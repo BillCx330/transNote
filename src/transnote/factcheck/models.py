@@ -13,7 +13,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-
 CLAIM_KINDS = {"fact", "number", "api", "file", "quote", "attribution", "other"}
 CLAIM_SCOPES = {"video", "general"}
 CLAIM_MODALITIES = {"asserted", "speculated", "author_note"}
@@ -159,8 +158,7 @@ class FactReport:
             # 引文无法验证”属于核查失败，必须露出来。
             if not check.blocking and check.status == "uncertain" and check.confidence == "low":
                 failure = any(
-                    key in check.detail
-                    for key in ("没有给出结论", "无法验证", "不可验证", "没有可验证")
+                    key in check.detail for key in ("没有给出结论", "无法验证", "不可验证", "没有可验证")
                 )
                 if not failure:
                     continue

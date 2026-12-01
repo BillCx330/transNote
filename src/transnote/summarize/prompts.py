@@ -6,17 +6,13 @@
 
 from __future__ import annotations
 
-
 SYSTEM = (
     "你是一位课程编辑，负责把课堂录像整理成可以独立阅读的笔记。\n"
     "判断标准只有一条：读者不看视频，能否靠这份笔记学会、并动手做出来。\n"
     "只输出要求的内容，不要解释你的过程。"
 )
 
-EMOJI_ON = (
-    "- 标题可以带一个与内容相关的 emoji，也可以不带；不强制每个标题都有，"
-    "正文句子里不要插 emoji。"
-)
+EMOJI_ON = "- 标题可以带一个与内容相关的 emoji，也可以不带；不强制每个标题都有，正文句子里不要插 emoji。"
 EMOJI_ON_CHECK = "不要检查 emoji 数量；缺 emoji 不是质量问题。"
 EMOJI_OFF = "- 不要使用 emoji（标题和正文都不要）。"
 EMOJI_OFF_CHECK = "不要因为缺少 emoji 扣分，也不要在修改稿里加 emoji。"
@@ -229,7 +225,6 @@ REVIEW_PROMPT = """你在审校一份课程笔记。请对照原始转写逐项�
 # 只提示，不为了它反复重写整篇。
 
 
-
 SECTION_PROMPT = """这是同一讲课程的第 {idx}/{total} 组知识点。只写下面列出的 `##` 小节，不要写本组之外的内容。
 
 课程：{course}
@@ -256,5 +251,3 @@ SECTION_PROMPT = """这是同一讲课程的第 {idx}/{total} 组知识点。只
 本组对应的原文：
 {lines}
 """
-
-

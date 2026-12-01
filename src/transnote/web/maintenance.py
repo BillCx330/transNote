@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..config import Config
@@ -107,7 +107,9 @@ def data_usage(cfg: Config) -> dict:
         "exports": path_size(cfg.data_dir / "exports"),
         "trash": path_size(trash_root(cfg)),
         "runs": path_size(cfg.data_dir / "runs"),
-        "database": path_size(db_path) + path_size(Path(str(db_path) + "-wal")) + path_size(Path(str(db_path) + "-shm")),
+        "database": path_size(db_path)
+        + path_size(Path(str(db_path) + "-wal"))
+        + path_size(Path(str(db_path) + "-shm")),
         "notes": path_size(cfg.render.export_dir) if cfg.render.export_dir else 0,
     }
     db = Database(db_path)
@@ -129,9 +131,7 @@ def scan_orphans(cfg: Config, db: Database) -> list[dict]:
     from ..render.markdown import course_folder_name
 
     courses = {c["id"]: c for c in db.list_courses()}
-    known_folders = {
-        course_folder_name(c["title"], c["id"]) for c in courses.values()
-    }
+    known_folders = {course_folder_name(c["title"], c["id"]) for c in courses.values()}
     known_exports = {f"{folder}.docx" for folder in known_folders}
     for course in courses.values():
         folder = course_folder_name(course["title"], course["id"])
@@ -143,7 +143,14 @@ def scan_orphans(cfg: Config, db: Database) -> list[dict]:
         for course_dir in sorted(p for p in root.iterdir() if p.is_dir()):
             course_id = course_dir.name
             if course_id not in courses:
-                out.append({"kind": "course", "course_id": course_id, "path": str(course_dir), "bytes": path_size(course_dir)})
+                out.append(
+                    {
+                        "kind": "course",
+                        "course_id": course_id,
+                        "path": str(course_dir),
+                        "bytes": path_size(course_dir),
+                    }
+                )
                 continue
             ep_root = course_dir / "episodes"
             if not ep_root.is_dir():
@@ -155,10 +162,15 @@ def scan_orphans(cfg: Config, db: Database) -> list[dict]:
                     continue
                 idx = int(name[1:])
                 if idx not in known:
-                    out.append({
-                        "kind": "episode", "course_id": course_id, "episode_idx": idx,
-                        "path": str(ep_dir), "bytes": path_size(ep_dir),
-                    })
+                    out.append(
+                        {
+                            "kind": "episode",
+                            "course_id": course_id,
+                            "episode_idx": idx,
+                            "path": str(ep_dir),
+                            "bytes": path_size(ep_dir),
+                        }
+                    )
     if cfg.render.export_dir and Path(cfg.render.export_dir).is_dir():
         notes_root = Path(cfg.render.export_dir)
         for note_dir in sorted(p for p in notes_root.iterdir() if p.is_dir()):
@@ -169,7 +181,9 @@ def scan_orphans(cfg: Config, db: Database) -> list[dict]:
             if not any(note_dir.glob("[0-9][0-9][0-9]*-*.md")):
                 continue
             if note_dir.name not in known_folders:
-                out.append({"kind": "notes", "course_id": "", "path": str(note_dir), "bytes": path_size(note_dir)})
+                out.append(
+                    {"kind": "notes", "course_id": "", "path": str(note_dir), "bytes": path_size(note_dir)}
+                )
     exports = cfg.data_dir / "exports"
     if exports.is_dir():
         for docx in sorted(p for p in exports.glob("*.docx")):
@@ -215,6 +229,7 @@ def trash_payload(row) -> dict:
         "expires_at": row["expires_at"],
         "restored_at": row["restored_at"],
         "bytes": path_size(Path(row["trash_dir"])) if row["trash_dir"] else 0,
-        "records": len(loads(row["records_json"], {}).get("episodes") or []) + (1 if loads(row["records_json"], {}).get("course") else 0),
+        "records": len(loads(row["records_json"], {}).get("episodes") or [])
+        + (1 if loads(row["records_json"], {}).get("course") else 0),
         "files": len(loads(row["files_json"], [])),
     }

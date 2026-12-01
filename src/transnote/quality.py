@@ -22,12 +22,12 @@ class QualityTier:
     key: str
     label: str
     tagline: str
-    asr_model: str            # 转写模型：tiny/base/small/medium/large-v3
-    fill_gaps: bool           # 字幕覆盖率 <90% 时，是否用 ASR 补 ≥90 秒的缺口
-    window_ms: int            # 无官方章节时的切分窗口；>2×窗口才真的切
-    review_rounds: int        # 审校最多几轮（0 = 只写不审）
-    review_threshold: int     # 自评达到多少分且无"编造"就提前停止
-    asr_speed_cpu: float      # 仅用于 estimate：相对实时的倍率
+    asr_model: str  # 转写模型：tiny/base/small/medium/large-v3
+    fill_gaps: bool  # 字幕覆盖率 <90% 时，是否用 ASR 补 ≥90 秒的缺口
+    window_ms: int  # 无官方章节时的切分窗口；>2×窗口才真的切
+    review_rounds: int  # 审校最多几轮（0 = 只写不审）
+    review_threshold: int  # 自评达到多少分且无"编造"就提前停止
+    asr_speed_cpu: float  # 仅用于 estimate：相对实时的倍率
     asr_speed_gpu: float
     builtin: bool = True
 
@@ -109,13 +109,25 @@ TIERS: dict[str, QualityTier] = {
 }
 
 ALIASES = {
-    "1": "draft", "草稿": "draft", "draft": "draft", "low": "draft",
-    "2": "fast", "速览": "fast", "fast": "fast",
-    "3": "balanced", "标准": "balanced", "balanced": "balanced",
-    "default": "balanced", "mid": "balanced",
-    "4": "thorough", "精读": "thorough", "thorough": "thorough",
-    "high": "thorough", "max": "thorough",
-    "custom": "custom", "自定义": "custom",
+    "1": "draft",
+    "草稿": "draft",
+    "draft": "draft",
+    "low": "draft",
+    "2": "fast",
+    "速览": "fast",
+    "fast": "fast",
+    "3": "balanced",
+    "标准": "balanced",
+    "balanced": "balanced",
+    "default": "balanced",
+    "mid": "balanced",
+    "4": "thorough",
+    "精读": "thorough",
+    "thorough": "thorough",
+    "high": "thorough",
+    "max": "thorough",
+    "custom": "custom",
+    "自定义": "custom",
 }
 
 CUSTOM_KEY = "custom"

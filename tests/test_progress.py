@@ -68,8 +68,8 @@ def test_tick_only_accepts_forward_values():
     p.start()
     p.enter("transcribe")
     p.tick(0.4)
-    p.tick(0.2)          # 迟到的旧回调
-    p.tick(5.0)          # 越界值
+    p.tick(0.2)  # 迟到的旧回调
+    p.tick(5.0)  # 越界值
     assert p.snapshot()["stage_percent"] == 100.0
 
 
@@ -95,7 +95,7 @@ def test_subtitle_mode_makes_room_without_jumping_back():
     clock.advance(2)
     p.finish("acquire", elapsed_s=2)
     before = p.percent()
-    p.on_acquire("subtitle")     # 有字幕：转写几乎不花时间
+    p.on_acquire("subtitle")  # 有字幕：转写几乎不花时间
     after = p.percent()
     assert after >= before
     assert p.snapshot()["remaining_s"] < stage_priors(1_800_000)["transcribe"]
@@ -135,8 +135,16 @@ def test_snapshot_shape_is_stable():
     p.enter("summarize")
     snap = p.snapshot()
     for key in (
-        "stage", "stage_index", "stage_total", "stage_percent", "stage_elapsed_s",
-        "episode_percent", "elapsed_s", "remaining_s", "stages_done", "stage_elapsed",
+        "stage",
+        "stage_index",
+        "stage_total",
+        "stage_percent",
+        "stage_elapsed_s",
+        "episode_percent",
+        "elapsed_s",
+        "remaining_s",
+        "stages_done",
+        "stage_elapsed",
     ):
         assert key in snap
     assert snap["stage"] == "summarize"
@@ -168,7 +176,7 @@ def test_milestone_does_not_stop_the_clock():
     阶段内比例必须是 max(里程碑, 时间缓动)，不能"有里程碑就只认里程碑"。
     """
     clock = Clock()
-    p = _progress(clock, duration_ms=60_000)      # summarize 先验约 46s
+    p = _progress(clock, duration_ms=60_000)  # summarize 先验约 46s
     p.start()
     p.enter("summarize")
     p.tick(0.45)
@@ -182,4 +190,4 @@ def test_milestone_does_not_stop_the_clock():
     assert at_tick == 45.0
     assert later > at_tick
     assert much_later > later
-    assert much_later < 100.0        # 没结束就不能到 100
+    assert much_later < 100.0  # 没结束就不能到 100

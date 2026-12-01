@@ -57,6 +57,7 @@ def test_spa_shell_and_retired_legacy_route(tmp_path, monkeypatch):
 
 def test_note_audit_returns_issue_details_and_evidence(tmp_path, monkeypatch):
     import json
+
     import transnote.web.app as web_app
 
     cfg = _cfg(tmp_path)
@@ -64,7 +65,7 @@ def test_note_audit_returns_issue_details_and_evidence(tmp_path, monkeypatch):
     ep_dir = cfg.data_dir / "courses" / "BVaudit" / "episodes" / "p001"
     ep_dir.mkdir(parents=True)
     (ep_dir / "note.md").write_text(
-        '---\nfabrication_issues: 1\n---\n\n## 内容\n\n正文。\n',
+        "---\nfabrication_issues: 1\n---\n\n## 内容\n\n正文。\n",
         encoding="utf-8",
     )
     (ep_dir / "summary.json").write_text(
@@ -131,8 +132,7 @@ def test_processing_settings_save_and_reset(tmp_path, monkeypatch):
 
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(
-        f'app: {{data_dir: "{tmp_path.as_posix()}"}}\n'
-        "frames: {max_per_episode: 20}\n",
+        f'app: {{data_dir: "{tmp_path.as_posix()}"}}\nframes: {{max_per_episode: 20}}\n',
         encoding="utf-8",
     )
     monkeypatch.setattr(web_app, "config_path", lambda: cfg_path)
@@ -281,9 +281,7 @@ def test_export_docx_builds_a_file(tmp_path, monkeypatch):
     with TestClient(web_app.app) as client:
         r = client.get("/api/export/docx", params={"course_id": "BVx"})
         assert r.status_code == 200, r.text
-        assert r.headers["content-type"].startswith(
-            "application/vnd.openxmlformats-officedocument"
-        )
+        assert r.headers["content-type"].startswith("application/vnd.openxmlformats-officedocument")
         assert (tmp_path / "exports" / f"{folder}.docx").is_file()
 
 

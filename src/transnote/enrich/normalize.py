@@ -156,7 +156,7 @@ def _cps_flag(seg: Segment) -> float | None:
     if not visible:
         return None
     cps = visible / (dur / 1000)
-    if cjk * 2 >= visible:      # 以中文为主
+    if cjk * 2 >= visible:  # 以中文为主
         low, high = 1.5, 12.0
     else:
         low, high = 1.5, 30.0
@@ -176,11 +176,15 @@ def normalize(
     texts = _maybe_t2s([s.text for s in segments], t2s)
     prepared = [
         Segment(
-            id=s.id, start_ms=s.start_ms, end_ms=s.end_ms,
-            text=text, source=s.source, confidence=s.confidence,
+            id=s.id,
+            start_ms=s.start_ms,
+            end_ms=s.end_ms,
+            text=text,
+            source=s.source,
+            confidence=s.confidence,
             flags=list(s.flags),
         )
-        for s, text in zip(segments, texts)
+        for s, text in zip(segments, texts, strict=False)
     ]
     segs = _dedupe(prepared)
     segs = _merge_fragments(segs)

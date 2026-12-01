@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from transnote.summarize.quality import analyze
-from transnote.summarize.quality import _heading_text, _paragraphs
+from transnote.summarize.quality import _heading_text, _paragraphs, analyze
 
 
 def test_python_syntax_and_missing_f_prefix_are_reported() -> None:

@@ -11,8 +11,7 @@ import json
 from .models import Claim, ClaimCheck, FactReport
 
 REPAIR_SYSTEM = (
-    "你是课程笔记的定向修复器。只修复被标记的事实/归属问题，不改变文风、"
-    "不删作者补充，不重写整篇。"
+    "你是课程笔记的定向修复器。只修复被标记的事实/归属问题，不改变文风、不删作者补充，不重写整篇。"
 )
 
 REPAIR_PROMPT = """下面是一段课程笔记和待修复的事实问题。
@@ -86,7 +85,7 @@ def _apply_patch_list(
             continue
         if allowed_quotes is not None and not allowed:
             continue
-        out = out[:idx] + replace + out[idx + len(find):]
+        out = out[:idx] + replace + out[idx + len(find) :]
         applied.add(claim_id)
     return out, applied
 
@@ -107,7 +106,7 @@ def apply_replacements(note: str, report: FactReport, claims: list[Claim]) -> tu
         idx = _find_outside_fence(out, claim.quote)
         if idx < 0 or not _safe_to_replace(out, claim.quote, replacement):
             continue
-        out = out[:idx] + replacement + out[idx + len(claim.quote):]
+        out = out[:idx] + replacement + out[idx + len(claim.quote) :]
         applied.add(check.claim_id)
     return out, applied
 
@@ -157,13 +156,12 @@ def propose_repairs(
                         {"kind": h.span.kind, "text": h.span.text[:500]}
                         for h in index.search(claim.quote, limit=3)
                     ]
-                    if index is not None else []
+                    if index is not None
+                    else []
                 ),
             }
         )
-        contexts.append(
-            f"[{check.claim_id}]\n{_local_context(note, claim.quote)}"
-        )
+        contexts.append(f"[{check.claim_id}]\n{_local_context(note, claim.quote)}")
     if not issues:
         return note, set()
     data = client.chat_json(
@@ -173,11 +171,7 @@ def propose_repairs(
             issues=json.dumps(issues, ensure_ascii=False),
         ),
         max_tokens=8000,
-        **(
-            {"reasoning_effort": "low"}
-            if getattr(client, "reasoning_effort", None)
-            else {}
-        ),
+        **({"reasoning_effort": "low"} if getattr(client, "reasoning_effort", None) else {}),
     )
     patches = data.get("patches") if isinstance(data, dict) else data
     if not isinstance(patches, list):
@@ -188,4 +182,3 @@ def propose_repairs(
         if item.get("claim_id") in claim_by_id
     }
     return _apply_patch_list(note, patches, allowed)
-

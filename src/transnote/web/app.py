@@ -10,8 +10,10 @@
 
 from __future__ import annotations
 
+import base64
 import ipaddress
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -27,9 +29,6 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
-import base64
-import mimetypes
-
 import httpx
 import yaml
 from fastapi import FastAPI, HTTPException, Request
@@ -38,23 +37,22 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from ..config import Config, config_path, WEB_SETTINGS_FILE
+from ..config import WEB_SETTINGS_FILE, Config, config_path
 from ..errors import TransNoteError
 from ..pipeline.progress import stage_priors
-from ..pipeline.runner import STAGES, run_course, status as course_status
-from ..quality import delete_custom_tier, list_tiers, resolve_profile, save_custom_tier
+from ..pipeline.runner import STAGES, run_course
+from ..pipeline.runner import status as course_status
+from ..quality import delete_custom_tier, list_tiers, save_custom_tier
 from ..summarize.author import STRICT_REVIEW_TYPES
 from ..util.pages import EpisodeSpecError, parse_episode_spec
 from .maintenance import (
     data_usage,
     move_to_trash,
     new_trash_dir,
-    path_size,
     purge_trash_entry,
     restore_files,
     scan_orphans,
     trash_payload,
-    trash_root,
 )
 from .runtime import RunState, TaskBusy, TaskRuntime
 
@@ -198,11 +196,10 @@ async def _check_host(request, call_next):
     """
     host = request.headers.get("host", "")
     is_test_client = bool(request.client and request.client.host == "testclient")
-    if not _host_allowed(host, _cfg) and not (
-        is_test_client and _host_name(host) == "testserver"
-    ):
+    if not _host_allowed(host, _cfg) and not (is_test_client and _host_name(host) == "testserver"):
         return JSONResponse({"detail": "Host 不被允许"}, status_code=403)
     return await call_next(request)
+
 
 _state = RunState()
 _lock = _state.lock
@@ -293,7 +290,7 @@ def parse_cookie_input(text: str) -> dict[str, str]:
             line = raw.strip()
             if line.startswith("#HttpOnly_"):
                 # 这是格式的一部分，不是注释；B 站的 SESSDATA 常带 HttpOnly。
-                line = line[len("#HttpOnly_"):]
+                line = line[len("#HttpOnly_") :]
             elif not line or line.startswith("#"):
                 continue
             parts = line.split("\t")
@@ -332,9 +329,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
     """同一目录内用唯一临时文件原子替换，双击保存不会写同一个 .tmp。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     with _write_lock:
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
-        )
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
         tmp = Path(tmp_name)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -391,7 +386,11 @@ def cookie_status(cfg: Config) -> dict:
         }
     cookies = parse_netscape_cookies(path)
     mtime = path.stat().st_mtime
-    cached = _COOKIE_VERIFY_CACHE.get("result") if abs(_COOKIE_VERIFY_CACHE.get("mtime", 0) - mtime) < 0.01 else None
+    cached = (
+        _COOKIE_VERIFY_CACHE.get("result")
+        if abs(_COOKIE_VERIFY_CACHE.get("mtime", 0) - mtime) < 0.01
+        else None
+    )
     return {
         "configured": bool(cookies),
         "path": str(path),
@@ -480,11 +479,7 @@ def _asr_speed(cfg: Config, model: str | None = None) -> float:
             ).fetchall()
         finally:
             db.close()
-        by_device = {
-            str(r["key"]).rsplit(":", 1)[-1]: float(r["value"])
-            for r in rows
-            if r["value"]
-        }
+        by_device = {str(r["key"]).rsplit(":", 1)[-1]: float(r["value"]) for r in rows if r["value"]}
         if not by_device:
             return 8.0
         device = cfg.asr.device
@@ -534,36 +529,36 @@ class GrabReq(BaseModel):
     quality: str | None = None
     all_pages: bool = False
     p: str | None = None
-    limit: int | None = None          # 只处理前 N 集
-    from_stage: str | None = None     # 从某阶段起重跑（上游仍走缓存）
+    limit: int | None = None  # 只处理前 N 集
+    from_stage: str | None = None  # 从某阶段起重跑（上游仍走缓存）
     subtitle_file: str | None = None  # 已上传字幕的服务端路径
     model: str | None = None
-    llm_preset: str | None = None     # opencode / deepseek；None = 配置里的 active
-    course_profile: str = "auto"      # auto/programming/math/language/general/none
+    llm_preset: str | None = None  # opencode / deepseek；None = 配置里的 active
+    course_profile: str = "auto"  # auto/programming/math/language/general/none
     jobs: int = 1
     timeout_s: float = 0
-    force: bool = False               # 忽略缓存，全部阶段重跑
+    force: bool = False  # 忽略缓存，全部阶段重跑
     # 高级选项：None = 沿用 config.yaml，非 None = 本次任务覆盖
-    no_llm: bool | None = None          # 不用大模型（抽取式摘要）
-    review_rounds: int | None = None    # 审校轮数 0–4（覆盖档位默认值）
-    asr_device: str | None = None       # auto / cpu / cuda
-    subtitle_lang: str | None = None    # zh / en / ja
-    keep_audio: bool | None = None      # 保留 wav
-    frames: bool | None = None          # 按需截图 + 视觉转文字
-    factcheck: bool | None = None       # claim 级事实核查
-    frames_max: int | None = None       # 单集最多取几帧
-    frames_steps: int | None = None     # 取帧循环最多几轮
+    no_llm: bool | None = None  # 不用大模型（抽取式摘要）
+    review_rounds: int | None = None  # 审校轮数 0–4（覆盖档位默认值）
+    asr_device: str | None = None  # auto / cpu / cuda
+    subtitle_lang: str | None = None  # zh / en / ja
+    keep_audio: bool | None = None  # 保留 wav
+    frames: bool | None = None  # 按需截图 + 视觉转文字
+    factcheck: bool | None = None  # claim 级事实核查
+    frames_max: int | None = None  # 单集最多取几帧
+    frames_steps: int | None = None  # 取帧循环最多几轮
     vision_concurrency: int | None = None  # 视觉转文字并发数 1–4
     frame_appendix: bool | None = None  # 文末是否附「画面摘录」
-    inline_frames: bool | None = None   # 是否允许正文内联截图
-    emoji: bool | None = None           # 标题前是否带 emoji
+    inline_frames: bool | None = None  # 是否允许正文内联截图
+    emoji: bool | None = None  # 标题前是否带 emoji
     reasoning_effort: str | None = None  # 思考强度 low/medium/high
-    asr_model: str | None = None        # 转写模型（覆盖档位默认）
-    glossary: str | None = None         # 手动术语表：进 asr.initial_prompt
-    glossary_mode: str | None = None    # off/title/subtitle/title+subtitle
-    timestamps: bool | None = None      # 笔记正文标时间
-    raw_subtitle: bool | None = None    # 末尾附原始转写
-    t2s: bool | None = None             # 繁转简
+    asr_model: str | None = None  # 转写模型（覆盖档位默认）
+    glossary: str | None = None  # 手动术语表：进 asr.initial_prompt
+    glossary_mode: str | None = None  # off/title/subtitle/title+subtitle
+    timestamps: bool | None = None  # 笔记正文标时间
+    raw_subtitle: bool | None = None  # 末尾附原始转写
+    t2s: bool | None = None  # 繁转简
 
 
 # 字幕语言预设：与 config.yaml 的 source.prefer_lang 优先级保持一致
@@ -739,7 +734,7 @@ def meta() -> dict:
         "defaults": {
             "quality": cfg.quality.profile,
             "llm_preset": cfg.llm.active_preset or "",
-        "glossary": cfg.asr.initial_prompt or "",
+            "glossary": cfg.asr.initial_prompt or "",
             "course_profile": "auto",
             "no_llm": not cfg.llm.enabled,
             "review_rounds": spec.review_rounds,
@@ -756,7 +751,6 @@ def meta() -> dict:
             "emoji": cfg.render.emoji_headings,
             "reasoning_effort": cfg.llm.reasoning_effort or "",
             "asr_model": "",
-            "glossary": cfg.asr.initial_prompt or "",
             "glossary_mode": cfg.asr.glossary_mode,
             "timestamps": cfg.render.timestamps,
             "raw_subtitle": cfg.render.include_raw_subtitle,
@@ -917,9 +911,7 @@ def get_settings() -> dict:
     return {
         "cookie": cookie_status(cfg),
         "llm": llm_status(cfg, cfg.llm.active_preset),
-        "llm_presets": [
-            llm_status(cfg, name) for name in cfg.llm.presets
-        ],
+        "llm_presets": [llm_status(cfg, name) for name in cfg.llm.presets],
         "processing": _processing_payload(cfg),
         "paths": {
             "data_dir": str(cfg.data_dir),
@@ -1153,11 +1145,13 @@ def _course_cards(cfg: Config) -> list[dict]:
         notes = len(list(ep_dir.glob("p*/note.md"))) if ep_dir.is_dir() else 0
         cover = (c["cover_url"] if c else "") or ""
         if cover.startswith("http://"):
-            cover = "https://" + cover[len("http://"):]
+            cover = "https://" + cover[len("http://") :]
         failed = len(row.get("failed") or [])
         total = int(row.get("total") or 0)
         done = int(row.get("done") or 0)
-        state = "failed" if failed else ("done" if total and done >= total else ("active" if done else "pending"))
+        state = (
+            "failed" if failed else ("done" if total and done >= total else ("active" if done else "pending"))
+        )
         out.append(
             {
                 **row,
@@ -1247,9 +1241,7 @@ def list_courses(
     page: int = 1,
     limit: int = 20,
 ) -> dict:
-    return _filter_courses(
-        _course_cards(_cfg()), q=q, status=status, sort=sort, page=page, limit=limit
-    )
+    return _filter_courses(_course_cards(_cfg()), q=q, status=status, sort=sort, page=page, limit=limit)
 
 
 def _run_payload(row) -> dict:
@@ -1330,7 +1322,7 @@ def _note_search_text(path_str: str, _mtime_ns: int, _ctime_ns: int, _size: int)
     if body.startswith("---"):
         front = re.match(r"^---\r?\n.*?\r?\n---\r?\n?", body, re.S)
         if front:
-            body = body[front.end():]
+            body = body[front.end() :]
     return body, body.casefold()
 
 
@@ -1368,11 +1360,17 @@ def search(q: str = "", limit: int = 20) -> dict:
         for c in courses.values():
             title = str(c.get("title") or "")
             if term in title.casefold():
-                items.append({
-                    "type": "course", "course_id": c["id"], "title": title,
-                    "subtitle": str(c.get("up_name") or ""), "snippet": "",
-                    "href": f"/courses/{c['id']}", "score": 3,
-                })
+                items.append(
+                    {
+                        "type": "course",
+                        "course_id": c["id"],
+                        "title": title,
+                        "subtitle": str(c.get("up_name") or ""),
+                        "snippet": "",
+                        "href": f"/courses/{c['id']}",
+                        "score": 3,
+                    }
+                )
         for cid, c in courses.items():
             for ep in db.list_episodes(cid):
                 title = str(ep["title"] or "")
@@ -1392,18 +1390,25 @@ def search(q: str = "", limit: int = 20) -> dict:
                             found = True
                             start = _folded_to_original_index(body, max(0, pos - 40))
                             end = _folded_to_original_index(body, pos + len(term))
-                            snippet = " ".join(body[start:end + 120].split())
+                            snippet = " ".join(body[start : end + 120].split())
                     except OSError:
                         pass
                 if found:
-                    items.append({
-                        "type": "episode", "course_id": cid, "idx": int(ep["idx"]),
-                        "title": title, "subtitle": str(c.get("title") or ""),
-                        "snippet": snippet,
-                        "has_note": has_note,
-                        "href": f"/courses/{cid}/episodes/{ep['idx']}?q={quote(text, safe='')}" if has_note else f"/courses/{cid}?tab=episodes",
-                        "score": (4 if title_hit else 1) if has_note else 0,
-                    })
+                    items.append(
+                        {
+                            "type": "episode",
+                            "course_id": cid,
+                            "idx": int(ep["idx"]),
+                            "title": title,
+                            "subtitle": str(c.get("title") or ""),
+                            "snippet": snippet,
+                            "has_note": has_note,
+                            "href": f"/courses/{cid}/episodes/{ep['idx']}?q={quote(text, safe='')}"
+                            if has_note
+                            else f"/courses/{cid}?tab=episodes",
+                            "score": (4 if title_hit else 1) if has_note else 0,
+                        }
+                    )
     finally:
         db.close()
     items.sort(key=lambda x: (-float(x["score"]), x["title"].casefold()))
@@ -1534,7 +1539,8 @@ def delete_course(course_id: str, req: DeleteCourseReq) -> dict:
             folder = course_folder_name(course["title"], course_id)
             if req.notes:
                 same = [
-                    c for c in db.list_courses()
+                    c
+                    for c in db.list_courses()
                     if c["id"] != course_id and course_folder_name(c["title"], c["id"]) == folder
                 ]
                 if same:
@@ -1554,17 +1560,26 @@ def delete_course(course_id: str, req: DeleteCourseReq) -> dict:
                         if docx.is_file() and docx.name.startswith(f"{folder}-p"):
                             paths.append((docx, f"exports/{docx.name}"))
             trash_id = _make_trash_entry(
-                cfg, db,
-                kind="course", course_id=course_id, episode_idx=None,
-                title=course["title"], records=records, paths=paths,
+                cfg,
+                db,
+                kind="course",
+                course_id=course_id,
+                episode_idx=None,
+                title=course["title"],
+                records=records,
+                paths=paths,
             )
             if req.records:
                 db.delete_course(course_id)
         finally:
             db.close()
     return {
-        "ok": True, "course_id": course_id, "records": req.records,
-        "data": req.data, "notes": req.notes, "trash_id": trash_id,
+        "ok": True,
+        "course_id": course_id,
+        "records": req.records,
+        "data": req.data,
+        "notes": req.notes,
+        "trash_id": trash_id,
     }
 
 
@@ -1590,10 +1605,12 @@ def delete_episode(course_id: str, idx: int, req: DeleteEpisodeReq) -> dict:
             records = db.export_episode_records(course_id, idx) if req.records else {}
             paths: list[tuple[Path, str]] = []
             if req.data:
-                paths.append((
-                    cfg.data_dir / "courses" / course_id / "episodes" / f"p{idx:03d}",
-                    f"data/courses/{course_id}/episodes/p{idx:03d}",
-                ))
+                paths.append(
+                    (
+                        cfg.data_dir / "courses" / course_id / "episodes" / f"p{idx:03d}",
+                        f"data/courses/{course_id}/episodes/p{idx:03d}",
+                    )
+                )
             if req.notes and cfg.render.export_dir:
                 folder = course_folder_name(course["title"], course_id)
                 base = Path(cfg.render.export_dir) / folder
@@ -1601,41 +1618,50 @@ def delete_episode(course_id: str, idx: int, req: DeleteEpisodeReq) -> dict:
                 note_name = note_basename(fake)
                 paths.append((base / note_name, f"notes/{folder}/{note_name}"))
                 paths.append((base / "assets" / ep["id"], f"notes/{folder}/assets/{ep['id']}"))
-                paths.append((
-                    cfg.data_dir / "exports" / f"{folder}-p{int(idx):03d}.docx",
-                    f"exports/{folder}-p{int(idx):03d}.docx",
-                ))
+                paths.append(
+                    (
+                        cfg.data_dir / "exports" / f"{folder}-p{int(idx):03d}.docx",
+                        f"exports/{folder}-p{int(idx):03d}.docx",
+                    )
+                )
                 # 整课 docx 是全部单集派生出来的缓存，不属于被删的某一集；
                 # 直接失效即可，不能放进回收站（恢复时会和重新导出的整课冲突）。
                 try:
-                    (cfg.data_dir / "exports" / f"{folder}.docx").unlink(
-                        missing_ok=True
-                    )
+                    (cfg.data_dir / "exports" / f"{folder}.docx").unlink(missing_ok=True)
                 except OSError:
                     pass
             # 阅读页读的是 data/.../note.md，不是 notes/ 导出副本；
             # 只删 notes 时也要把这份删掉，否则刷新后笔记又出现。
             if req.notes and not req.data:
-                note_md = (
-                    cfg.data_dir / "courses" / course_id / "episodes"
-                    / f"p{idx:03d}" / "note.md"
+                note_md = cfg.data_dir / "courses" / course_id / "episodes" / f"p{idx:03d}" / "note.md"
+                paths.append(
+                    (
+                        note_md,
+                        f"data/courses/{course_id}/episodes/p{idx:03d}/note.md",
+                    )
                 )
-                paths.append((
-                    note_md,
-                    f"data/courses/{course_id}/episodes/p{idx:03d}/note.md",
-                ))
             trash_id = _make_trash_entry(
-                cfg, db,
-                kind="episode", course_id=course_id, episode_idx=idx,
-                title=ep["title"], records=records, paths=paths,
+                cfg,
+                db,
+                kind="episode",
+                course_id=course_id,
+                episode_idx=idx,
+                title=ep["title"],
+                records=records,
+                paths=paths,
             )
             if req.records:
                 db.delete_episode(ep["id"])
         finally:
             db.close()
     return {
-        "ok": True, "course_id": course_id, "idx": idx, "records": req.records,
-        "data": req.data, "notes": req.notes, "trash_id": trash_id,
+        "ok": True,
+        "course_id": course_id,
+        "idx": idx,
+        "records": req.records,
+        "data": req.data,
+        "notes": req.notes,
+        "trash_id": trash_id,
     }
 
 
@@ -1754,7 +1780,13 @@ def cleanup_data(req: CleanupReq) -> dict:
     from ..store.db import Database
 
     cfg = _cfg()
-    result = {"uploads_removed": 0, "uploads_bytes": 0, "trash_purged": 0, "orphans_moved": 0, "orphans_bytes": 0}
+    result = {
+        "uploads_removed": 0,
+        "uploads_bytes": 0,
+        "trash_purged": 0,
+        "orphans_moved": 0,
+        "orphans_bytes": 0,
+    }
     now = datetime.now(UTC)
     with _maintenance_guard("清理数据"):
         db = Database(cfg.data_dir / "transnote.db")
@@ -1808,8 +1840,11 @@ def cleanup_data(req: CleanupReq) -> dict:
                             result["orphans_bytes"] += int(item["bytes"])
                     if files:
                         db.add_trash(
-                            kind="orphans", title="孤儿产物清理",
-                            trash_dir=str(trash_dir), records={}, files=files,
+                            kind="orphans",
+                            title="孤儿产物清理",
+                            trash_dir=str(trash_dir),
+                            records={},
+                            files=files,
                         )
         finally:
             db.close()
@@ -1910,15 +1945,22 @@ def cancel() -> dict:
 
 class RetryReq(BaseModel):
     course_id: str
-    idxs: list[int] | None = None   # 指定要重跑的单集；None = 全部失败项
-    config: dict | None = None      # 上次任务的选项；不传则用当前配置
+    idxs: list[int] | None = None  # 指定要重跑的单集；None = 全部失败项
+    config: dict | None = None  # 上次任务的选项；不传则用当前配置
     course_profile: str | None = None
     glossary_mode: str | None = None
 
 
 @app.post("/api/retry")
 def retry(req: RetryReq) -> dict:
-    if req.course_profile and req.course_profile not in {"auto", "programming", "math", "language", "general", "none"}:
+    if req.course_profile and req.course_profile not in {
+        "auto",
+        "programming",
+        "math",
+        "language",
+        "general",
+        "none",
+    }:
         raise HTTPException(400, "course_profile 只能是 auto/programming/math/language/general/none")
     if req.glossary_mode and req.glossary_mode not in {"off", "title", "subtitle", "title+subtitle"}:
         raise HTTPException(400, "glossary_mode 只能是 off/title/subtitle/title+subtitle")
@@ -1965,9 +2007,14 @@ def retry(req: RetryReq) -> dict:
     def job():
         _log(f"重试 {len(idxs)} 个分集：{idxs}")
         report = run_course(
-            cfg, url, only=idxs, course_profile=course_profile,
+            cfg,
+            url,
+            only=idxs,
+            course_profile=course_profile,
             should_stop=_cancel.is_set,
-            on_event=_event, log=_log, progress=_progress,
+            on_event=_event,
+            log=_log,
+            progress=_progress,
         )
         return report
 
@@ -2102,6 +2149,7 @@ _NOTE_IMAGE = re.compile(r"!\[([^\]]*)\]\((frames/[^)\s]+)\)")
 
 def _inline_note_frames(text: str, episode_dir: Path) -> str:
     """下载 .md 时把 frames/*.jpg 内联成 data URI，单文件也能显示截图。"""
+
     def repl(match: re.Match) -> str:
         src = episode_dir / "frames" / Path(match.group(2)).name
         if not src.is_file():
@@ -2280,9 +2328,7 @@ def note(course_id: str, idx: int, download: bool = False) -> str:
 
 
 @app.get("/api/export/docx")
-def export_docx(
-    course_id: str, request: Request, idx: int | None = None
-) -> FileResponse:
+def export_docx(course_id: str, request: Request, idx: int | None = None) -> FileResponse:
     """导出 docx：不带 idx 导出整课，带 idx 只导出该集。"""
     from ..render.markdown import course_folder_name
 
@@ -2331,8 +2377,7 @@ def export_docx(
     else:
         out_name = f"{folder}.docx"
     items = [
-        (f.stem.split("-", 1)[-1], f.read_text(encoding="utf-8", errors="replace"), f.parent)
-        for f in files
+        (f.stem.split("-", 1)[-1], f.read_text(encoding="utf-8", errors="replace"), f.parent) for f in files
     ]
     out = cfg.data_dir / "exports" / out_name
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -2347,14 +2392,13 @@ def export_docx(
             from ..export.docx import merge_to_docx
 
             merge_to_docx(
-                items, tmp,
+                items,
+                tmp,
                 course_title="" if single else row["title"],
             )
             # 每次下载用独立文件，避免 Windows 上 A 还在流式读取时，
             # B 的 os.replace 覆盖同一个 out 触发 PermissionError。
-            rfd, resp_name = tempfile.mkstemp(
-                prefix="transnote-docx-download-", suffix=".docx"
-            )
+            rfd, resp_name = tempfile.mkstemp(prefix="transnote-docx-download-", suffix=".docx")
             os.close(rfd)
             resp_path = Path(resp_name)
             shutil.copyfile(tmp, resp_path)
@@ -2393,10 +2437,7 @@ def frame(course_id: str, idx: int, name: str) -> FileResponse:
     cfg = _cfg()
     if Path(name).name != name:
         raise HTTPException(400, "非法文件名")
-    p = (
-        cfg.data_dir / "courses" / course_id / "episodes"
-        / f"p{idx:03d}" / "frames" / name
-    )
+    p = cfg.data_dir / "courses" / course_id / "episodes" / f"p{idx:03d}" / "frames" / name
     if not p.is_file():
         raise HTTPException(404, "截图不存在")
     return FileResponse(p, media_type="image/jpeg")

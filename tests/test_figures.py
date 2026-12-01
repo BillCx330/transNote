@@ -44,9 +44,7 @@ def test_inlines_one_frame_per_planned_section() -> None:
         {"at_ms": 15_000, "image": "ep/frames/f2.jpg", "text": "例一图"},
         {"at_ms": 25_000, "image": "ep/frames/f3.jpg", "text": "例二图"},
     ]
-    md, count = inline_frame_images(
-        MD, frames, _plan(), _segs(), max_chars=100_000
-    )
+    md, count = inline_frame_images(MD, frames, _plan(), _segs(), max_chars=100_000)
     assert count == 3
     assert md.index("## 1. 定义") < md.index("f1.jpg") < md.index("## 2. 例一")
     assert md.index("## 2. 例一") < md.index("f2.jpg") < md.index("## 3. 例二")
@@ -54,10 +52,7 @@ def test_inlines_one_frame_per_planned_section() -> None:
 
 
 def test_heading_inside_code_fence_is_not_an_insertion_point() -> None:
-    md = (
-        "## 1. 定义\n\n这是定义段。\n\n"
-        "```bash\n## 3. 例二\n```\n"
-    )
+    md = "## 1. 定义\n\n这是定义段。\n\n```bash\n## 3. 例二\n```\n"
     frames = [{"at_ms": 25_000, "image": "ep/frames/f3.jpg", "text": "例二图"}]
     out, count = inline_frame_images(md, frames, _plan(), _segs(), max_chars=100_000)
     assert count == 0
@@ -65,9 +60,7 @@ def test_heading_inside_code_fence_is_not_an_insertion_point() -> None:
 
 
 def test_existing_inline_image_is_not_duplicated() -> None:
-    md = MD.replace(
-        "这是例一段。", "这是例一段。\n\n![画面 00:15](frames/f2.jpg)"
-    )
+    md = MD.replace("这是例一段。", "这是例一段。\n\n![画面 00:15](frames/f2.jpg)")
     frames = [{"at_ms": 15_000, "image": "ep/frames/f2.jpg", "text": "例一图"}]
     out, count = inline_frame_images(md, frames, _plan(), _segs(), max_chars=100_000)
     assert count == 0
@@ -77,8 +70,11 @@ def test_existing_inline_image_is_not_duplicated() -> None:
 def _long_segments() -> list[Segment]:
     return [
         Segment(
-            id=f"L{i}", start_ms=i * 10_000, end_ms=(i + 1) * 10_000,
-            text="长课内容" * 170, source="test",
+            id=f"L{i}",
+            start_ms=i * 10_000,
+            end_ms=(i + 1) * 10_000,
+            text="长课内容" * 170,
+            source="test",
         )
         for i in range(400)
     ]
@@ -90,9 +86,7 @@ def test_long_video_uses_sampled_plan_and_assigns_gap_by_section_range() -> None
     segs = _long_segments()
     sample, sampled = _plan_input(segs, 1_000)
     assert sampled and len(sample) < len(segs)
-    plan = NotePlan(
-        sections=[PlanSection(title="长课", from_line=1, to_line=len(sample))]
-    )
+    plan = NotePlan(sections=[PlanSection(title="长课", from_line=1, to_line=len(sample))])
     md = "## 长课\n\n正文。\n"
 
     frame_in_sample = {
@@ -106,8 +100,7 @@ def test_long_video_uses_sampled_plan_and_assigns_gap_by_section_range() -> None
 
     ordered = sorted(sample, key=lambda s: s.start_ms)
     gap_len, gap_start, gap_end = max(
-        (b.start_ms - a.end_ms, a.end_ms, b.start_ms)
-        for a, b in zip(ordered, ordered[1:])
+        (b.start_ms - a.end_ms, a.end_ms, b.start_ms) for a, b in zip(ordered, ordered[1:], strict=False)
     )
     assert gap_len > 60_000
     frame_in_gap = {

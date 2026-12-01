@@ -62,7 +62,7 @@ class RunState:
     job: str = ""
     course_title: str = ""
     course_id: str = ""
-    episode: dict[str, Any] | None = None   # {idx,title,index,total,duration_ms}
+    episode: dict[str, Any] | None = None  # {idx,title,index,total,duration_ms}
     stages: dict[str, str] = field(default_factory=dict)  # stage -> pending|running|done
     stage_times: dict[str, float] = field(default_factory=dict)
     tracker: EpisodeProgress | None = None
@@ -74,11 +74,11 @@ class RunState:
     run_succeeded: int = 0
     run_failed: int = 0
     ep_times: list[float] = field(default_factory=list)  # 已完成单集的墙钟耗时
-    run_cfg: Config | None = None        # 本次任务生效的配置（含高级选项覆盖）
+    run_cfg: Config | None = None  # 本次任务生效的配置（含高级选项覆盖）
     profile_asr_model: str | None = None  # 课程类型预设实际升级到的 ASR 模型
     run_id: int | None = None
     run_log_path: Path | None = None
-    maintenance: str | None = None       # 维护操作令牌；与启动任务互斥
+    maintenance: str | None = None  # 维护操作令牌；与启动任务互斥
     logs: deque[str] = field(default_factory=lambda: deque(maxlen=300))
     log_seq: int = 0
 
@@ -475,8 +475,8 @@ class TaskRuntime:
             if s.running and total:
                 remaining = float(snap.get("remaining_s") or 0.0)
                 # 首集还没跑完时用"当前集预计总时长"当平均值，跑完第一集后改用实测
-                avg = (sum(times) / len(times)) if times else (
-                    float(snap.get("elapsed_s") or 0.0) + remaining
+                avg = (
+                    (sum(times) / len(times)) if times else (float(snap.get("elapsed_s") or 0.0) + remaining)
                 )
                 eta_s = remaining + remaining_eps * max(0.0, avg)
 

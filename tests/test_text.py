@@ -29,7 +29,10 @@ def test_parse_srt_basic():
 
 
 def test_parse_srt_tolerates_bom_crlf_and_multiline():
-    text = "\ufeff1\r\n00:00:01,000 --> 00:00:03,500\r\n第一行\r\n第二行\r\n\r\n2\r\n00:00:04,000 --> 00:00:05,000\r\n下一句\r\n"
+    text = (
+        "\ufeff1\r\n00:00:01,000 --> 00:00:03,500\r\n第一行\r\n第二行\r\n\r\n"
+        "2\r\n00:00:04,000 --> 00:00:05,000\r\n下一句\r\n"
+    )
     cues = parse_srt(text)
     assert len(cues) == 2
     assert cues[0].start_ms == 1000
@@ -88,9 +91,7 @@ def test_pick_subtitle_candidates_keeps_all_ai_variants():
 
 
 def test_evaluate_flags_placeholder_and_incomplete():
-    doc = evaluate(
-        [Cue(0, 1000, "嗯")] * 30, 3_600_000, source="ai-zh", lan="ai-zh", is_machine=True
-    )
+    doc = evaluate([Cue(0, 1000, "嗯")] * 30, 3_600_000, source="ai-zh", lan="ai-zh", is_machine=True)
     assert not is_usable(doc)
     assert any(i.startswith("coverage") for i in doc.issues)
 
@@ -98,15 +99,11 @@ def test_evaluate_flags_placeholder_and_incomplete():
 def test_evaluate_rejects_absurd_ai_subtitle_density():
     """P17 实测：另一条视频的 731 句被塞进 107 秒 AI 字幕。"""
     cues = [Cue(i * 100, i * 100 + 90, "内容") for i in range(700)]
-    doc = evaluate(
-        cues, 107_000, source="ai-zh", lan="ai-zh", is_machine=True
-    )
+    doc = evaluate(cues, 107_000, source="ai-zh", lan="ai-zh", is_machine=True)
     assert any(i.startswith("dense") for i in doc.issues)
     assert not is_usable(doc)
 
-    manual = evaluate(
-        cues, 107_000, source="manual", lan="zh-CN", is_machine=False
-    )
+    manual = evaluate(cues, 107_000, source="manual", lan="zh-CN", is_machine=False)
     assert not any(i.startswith("dense") for i in manual.issues)
 
 
@@ -157,7 +154,9 @@ def test_cps_threshold_is_language_aware():
     """正常英文语速约 15–20 字符/秒，不该按中文的 12 字/秒误标。"""
     english = Segment("a", 0, 2000, "This is a fairly normal English sentence.", "subtitle")
     chinese = Segment(
-        "b", 2000, 4000,
+        "b",
+        2000,
+        4000,
         "这是一段明显说得太快的中文字幕内容测试文本用来触发高语速标记",
         "subtitle",
     )
@@ -242,7 +241,9 @@ def test_sections_single_when_short():
 
 def test_subtitle_doc_roundtrip():
     doc = SubtitleDoc(
-        source="ai-zh", lan="ai-zh", is_machine=True,
+        source="ai-zh",
+        lan="ai-zh",
+        is_machine=True,
         cues=[Cue(0, 1000, "你好"), Cue(1000, 2000, "世界")],
         duration_ms=2000,
     )
@@ -255,7 +256,9 @@ def test_subtitle_doc_roundtrip():
 
 def test_gap_ranges():
     doc = SubtitleDoc(
-        source="manual", lan="manual", is_machine=False,
+        source="manual",
+        lan="manual",
+        is_machine=False,
         cues=[Cue(0, 60_000, "a"), Cue(600_000, 660_000, "b")],
         duration_ms=900_000,
     )

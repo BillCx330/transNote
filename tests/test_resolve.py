@@ -32,8 +32,10 @@ def _base(**over) -> dict:
 
 def test_share_link_without_episode_param():
     """微信/APP 分享链接不带 ?p=，不能误判成某一集。"""
-    u = ("https://www.bilibili.com/video/BV1c2421P7g8/?buvid=XX&from_spmid=united.player-video-detail"
-         "&share_from=ugc&share_source=WEIXIN&timestamp=1794635247&unique_k=makiWwM")
+    u = (
+        "https://www.bilibili.com/video/BV1c2421P7g8/?buvid=XX&from_spmid=united.player-video-detail"
+        "&share_from=ugc&share_source=WEIXIN&timestamp=1794635247&unique_k=makiWwM"
+    )
     t = parse_target(u)
     assert t.bvid == "BV1c2421P7g8"
     assert t.page is None and t.cid is None

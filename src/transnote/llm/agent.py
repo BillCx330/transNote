@@ -152,7 +152,7 @@ def run_agent(
                 result = "ERROR: 已达到工具调用次数上限，请直接用现有信息给出最终结果。"
                 stop = "max_calls"
             elif key in cache:
-                result = cache[key]          # 重复调用不回放副作用
+                result = cache[key]  # 重复调用不回放副作用
             elif name not in registry:
                 result = f"ERROR: 未知工具「{name}」"
             else:
@@ -160,15 +160,13 @@ def run_agent(
                     result = str(registry[name].handler(**args))
                 except TypeError as e:
                     result = f"ERROR: 参数不合法（{e}）"
-                except ToolNotice as e:      # 正常跳过，原样回给模型
+                except ToolNotice as e:  # 正常跳过，原样回给模型
                     result = str(e)
-                except Exception as e:       # 工具失败不能拖垮整集
+                except Exception as e:  # 工具失败不能拖垮整集
                     result = f"ERROR: {type(e).__name__}: {e}"
                 cache[key] = result
                 calls += 1
-                steps.append(
-                    AgentStep(name, args, not result.startswith("ERROR:"), result[:120])
-                )
+                steps.append(AgentStep(name, args, not result.startswith("ERROR:"), result[:120]))
                 say(f"    工具 {name}({_brief(args)}) → {_result_brief(name, result)}".rstrip())
 
             messages.append(
@@ -183,8 +181,7 @@ def run_agent(
     if not last_text:
         try:
             reply = client.chat_tools(
-                messages
-                + [{"role": "user", "content": "请直接用最终正文回答，不要再调用工具。"}],
+                messages + [{"role": "user", "content": "请直接用最终正文回答，不要再调用工具。"}],
                 [],
                 max_tokens=max_tokens,
             )

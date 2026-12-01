@@ -96,8 +96,7 @@ factcheck: {{max_claims: 40}}
 """,
     )
     (data / "web_settings.yaml").write_text(
-        "frames: {max_per_episode: 45, vision_concurrency: 3}\n"
-        "factcheck: {max_claims: 80}\n",
+        "frames: {max_per_episode: 45, vision_concurrency: 3}\nfactcheck: {max_claims: 80}\n",
         encoding="utf-8",
     )
     cfg = Config.load(cfg_path)
@@ -137,9 +136,7 @@ llm:
     assert cfg.llm.timeout_s == 300
     assert cfg.llm.api_key_file == (tmp_path / "secrets" / "opencode.txt").resolve()
     # preset 里的路径也要展开，否则网页切换到另一套时会拿到相对路径
-    assert cfg.llm.presets["deepseek"].api_key_file == (
-        tmp_path / "secrets" / "deepseek.txt"
-    ).resolve()
+    assert cfg.llm.presets["deepseek"].api_key_file == (tmp_path / "secrets" / "deepseek.txt").resolve()
 
     switched = cfg.with_llm_preset("deepseek")
     assert switched.llm.base_url == "https://api.deepseek.com/v1"
@@ -165,6 +162,7 @@ llm:
         Config.load(p)
     assert "nope" in str(exc.value)
     assert "opencode" in str(exc.value)
+
 
 def test_frame_display_flags_affect_render_and_summarize_fingerprints() -> None:
     on = Config(render={"inline_frames": True, "frame_appendix": True})

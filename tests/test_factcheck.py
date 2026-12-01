@@ -91,15 +91,21 @@ def test_summary_hotkey_facts_are_checked_but_advice_is_exempt():
 
 
 def test_misattribution_without_evidence_blocks():
-    claim = Claim("c1", "老师说 Ctrl+R 是打开替换栏", kind="attribution", scope="video", relation="source_attribution")
-    client = FakeFactClient(checks=[{"claim_id": "c1", "status": "misattributed", "confidence": "high", "detail": "原文没有"}])
+    claim = Claim(
+        "c1", "老师说 Ctrl+R 是打开替换栏", kind="attribution", scope="video", relation="source_attribution"
+    )
+    client = FakeFactClient(
+        checks=[{"claim_id": "c1", "status": "misattributed", "confidence": "high", "detail": "原文没有"}]
+    )
     idx = SourceIndex.from_texts([{"text": "今天我们讲编辑器快捷键。"}])
     report = verify_claims(client, [claim], idx)
     assert report.blocking and report.blocking[0].status == "misattributed"
 
 
 def test_misattribution_with_strong_evidence_is_downgraded():
-    claim = Claim("c1", "老师说 Ctrl+R 是打开替换栏", kind="attribution", scope="video", relation="source_attribution")
+    claim = Claim(
+        "c1", "老师说 Ctrl+R 是打开替换栏", kind="attribution", scope="video", relation="source_attribution"
+    )
     client = FakeFactClient(checks=[{"claim_id": "c1", "status": "misattributed", "confidence": "high"}])
     idx = SourceIndex.from_texts([{"text": "老师说 Ctrl+R 是打开替换栏。"}])
     report = verify_claims(client, [claim], idx)
@@ -108,8 +114,12 @@ def test_misattribution_with_strong_evidence_is_downgraded():
 
 
 def test_video_specific_without_evidence_blocks():
-    claim = Claim("c1", "show2.py 第 12 行有 dataclass", kind="file", scope="video", relation="video_specific")
-    client = FakeFactClient(checks=[{"claim_id": "c1", "status": "unsupported_video_specific", "confidence": "high"}])
+    claim = Claim(
+        "c1", "show2.py 第 12 行有 dataclass", kind="file", scope="video", relation="video_specific"
+    )
+    client = FakeFactClient(
+        checks=[{"claim_id": "c1", "status": "unsupported_video_specific", "confidence": "high"}]
+    )
     idx = SourceIndex.from_texts([{"text": "老师打开了一个文件，但没有说行号。"}])
     report = verify_claims(client, [claim], idx)
     assert report.blocking
@@ -123,7 +133,9 @@ def test_author_correction_is_allowed_without_source():
         scope="general",
         relation="author_correction",
     )
-    client = FakeFactClient(checks=[{"claim_id": "c1", "status": "unsupported_video_specific", "confidence": "high"}])
+    client = FakeFactClient(
+        checks=[{"claim_id": "c1", "status": "unsupported_video_specific", "confidence": "high"}]
+    )
     idx = SourceIndex.from_texts([{"text": "老师说 Ctrl+R 是逐个替换。"}])
     report = verify_claims(client, [claim], idx)
     assert not report.blocking
@@ -132,9 +144,7 @@ def test_author_correction_is_allowed_without_source():
 
 def test_teacher_error_plus_supplement_does_not_block():
     note = (
-        "## 1. 快捷键\n\n"
-        "老师说 Ctrl+R 是逐个替换。\n\n"
-        "补充：这里老师说得不准确，Ctrl+R 实际是打开替换栏。\n"
+        "## 1. 快捷键\n\n老师说 Ctrl+R 是逐个替换。\n\n补充：这里老师说得不准确，Ctrl+R 实际是打开替换栏。\n"
     )
     claims = [
         {
@@ -153,7 +163,12 @@ def test_teacher_error_plus_supplement_does_not_block():
     client = FakeFactClient(
         claims=claims,
         checks=[
-            {"claim_id": "c1", "status": "supported", "source_quote": "老师说 Ctrl+R 是逐个替换。", "confidence": "high"},
+            {
+                "claim_id": "c1",
+                "status": "supported",
+                "source_quote": "老师说 Ctrl+R 是逐个替换。",
+                "confidence": "high",
+            },
             {"claim_id": "c2", "status": "author_correction_allowed", "confidence": "high"},
         ],
     )
@@ -166,12 +181,14 @@ def test_teacher_error_plus_supplement_does_not_block():
 def test_invalid_source_quote_is_downgraded():
     claim = Claim("c1", "运行结果是 44.67W", kind="number", scope="video", relation="video_specific")
     client = FakeFactClient(
-        checks=[{
-            "claim_id": "c1",
-            "status": "contradicted",
-            "source_quote": "运行结果是 50W",
-            "confidence": "high",
-        }]
+        checks=[
+            {
+                "claim_id": "c1",
+                "status": "contradicted",
+                "source_quote": "运行结果是 50W",
+                "confidence": "high",
+            }
+        ]
     )
     idx = SourceIndex.from_texts([{"text": "画面显示输出 44.67W。"}])
     report = verify_claims(client, [claim], idx)
@@ -258,9 +275,7 @@ def test_explicit_correction_with_source_attribution_is_checked():
 
 
 def test_explicit_correction_beats_teacher_attribution():
-    claims = _claims_from_note(
-        "纠正：老师原话写的是 Ctrl+R 逐个替换，实际应为 Ctrl+H。"
-    )
+    claims = _claims_from_note("纠正：老师原话写的是 Ctrl+R 逐个替换，实际应为 Ctrl+H。")
     assert claims and claims[0].relation == "author_correction"
 
 
@@ -282,23 +297,17 @@ def test_source_marker_still_blocks_attribution():
 
 
 def test_math_correction_is_not_extracted_as_attribution():
-    claims = _claims_from_note(
-        "“说离散数学老师不好是不正确的”可写成 $\\neg\\neg p$，等价于 $p$。"
-    )
+    claims = _claims_from_note("“说离散数学老师不好是不正确的”可写成 $\\neg\\neg p$，等价于 $p$。")
     assert claims == []
 
 
 def test_bold_correction_is_not_treated_as_attribution():
-    claims = _claims_from_note(
-        "**纠正**：老师原话写的是 Ctrl+R，实际应为 Ctrl+H。"
-    )
+    claims = _claims_from_note("**纠正**：老师原话写的是 Ctrl+R，实际应为 Ctrl+H。")
     assert claims and claims[0].relation == "author_correction"
 
 
 def test_author_subheading_does_not_reset_author_section():
-    claims = _claims_from_note(
-        "## 学习建议\n\n### 具体做法\n\n批大小设为 32 个。\n"
-    )
+    claims = _claims_from_note("## 学习建议\n\n### 具体做法\n\n批大小设为 32 个。\n")
     assert claims and claims[0].relation == "author_supplement"
 
 
@@ -313,8 +322,11 @@ def test_local_support_respects_negation_polarity():
     from transnote.factcheck.verify import _local_supported
 
     claim = Claim(
-        "c1", "不要把端口设成 120", kind="number",
-        scope="video", relation="video_specific",
+        "c1",
+        "不要把端口设成 120",
+        kind="number",
+        scope="video",
+        relation="video_specific",
     )
     idx = SourceIndex.from_texts([{"text": "端口设成 120。"}])
     assert not _local_supported(claim, idx)
@@ -322,9 +334,7 @@ def test_local_support_respects_negation_polarity():
 
 def test_numeric_and_file_claims_get_specific_kind():
     claims = {
-        c.quote: c for c in _claims_from_note(
-            "默认超时是 120 秒。\n打开 main.py。\n调用 requests.get()。"
-        )
+        c.quote: c for c in _claims_from_note("默认超时是 120 秒。\n打开 main.py。\n调用 requests.get()。")
     }
     assert claims["默认超时是 120 秒。"].kind == "number"
     assert claims["打开 main.py。"].kind == "file"
@@ -332,12 +342,21 @@ def test_numeric_and_file_claims_get_specific_kind():
 
 
 def test_numeric_general_fact_is_sent_to_model():
-    client = FakeFactClient(checks=[{
-        "claim_id": "c1", "status": "uncertain", "confidence": "low",
-        "detail": "原文没有超时说明",
-    }])
+    client = FakeFactClient(
+        checks=[
+            {
+                "claim_id": "c1",
+                "status": "uncertain",
+                "confidence": "low",
+                "detail": "原文没有超时说明",
+            }
+        ]
+    )
     claim = Claim(
-        "c1", "默认超时是 120 秒", kind="number", relation="general_fact",
+        "c1",
+        "默认超时是 120 秒",
+        kind="number",
+        relation="general_fact",
     )
     index = SourceIndex.from_texts([{"text": "这里没有超时说明。"}])
     report = verify_claims(client, [claim], index)
@@ -346,10 +365,18 @@ def test_numeric_general_fact_is_sent_to_model():
 
 
 def test_verify_does_not_force_low_reasoning_by_default():
-    client = FakeFactClient(checks=[{
-        "claim_id": "c1", "status": "supported", "confidence": "medium",
-        "detail": "ok", "source_quote": "无关", "source_span_ids": ["t0001"],
-    }])
+    client = FakeFactClient(
+        checks=[
+            {
+                "claim_id": "c1",
+                "status": "supported",
+                "confidence": "medium",
+                "detail": "ok",
+                "source_quote": "无关",
+                "source_span_ids": ["t0001"],
+            }
+        ]
+    )
     claim = Claim("c1", "main.py 返回 999", kind="number", scope="video", relation="video_specific")
     index = SourceIndex.from_texts([{"text": "这里只有无关内容。"}])
     verify_claims(client, [claim], index)
@@ -360,8 +387,11 @@ def test_numeric_local_support_uses_token_boundaries():
     from transnote.factcheck.verify import _local_supported
 
     claim = Claim(
-        "c1", "main.py 返回 1", kind="number",
-        scope="video", relation="video_specific",
+        "c1",
+        "main.py 返回 1",
+        kind="number",
+        scope="video",
+        relation="video_specific",
     )
     idx = SourceIndex.from_texts([{"text": "打开 main.py，返回 100。"}])
     assert not _local_supported(claim, idx)
@@ -370,9 +400,7 @@ def test_numeric_local_support_uses_token_boundaries():
 def test_visual_index_splits_long_video_timestamps():
     from transnote.factcheck.index import _visual_chunks
 
-    chunks = _visual_chunks(
-        "[100:00] 第一帧\n[100:01] 第二帧\n[3:01:54] 第三帧\n"
-    )
+    chunks = _visual_chunks("[100:00] 第一帧\n[100:01] 第二帧\n[3:01:54] 第三帧\n")
     assert len(chunks) == 3
     assert chunks[0].startswith("[100:00]")
 
@@ -393,9 +421,7 @@ def test_visual_index_keeps_multiline_frame_together():
 
 
 def test_source_index_matches_cross_sentence_quote():
-    idx = SourceIndex.from_texts(
-        [{"text": "默认超时"}, {"text": "是 120 秒"}, {"text": "超过后会重试"}]
-    )
+    idx = SourceIndex.from_texts([{"text": "默认超时"}, {"text": "是 120 秒"}, {"text": "超过后会重试"}])
     assert idx.has_text("默认超时是 120 秒")
 
 
@@ -403,8 +429,11 @@ def test_local_supported_requires_tokens_in_same_span():
     from transnote.factcheck.verify import _local_supported
 
     claim = Claim(
-        "c1", "main.py 的第 12 行输出了 999", kind="file",
-        scope="video", relation="video_specific",
+        "c1",
+        "main.py 的第 12 行输出了 999",
+        kind="file",
+        scope="video",
+        relation="video_specific",
     )
     split = SourceIndex.from_texts(
         [
@@ -422,8 +451,11 @@ def test_local_supported_requires_tokens_in_same_span():
 
 def test_real_filename_plus_fake_number_still_blocks():
     claim = Claim(
-        "c1", "运行 main.py 输出了 999", kind="file",
-        scope="video", relation="video_specific",
+        "c1",
+        "运行 main.py 输出了 999",
+        kind="file",
+        scope="video",
+        relation="video_specific",
     )
     client = FakeFactClient(
         checks=[{"claim_id": "c1", "status": "unsupported_video_specific", "confidence": "high"}]
@@ -438,15 +470,22 @@ def test_repair_does_not_touch_code_fence():
 
     note = "## 结果\n\n```python\nprint(50)\n```\n"
     claim = Claim(
-        "c1", "print(50)", kind="number", scope="video",
+        "c1",
+        "print(50)",
+        kind="number",
+        scope="video",
         relation="video_specific",
     )
     report = FactReport(
         claims=[claim],
-        checks=[ClaimCheck(
-            "c1", "unsupported_video_specific", confidence="high",
-            replacement="print(44)",
-        )],
+        checks=[
+            ClaimCheck(
+                "c1",
+                "unsupported_video_specific",
+                confidence="high",
+                replacement="print(44)",
+            )
+        ],
     )
     fixed, applied = apply_replacements(note, report, [claim])
     assert fixed == note
@@ -457,11 +496,26 @@ def test_repair_handles_remaining_claims_after_some_replacements():
     note = "## 结果\n\n运行 main.py 输出了 50W。\n\n第 12 行有 dataclass。\n"
     client = FakeFactClient(
         claims=[
-            {"quote": "运行 main.py 输出了 50W。", "kind": "number", "scope": "video", "relation": "video_specific"},
-            {"quote": "第 12 行有 dataclass。", "kind": "file", "scope": "video", "relation": "video_specific"},
+            {
+                "quote": "运行 main.py 输出了 50W。",
+                "kind": "number",
+                "scope": "video",
+                "relation": "video_specific",
+            },
+            {
+                "quote": "第 12 行有 dataclass。",
+                "kind": "file",
+                "scope": "video",
+                "relation": "video_specific",
+            },
         ],
         checks=[
-            {"claim_id": "c1", "status": "unsupported_video_specific", "confidence": "high", "replacement": "运行 main.py 输出了 44W。"},
+            {
+                "claim_id": "c1",
+                "status": "unsupported_video_specific",
+                "confidence": "high",
+                "replacement": "运行 main.py 输出了 44W。",
+            },
             {"claim_id": "c2", "status": "unsupported_video_specific", "confidence": "high"},
         ],
         patches=[{"claim_id": "c2", "find": "第 12 行有 dataclass。", "replace": "第 12 行是循环。"}],
@@ -473,24 +527,30 @@ def test_repair_handles_remaining_claims_after_some_replacements():
 def test_repair_can_ask_model_for_minimal_patch():
     note = "## 1. 结果\n\n运行结果是 50W。\n"
     client = FakeFactClient(
-        claims=[{
-            "quote": "运行结果是 50W。",
-            "kind": "number",
-            "scope": "video",
-            "relation": "video_specific",
-        }],
-        checks=[{
-            "claim_id": "c1",
-            "status": "unsupported_video_specific",
-            "confidence": "high",
-            "detail": "画面没有 50W",
-        }],
-        patches=[{
-            "claim_id": "c1",
-            "find": "运行结果是 50W。",
-            "replace": "运行结果是 44.67W。",
-            "reason": "画面显示 44.67W",
-        }],
+        claims=[
+            {
+                "quote": "运行结果是 50W。",
+                "kind": "number",
+                "scope": "video",
+                "relation": "video_specific",
+            }
+        ],
+        checks=[
+            {
+                "claim_id": "c1",
+                "status": "unsupported_video_specific",
+                "confidence": "high",
+                "detail": "画面没有 50W",
+            }
+        ],
+        patches=[
+            {
+                "claim_id": "c1",
+                "find": "运行结果是 50W。",
+                "replace": "运行结果是 44.67W。",
+                "reason": "画面显示 44.67W",
+            }
+        ],
     )
     segs = [_seg(1, "画面显示输出 44.67W。")]
     report, fixed = audit_note(client, note, segs)
@@ -507,22 +567,28 @@ def test_low_confidence_verdict_cannot_block():
 def test_unrelated_repair_patch_is_ignored():
     note = "## 1. 结果\n\n运行结果是 50W。\n\n## 2. 保留\n\n不要删这段。\n"
     client = FakeFactClient(
-        claims=[{
-            "quote": "运行结果是 50W。",
-            "kind": "number",
-            "scope": "video",
-            "relation": "video_specific",
-        }],
-        checks=[{
-            "claim_id": "c1",
-            "status": "unsupported_video_specific",
-            "confidence": "high",
-        }],
-        patches=[{
-            "claim_id": "c1",
-            "find": "不要删这段。",
-            "replace": "被误删。",
-        }],
+        claims=[
+            {
+                "quote": "运行结果是 50W。",
+                "kind": "number",
+                "scope": "video",
+                "relation": "video_specific",
+            }
+        ],
+        checks=[
+            {
+                "claim_id": "c1",
+                "status": "unsupported_video_specific",
+                "confidence": "high",
+            }
+        ],
+        patches=[
+            {
+                "claim_id": "c1",
+                "find": "不要删这段。",
+                "replace": "被误删。",
+            }
+        ],
     )
     segs = [_seg(1, "画面显示输出 44.67W。")]
     _report, fixed = audit_note(client, note, segs)
@@ -531,29 +597,24 @@ def test_unrelated_repair_patch_is_ignored():
 
 def test_repair_applies_exact_replacement():
     note = "## 1. 结果\n\n运行结果是 50W。\n"
-    claims = [
-        Claim(
-            "c1",
-            "运行结果是 50W。",
-            kind="number",
-            scope="video",
-            relation="video_specific",
-        )
-    ]
     client = FakeFactClient(
-        claims=[{
-            "quote": "运行结果是 50W。",
-            "kind": "number",
-            "scope": "video",
-            "relation": "video_specific",
-        }],
-        checks=[{
-            "claim_id": "c1",
-            "status": "contradicted",
-            "source_quote": "画面显示输出 44.67W",
-            "confidence": "high",
-            "replacement": "运行结果是 44.67W。",
-        }],
+        claims=[
+            {
+                "quote": "运行结果是 50W。",
+                "kind": "number",
+                "scope": "video",
+                "relation": "video_specific",
+            }
+        ],
+        checks=[
+            {
+                "claim_id": "c1",
+                "status": "contradicted",
+                "source_quote": "画面显示输出 44.67W",
+                "confidence": "high",
+                "replacement": "运行结果是 44.67W。",
+            }
+        ],
     )
     segs = [_seg(1, "画面显示输出 44.67W。")]
     report, fixed = audit_note(client, note, segs)

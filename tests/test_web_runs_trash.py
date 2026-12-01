@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -173,7 +172,8 @@ def test_course_delete_goes_to_trash_and_restores(tmp_path, monkeypatch):
     client, _ = _client(monkeypatch, cfg)
     with client:
         r = client.request(
-            "DELETE", "/api/courses/BVtest",
+            "DELETE",
+            "/api/courses/BVtest",
             json={"records": True, "data": True, "notes": True},
         )
         assert r.status_code == 200, r.text
@@ -205,7 +205,8 @@ def test_notes_only_delete_also_removes_data_note(tmp_path, monkeypatch):
     client, _ = _client(monkeypatch, cfg)
     with client:
         r = client.request(
-            "DELETE", "/api/courses/BVtest/episodes/1",
+            "DELETE",
+            "/api/courses/BVtest/episodes/1",
             json={"records": False, "data": False, "notes": True},
         )
         assert r.status_code == 200, r.text
@@ -241,7 +242,8 @@ def test_episode_delete_goes_to_trash_and_restores(tmp_path, monkeypatch):
     client, _ = _client(monkeypatch, cfg)
     with client:
         r = client.request(
-            "DELETE", "/api/courses/BVtest/episodes/1",
+            "DELETE",
+            "/api/courses/BVtest/episodes/1",
             json={"records": True, "data": True, "notes": True},
         )
         assert r.status_code == 200, r.text
@@ -298,6 +300,7 @@ def test_data_usage_and_orphan_cleanup(tmp_path, monkeypatch):
         trash = client.get("/api/trash").json()
         assert any(x["kind"] == "orphans" for x in trash["items"])
 
+
 def test_grab_records_run_history_and_saved_config(tmp_path, monkeypatch):
     import time
 
@@ -310,19 +313,28 @@ def test_grab_records_run_history_and_saved_config(tmp_path, monkeypatch):
 
     def fake_run(_cfg, _url, **kwargs):
         course = Course(
-            id="BVtest", source_url="https://example.com/BVtest", bvid="BVtest",
-            title="测试 Python 课", up_name="UP", cover_url="", structure="pages", pages=[],
+            id="BVtest",
+            source_url="https://example.com/BVtest",
+            bvid="BVtest",
+            title="测试 Python 课",
+            up_name="UP",
+            cover_url="",
+            structure="pages",
+            pages=[],
         )
         return RunReport(course=course, results=[EpisodeResult(1, "第一讲", "done")])
 
     monkeypatch.setattr(web_app, "run_course", fake_run)
     client, _ = _client(monkeypatch, cfg)
     with client:
-        r = client.post("/api/grab", json={
-            "url": "https://example.com/BVtest",
-            "quality": "balanced",
-            "course_profile": "programming",
-        })
+        r = client.post(
+            "/api/grab",
+            json={
+                "url": "https://example.com/BVtest",
+                "quality": "balanced",
+                "course_profile": "programming",
+            },
+        )
         assert r.status_code == 200, r.text
         run_id = r.json()["run_id"]
         deadline = time.time() + 5
@@ -343,6 +355,7 @@ def test_grab_records_run_history_and_saved_config(tmp_path, monkeypatch):
         assert log.status_code == 200
         detail = client.get("/api/courses/BVtest").json()
         assert detail["last_run"]["id"] == run_id
+
 
 def test_retry_uses_saved_run_config(tmp_path, monkeypatch):
     import time
@@ -366,19 +379,28 @@ def test_retry_uses_saved_run_config(tmp_path, monkeypatch):
         seen["profile"] = kwargs.get("course_profile")
         seen["only"] = kwargs.get("only")
         course = Course(
-            id="BVtest", source_url="https://example.com/BVtest", bvid="BVtest",
-            title="测试 Python 课", up_name="UP", cover_url="", structure="pages", pages=[],
+            id="BVtest",
+            source_url="https://example.com/BVtest",
+            bvid="BVtest",
+            title="测试 Python 课",
+            up_name="UP",
+            cover_url="",
+            structure="pages",
+            pages=[],
         )
         return RunReport(course=course, results=[EpisodeResult(1, "第一讲", "done")])
 
     monkeypatch.setattr(web_app, "run_course", fake_run)
     client, _ = _client(monkeypatch, cfg)
     with client:
-        r = client.post("/api/retry", json={
-            "course_id": "BVtest",
-            "idxs": [1],
-            "config": {"quality": "draft", "course_profile": "math", "glossary_mode": "title"},
-        })
+        r = client.post(
+            "/api/retry",
+            json={
+                "course_id": "BVtest",
+                "idxs": [1],
+                "config": {"quality": "draft", "course_profile": "math", "glossary_mode": "title"},
+            },
+        )
         assert r.status_code == 200, r.text
         run_id = r.json()["run_id"]
         deadline = time.time() + 5
@@ -395,6 +417,7 @@ def test_retry_uses_saved_run_config(tmp_path, monkeypatch):
         assert item["course_profile"] == "math"
         assert item["config"]["glossary_mode"] == "title"
 
+
 def test_search_finds_course_and_note_text(tmp_path, monkeypatch):
     cfg, *_ = _setup(tmp_path)
     note = cfg.data_dir / "courses" / "BVtest" / "episodes" / "p001" / "note.md"
@@ -408,16 +431,25 @@ def test_search_finds_course_and_note_text(tmp_path, monkeypatch):
         assert by_note[0]["snippet"]
         assert "?q=" in by_note[0]["href"]
 
+
 def test_search_links_pending_episode_to_course_not_reader(tmp_path, monkeypatch):
     from transnote.domain.models import Episode
     from transnote.store.db import Database
 
     cfg, *_ = _setup(tmp_path)
     db = Database(cfg.data_dir / "transnote.db")
-    db.upsert_episode(Episode(
-        id="BVtest_p002", course_id="BVtest", idx=2, bvid="BVtest", cid=2,
-        title="第二讲 未生成", duration_ms=60_000, page_url="https://example.com/BVtest?p=2",
-    ))
+    db.upsert_episode(
+        Episode(
+            id="BVtest_p002",
+            course_id="BVtest",
+            idx=2,
+            bvid="BVtest",
+            cid=2,
+            title="第二讲 未生成",
+            duration_ms=60_000,
+            page_url="https://example.com/BVtest?p=2",
+        )
+    )
     db.close()
 
     client, _ = _client(monkeypatch, cfg)

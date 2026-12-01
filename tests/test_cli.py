@@ -19,7 +19,7 @@ llm:
       base_url: https://example.com/v1
       model: test-model
       vision_model: test-model
-      api_key_file: "{(tmp_path / 'key.txt').as_posix()}"
+      api_key_file: "{(tmp_path / "key.txt").as_posix()}"
 """,
         encoding="utf-8",
     )
@@ -69,6 +69,7 @@ def test_retry_rejects_bad_profile_before_db(tmp_path):
     )
     assert r.exit_code == 2
     assert "--profile" in r.output
+
 
 def test_quality_reports_no_match_without_traceback(tmp_path):
     from typer.testing import CliRunner

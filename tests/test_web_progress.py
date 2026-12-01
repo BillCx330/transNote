@@ -97,7 +97,7 @@ def test_course_percent_counts_finished_episodes(fresh):
     assert p["episodes_total"] == 2
     assert p["course_percent"] == 50.0
     assert p["remaining_episodes"] == 1
-    assert p["eta_s"] is not None          # 有一集实测后就能给 ETA
+    assert p["eta_s"] is not None  # 有一集实测后就能给 ETA
 
 
 def test_failed_episode_does_not_rewind_course_progress(fresh):
@@ -114,13 +114,13 @@ def test_failed_episode_does_not_rewind_course_progress(fresh):
     )
 
     data = web_app.running()
-    assert data["progress"]["episodes_done"] == 2      # 失败也算已处理
+    assert data["progress"]["episodes_done"] == 2  # 失败也算已处理
     assert data["progress"]["episodes_succeeded"] == 0
     assert data["progress"]["episodes_failed"] == 1
     with web_app._lock:
-        assert web_app._state.ep_times == []            # 失败耗时不能拉低 ETA
+        assert web_app._state.ep_times == []  # 失败耗时不能拉低 ETA
     assert data["last_error"]["code"] == "NETWORK"
-    assert data["last_error"]["hint"]                  # 有可读提示
+    assert data["last_error"]["hint"]  # 有可读提示
     assert data["progress"]["course_percent"] > 60
 
 
@@ -202,7 +202,7 @@ def test_asr_speed_falls_back_to_median(tmp_path):
         db.set_metric("asr_speed:faster-whisper:small:other", 4.0)
     finally:
         db.close()
-    assert web_app._asr_speed(cfg) == 3.0      # 中位数
+    assert web_app._asr_speed(cfg) == 3.0  # 中位数
 
 
 def test_task_overrides_apply_emoji_and_frame_budget():
@@ -211,8 +211,12 @@ def test_task_overrides_apply_emoji_and_frame_budget():
 
     base = Config()
     req = web_app.GrabReq(
-        url="x", emoji=False, frames_max=3, frames_steps=99,
-        frame_appendix=False, inline_frames=False,
+        url="x",
+        emoji=False,
+        frames_max=3,
+        frames_steps=99,
+        frame_appendix=False,
+        inline_frames=False,
     )
     cfg = web_app._cfg_with_overrides(base, req)
 
@@ -220,7 +224,7 @@ def test_task_overrides_apply_emoji_and_frame_budget():
     assert cfg.render.frame_appendix is False
     assert cfg.render.inline_frames is False
     assert cfg.frames.max_per_episode == 3
-    assert cfg.frames.agent_max_steps == 24      # 夹在 1–24
+    assert cfg.frames.agent_max_steps == 24  # 夹在 1–24
 
 
 def test_task_overrides_for_asr_glossary_and_thinking():
@@ -228,7 +232,9 @@ def test_task_overrides_for_asr_glossary_and_thinking():
 
     base = Config()
     req = web_app.GrabReq(
-        url="x", asr_model="large-v3", glossary="Copilot, GPT-4 Turbo",
+        url="x",
+        asr_model="large-v3",
+        glossary="Copilot, GPT-4 Turbo",
         reasoning_effort="high",
     )
     cfg = web_app._cfg_with_overrides(base, req)

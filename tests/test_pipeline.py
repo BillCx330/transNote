@@ -33,15 +33,25 @@ def env(tmp_path: Path):
         pages=[Page(cid=111, page=1, title="第一讲", duration_ms=1_139_000, bvid="BVtest", url_page=1)],
     )
     ep = Episode(
-        id="BVtest_p001", course_id="BVtest", idx=1, bvid="BVtest", cid=111,
-        title="第一讲", duration_ms=1_139_000,
+        id="BVtest_p001",
+        course_id="BVtest",
+        idx=1,
+        bvid="BVtest",
+        cid=111,
+        title="第一讲",
+        duration_ms=1_139_000,
         page_url="https://www.bilibili.com/video/BVtest?p=1",
     )
     db.upsert_course(course)
     db.upsert_episode(ep)
     ctx = Ctx(
-        cfg=cfg, db=db, store=store, client=None,  # type: ignore[arg-type]
-        course=course, episode=ep, spec=cfg.quality_spec,
+        cfg=cfg,
+        db=db,
+        store=store,
+        client=None,  # type: ignore[arg-type]
+        course=course,
+        episode=ep,
+        spec=cfg.quality_spec,
         subtitle_file=FIXTURE_SRT,
     )
     yield ctx, cfg, db, store
@@ -49,10 +59,7 @@ def env(tmp_path: Path):
 
 
 def run_all(ctx, force: bool = False) -> list[bool]:
-    return [
-        _run_stage(ctx, stage, key, force=force)
-        for stage, key in stage_plan(ctx)
-    ]
+    return [_run_stage(ctx, stage, key, force=force) for stage, key in stage_plan(ctx)]
 
 
 def test_from_stage_uses_declared_downstream_not_list_order():
@@ -70,19 +77,11 @@ def test_stage_keys_follow_declared_dependencies(env):
     """outline 不再被 frames 无关地级联；summarize 仍同时依赖 outline+frames。"""
     ctx, _cfg, _db, _store = env
     keys = dict(stage_plan(ctx))
-    outline_a = stage_key(
-        ctx, "outline", "", {"segment": keys["segment"], "frames": "frames-a"}
-    )
-    outline_b = stage_key(
-        ctx, "outline", "", {"segment": keys["segment"], "frames": "frames-b"}
-    )
+    outline_a = stage_key(ctx, "outline", "", {"segment": keys["segment"], "frames": "frames-a"})
+    outline_b = stage_key(ctx, "outline", "", {"segment": keys["segment"], "frames": "frames-b"})
     assert outline_a == outline_b
-    sum_a = stage_key(
-        ctx, "summarize", "", {"outline": keys["outline"], "frames": "frames-a"}
-    )
-    sum_b = stage_key(
-        ctx, "summarize", "", {"outline": keys["outline"], "frames": "frames-b"}
-    )
+    sum_a = stage_key(ctx, "summarize", "", {"outline": keys["outline"], "frames": "frames-a"})
+    sum_b = stage_key(ctx, "summarize", "", {"outline": keys["outline"], "frames": "frames-b"})
     assert sum_a != sum_b
 
 
@@ -120,9 +119,9 @@ def test_missing_artifact_reruns_stage_but_not_downstream(env):
     run_all(ctx)
     store.path("BVtest", 1, "sections.json").unlink()
 
-    result = dict(zip([s for s, _ in stage_plan(ctx)], run_all(ctx)))
-    assert result["normalize"] is False   # 上游产物还在
-    assert result["segment"] is True      # 自己的产物没了，重跑
+    result = dict(zip([s for s, _ in stage_plan(ctx)], run_all(ctx), strict=False))
+    assert result["normalize"] is False  # 上游产物还在
+    assert result["segment"] is True  # 自己的产物没了，重跑
     # 重跑结果与之前完全一致（确定性），所以下游键不变，渲染不需要重做
     assert result["render"] is False
 
@@ -137,7 +136,7 @@ def test_upstream_change_cascades_downstream(env):
     data["normalize"] = {**data["normalize"], "rule_version": 99}
     ctx.cfg = Config(**data)
 
-    result = dict(zip([s for s, _ in stage_plan(ctx)], run_all(ctx)))
+    result = dict(zip([s for s, _ in stage_plan(ctx)], run_all(ctx), strict=False))
     assert result["acquire"] is False
     assert result["normalize"] is True
     assert result["segment"] is True
@@ -190,8 +189,13 @@ def test_run_course_closes_db_on_early_error(monkeypatch, tmp_path):
             return 0
 
     course = Course(
-        id="BVx", source_url="u", bvid="BVx", title="t", up_name="up",
-        cover_url="", structure="pages",
+        id="BVx",
+        source_url="u",
+        bvid="BVx",
+        title="t",
+        up_name="up",
+        cover_url="",
+        structure="pages",
         pages=[Page(cid=1, page=1, title="p1", duration_ms=1000, bvid="BVx", url_page=1)],
     )
     monkeypatch.setattr(runner_mod, "Database", FakeDB)
@@ -228,12 +232,11 @@ def test_retry_attempts_follow_config(env, monkeypatch):
     result = run_episode(ctx)
 
     assert result.status == "failed"
-    assert len(calls) == 2          # max_attempts=2 → 首次 + 1 次重试
+    assert len(calls) == 2  # max_attempts=2 → 首次 + 1 次重试
 
 
 def test_run_episode_emits_stage_events(env, monkeypatch):
     """界面进度改由结构化事件驱动，别再靠正则解析日志文案。"""
-    from transnote.errors import ErrorCode, RetryableError
     from transnote.pipeline import runner as runner_mod
     from transnote.pipeline.runner import run_episode
     from transnote.pipeline.stages import STAGES
@@ -252,9 +255,9 @@ def test_auto_timeout_handles_unknown_duration():
     """时长未知时给足余量：固定 1200s 会把 2 小时课的 CPU 转写误判成超时。"""
     from transnote.pipeline.runner import _auto_stage_timeout
 
-    assert _auto_stage_timeout(600_000) == 1200.0      # 10 分钟课走 1200s 下限
-    assert _auto_stage_timeout(3_600_000) == 5400.0    # 1 小时课 1.5 倍
-    assert _auto_stage_timeout(0) == 3600.0            # 未知时长给 1 小时
+    assert _auto_stage_timeout(600_000) == 1200.0  # 10 分钟课走 1200s 下限
+    assert _auto_stage_timeout(3_600_000) == 5400.0  # 1 小时课 1.5 倍
+    assert _auto_stage_timeout(0) == 3600.0  # 未知时长给 1 小时
 
 
 def test_status_closes_db_when_query_fails(monkeypatch, tmp_path):
@@ -320,12 +323,8 @@ def _install_run_course_fakes(monkeypatch, course) -> None:
 
     monkeypatch.setattr(runner_mod, "Database", FakeDB)
     monkeypatch.setattr(runner_mod, "ArtifactStore", lambda _p: SimpleNamespace())
-    monkeypatch.setattr(
-        runner_mod, "BiliClient", lambda **_kw: SimpleNamespace(has_cookie=False)
-    )
-    monkeypatch.setattr(
-        runner_mod, "parse_target", lambda _u: SimpleNamespace(page=None, cid=None)
-    )
+    monkeypatch.setattr(runner_mod, "BiliClient", lambda **_kw: SimpleNamespace(has_cookie=False))
+    monkeypatch.setattr(runner_mod, "parse_target", lambda _u: SimpleNamespace(page=None, cid=None))
     monkeypatch.setattr(runner_mod, "build_course", lambda _c, _u, _t: course)
     monkeypatch.setattr(runner_mod, "resolve_cid_from_web", lambda _u: (None, None))
 
@@ -344,8 +343,12 @@ def test_auth_breaker_uses_error_code_before_message(monkeypatch, tmp_path):
         calls.append(ctx.episode.idx)
         if ctx.episode.idx == 1:
             return EpisodeResult(
-                ctx.episode.idx, ctx.episode.title, "failed", [],
-                "[AUTH_REQUIRED] 文案里出现了登录错误", ErrorCode.INTERNAL,
+                ctx.episode.idx,
+                ctx.episode.title,
+                "failed",
+                [],
+                "[AUTH_REQUIRED] 文案里出现了登录错误",
+                ErrorCode.INTERNAL,
             )
         return EpisodeResult(ctx.episode.idx, ctx.episode.title, "done")
 
@@ -369,8 +372,12 @@ def test_auth_breaker_falls_back_to_message_without_error_code(monkeypatch, tmp_
     def fake_run_episode(ctx, **_kw):
         calls.append(ctx.episode.idx)
         return EpisodeResult(
-            ctx.episode.idx, ctx.episode.title, "failed", [],
-            "[AUTH_REQUIRED] 登录态失效", None,
+            ctx.episode.idx,
+            ctx.episode.title,
+            "failed",
+            [],
+            "[AUTH_REQUIRED] 登录态失效",
+            None,
         )
 
     monkeypatch.setattr(runner_mod, "run_episode", fake_run_episode)
@@ -390,7 +397,7 @@ def test_manual_subtitle_imports_without_network(env):
     stage_acquire(ctx)
 
     manifest = store.read_json(ctx.course.id, ctx.episode.idx, "acquire.json")
-    assert manifest["mode"] == "subtitle"          # 决策：走字幕，不转写
+    assert manifest["mode"] == "subtitle"  # 决策：走字幕，不转写
     assert manifest["subtitle"]["lan"] == "manual"  # 来源：手动导入
     assert len(manifest["subtitle"]["cues"]) >= 2
 

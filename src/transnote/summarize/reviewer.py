@@ -10,8 +10,8 @@ import re
 import time
 
 from ..domain.models import Segment
-from .quality import analyze
 from .prompts import EMOJI_ON_CHECK, REVIEW_PROMPT, SYSTEM
+from .quality import analyze
 from .text import fmt_segments, plan_lines, strip_h1
 
 _SCORE_NUM = re.compile(r"-?\d+(?:\.\d+)?")
@@ -24,10 +24,7 @@ def _review_plan_block(plan_lines_text: str) -> str:
     if not text:
         return ""
     return (
-        "\n笔记规划（按此结构核对覆盖度；实际内容与规划不符时以原文为准，"
-        "不要为了凑节硬拆）：\n"
-        + text
-        + "\n"
+        "\n笔记规划（按此结构核对覆盖度；实际内容与规划不符时以原文为准，不要为了凑节硬拆）：\n" + text + "\n"
     )
 
 
@@ -107,11 +104,17 @@ def _norm_issues(value) -> list[dict[str, str]]:
 
 
 def review_once(
-    client, draft: str, segs: list[Segment], *,
-    hints: list[str] | None = None, carry: list[dict] | None = None,
-    plan_lines: str = "", visual: str = "",
+    client,
+    draft: str,
+    segs: list[Segment],
+    *,
+    hints: list[str] | None = None,
+    carry: list[dict] | None = None,
+    plan_lines: str = "",
+    visual: str = "",
     emoji_check: str = EMOJI_ON_CHECK,
-    math_check: str = "", revise: bool = True,
+    math_check: str = "",
+    revise: bool = True,
 ) -> dict:
     """审校一轮：返回 {score, issues, verdict, revised}。
 
@@ -138,11 +141,14 @@ def review_once(
                 "不要换个说法蒙过去；已经改掉的就不要再报）：\n" + "\n".join(lines) + "\n"
             )
     prompt = REVIEW_PROMPT.format(
-        draft=draft, lines=fmt_segments(segs), mechanical=mechanical,
+        draft=draft,
+        lines=fmt_segments(segs),
+        mechanical=mechanical,
         carry=carry_block,
         plan_block=_review_plan_block(plan_lines),
         visual_block=_review_visual_block(visual),
-        emoji_check=emoji_check, math_check=math_check,
+        emoji_check=emoji_check,
+        math_check=math_check,
     )
     if not revise:
         # 最后一轮只复核上一稿，不再生成一整篇会被丢弃的正文。
@@ -157,11 +163,7 @@ def review_once(
         max_tokens=6000 if not revise else min(32000, max(16000, len(draft) * 2)),
         # 复核只判断问题是否修掉。只有用户全局显式开了思考才跟随 low；
         # 默认不传字段，避免反而开启推理模式（实测会慢一倍）。
-        **(
-            {"reasoning_effort": "low"}
-            if not revise and getattr(client, "reasoning_effort", None)
-            else {}
-        ),
+        **({"reasoning_effort": "low"} if not revise and getattr(client, "reasoning_effort", None) else {}),
     )
     return {
         "score": _norm_score(data.get("score")),
@@ -217,6 +219,7 @@ def refine(
     最后一轮只复核、不生成新正文，避免写一篇随后被丢弃的稿；审校轮数就是硬上限。
     不再用“问题数是否下降”这类机械指标决定是否继续，也不因 2 分波动回滚。
     """
+
     def _say(msg: str) -> None:
         if log:
             log(msg)
@@ -273,7 +276,9 @@ def refine(
         started = time.monotonic()
         try:
             res = review_once(
-                client, draft, segs,
+                client,
+                draft,
+                segs,
                 hints=round_hints or None,
                 # 上一轮的问题从第二轮起带上，避免每轮从零开始
                 carry=carry if i > 1 else None,
@@ -294,9 +299,7 @@ def refine(
         current_issues = [dict(x) for x in issues if isinstance(x, dict)][:20]
         current_round = i
         if issues_out is not None:
-            issues_out.extend(
-                [{**x, "round": i} for x in issues if isinstance(x, dict)][:20]
-            )
+            issues_out.extend([{**x, "round": i} for x in issues if isinstance(x, dict)][:20])
         kinds = {str(x.get("type") or "") for x in issues if isinstance(x, dict)}
         # 只有事实错误、编造、错误归属才算"必须修正"的准确性问题；
         # 把推测写得过于确定属于「准确性」，提示即可，不反复重写整篇。
@@ -336,10 +339,7 @@ def refine(
         blocking = bool(strict or hard_warnings or substantive)
         if not blocking and (cur >= threshold or passed):
             if passed and cur < threshold:
-                _say(
-                    f"  审校 verdict=pass（{cur} 分低于阈值 {threshold}），"
-                    "没有实质问题，收敛"
-                )
+                _say(f"  审校 verdict=pass（{cur} 分低于阈值 {threshold}），没有实质问题，收敛")
             break
         if not blocking and not passed:
             _say("  没有硬问题但审校仍给 revise，继续改一轮")
@@ -385,5 +385,3 @@ def refine(
     if chosen_best:
         return best_draft, best_score, rounds
     return draft, score, rounds
-
-

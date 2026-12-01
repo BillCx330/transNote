@@ -132,9 +132,7 @@ def test_host_whitelist_allows_configured_host_and_lan_ip(tmp_path):
     assert web_app._host_allowed("testserver", lambda: local)
     assert not web_app._host_allowed("192.168.1.20:8765", lambda: local)
 
-    lan = Config(
-        app={"data_dir": tmp_path / "lan", "host": "192.0.2.10", "allow_lan": True}
-    )
+    lan = Config(app={"data_dir": tmp_path / "lan", "host": "192.0.2.10", "allow_lan": True})
     assert web_app._host_allowed("192.0.2.10:8765", lambda: lan)
     assert web_app._host_allowed("192.168.1.20:8765", lambda: lan)
     assert not web_app._host_allowed("rebind.example", lambda: lan)
@@ -164,15 +162,20 @@ def test_allow_lan_same_origin_write_is_allowed_but_cross_site_is_not(tmp_path, 
 
 
 def test_parse_cookie_input_keeps_httponly_and_filters_foreign_domains():
-    text = "\n".join([
-        "# Netscape HTTP Cookie File",
-        "#HttpOnly_.bilibili.com\tTRUE\t/\tTRUE\t1893456000\tSESSDATA\tabc",
-        ".bilibili.com\tTRUE\t/\tTRUE\t1893456000\tbili_jct\tjjj",
-        ".b23.tv\tTRUE\t/\tTRUE\t1893456000\tbuvid3\tuuu",
-        ".evilbilibili.com\tTRUE\t/\tTRUE\t1893456000\tSESSDATA\tevil",
-        "bilibili.com.evil.example\tTRUE\t/\tTRUE\t1893456000\tOTHER\tbad",
-        ".example.com\tTRUE\t/\tTRUE\t1893456000\tTRACK\ttracker",
-    ]) + "\n"
+    text = (
+        "\n".join(
+            [
+                "# Netscape HTTP Cookie File",
+                "#HttpOnly_.bilibili.com\tTRUE\t/\tTRUE\t1893456000\tSESSDATA\tabc",
+                ".bilibili.com\tTRUE\t/\tTRUE\t1893456000\tbili_jct\tjjj",
+                ".b23.tv\tTRUE\t/\tTRUE\t1893456000\tbuvid3\tuuu",
+                ".evilbilibili.com\tTRUE\t/\tTRUE\t1893456000\tSESSDATA\tevil",
+                "bilibili.com.evil.example\tTRUE\t/\tTRUE\t1893456000\tOTHER\tbad",
+                ".example.com\tTRUE\t/\tTRUE\t1893456000\tTRACK\ttracker",
+            ]
+        )
+        + "\n"
+    )
     cookies = web_app.parse_cookie_input(text)
     assert cookies == {"SESSDATA": "abc", "bili_jct": "jjj", "buvid3": "uuu"}
 
@@ -236,9 +239,7 @@ def test_cancel_before_first_episode_marks_run_cancelled(tmp_path, monkeypatch):
         return RunReport(course=_course(), results=[])
 
     with _client(monkeypatch, cfg) as client:
-        run_id = web_app._start(
-            "grab", job, cfg, run_meta={"kind": "grab", "source_url": "u"}
-        )
+        run_id = web_app._start("grab", job, cfg, run_meta={"kind": "grab", "source_url": "u"})
         assert run_id
         assert started.wait(2)
         stopped = client.post("/api/cancel")
@@ -314,9 +315,7 @@ def test_start_and_maintenance_are_mutually_exclusive(tmp_path):
 def test_restore_keeps_trash_row_and_files_when_original_exists(tmp_path, monkeypatch):
     cfg, ep_dir, _note_dir = _setup(tmp_path)
     with _client(monkeypatch, cfg) as client:
-        deleted = client.request(
-            "DELETE", "/api/courses/BVtest", json={"records": True, "data": True}
-        )
+        deleted = client.request("DELETE", "/api/courses/BVtest", json={"records": True, "data": True})
         assert deleted.status_code == 200, deleted.text
         trash_id = deleted.json()["trash_id"]
         assert trash_id
@@ -355,9 +354,7 @@ def test_restore_keeps_trash_row_and_files_when_original_exists(tmp_path, monkey
 def test_restore_file_error_rolls_back_database(tmp_path, monkeypatch):
     cfg, _ep_dir, _note_dir = _setup(tmp_path)
     with _client(monkeypatch, cfg) as client:
-        deleted = client.request(
-            "DELETE", "/api/courses/BVtest", json={"records": True, "data": True}
-        )
+        deleted = client.request("DELETE", "/api/courses/BVtest", json={"records": True, "data": True})
         trash_id = deleted.json()["trash_id"]
 
         def boom(_files):

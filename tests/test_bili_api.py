@@ -159,9 +159,7 @@ def test_subtitle_body_does_not_leak_cookie_to_cdn(monkeypatch) -> None:
         seen["cookie"] = req.get_header("Cookie")
         return Resp()
 
-    monkeypatch.setattr(
-        "transnote.source.bili_api.urllib.request.urlopen", fake_urlopen
-    )
+    monkeypatch.setattr("transnote.source.bili_api.urllib.request.urlopen", fake_urlopen)
     client.subtitle_body("https://aisubtitle.hdslb.com/bfs/subtitle/x.json")
     assert seen["cookie"] is None
 
@@ -181,9 +179,9 @@ def test_login_state_rechecks_after_ttl(monkeypatch) -> None:
     monkeypatch.setattr(bili_api.time, "monotonic", lambda: next(times))
     monkeypatch.setattr(client, "get_json", fake)
     assert client.login_state() is True
-    assert client.login_state() is True       # 5 分钟内用缓存
+    assert client.login_state() is True  # 5 分钟内用缓存
     assert len(calls) == 1
-    assert client.login_state() is False      # 超过 TTL 重新验证
+    assert client.login_state() is False  # 超过 TTL 重新验证
     assert len(calls) == 2
 
 

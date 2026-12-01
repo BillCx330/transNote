@@ -29,7 +29,7 @@ class Target:
     bvid: str | None = None
     aid: int | None = None
     page: int | None = None
-    cid: int | None = None   # 播放器分享链接会带，可反查是第几集
+    cid: int | None = None  # 播放器分享链接会带，可反查是第几集
 
     @property
     def key(self) -> str:
@@ -76,7 +76,8 @@ def parse_target(url: str) -> Target:
     if not t.bvid and not t.aid:
         raise FatalError(
             ErrorCode.CONFIG_INVALID,
-            f"无法从链接里识别 BV 号：{url}\n  支持格式：bilibili.com/video/BVxxxx?p=1、BVxxxx、av123、b23.tv 短链",
+            f"无法从链接里识别 BV 号：{url}\n"
+            "  支持格式：bilibili.com/video/BVxxxx?p=1、BVxxxx、av123、b23.tv 短链",
         )
     return t
 
@@ -84,9 +85,7 @@ def parse_target(url: str) -> Target:
 def _view(client: BiliClient, target: Target) -> dict:
     if target.bvid:
         return client.view(target.bvid)
-    return client.get_json(
-        "https://api.bilibili.com/x/web-interface/view", {"aid": target.aid}
-    )["data"]
+    return client.get_json("https://api.bilibili.com/x/web-interface/view", {"aid": target.aid})["data"]
 
 
 def resolve_cid_from_web(url: str) -> tuple[int | None, str | None]:

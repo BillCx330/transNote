@@ -19,9 +19,7 @@ _HEADING = re.compile(r"^(#{2})\s+(.+)$")
 _IMAGE = re.compile(r"!\[[^\]]*\]\(frames/([^)\s]+)\)")
 
 
-def _plan_input(
-    segments: list[Segment], max_chars: int
-) -> tuple[list[Segment], bool]:
+def _plan_input(segments: list[Segment], max_chars: int) -> tuple[list[Segment], bool]:
     """返回规划实际使用的句子列表，以及是否是长课采样。"""
     usable = [s for s in segments if "noise" not in s.flags] or segments
     total = sum(len(s.text) for s in usable)
@@ -55,13 +53,10 @@ def _segment_at(segments: list[Segment], at_ms: int) -> int:
     return idx
 
 
-def _plan_index(
-    plan: NotePlan, segments: list[Segment], at_ms: int, *, sampled: bool = False
-) -> int | None:
+def _plan_index(plan: NotePlan, segments: list[Segment], at_ms: int, *, sampled: bool = False) -> int | None:
     if not plan.sections or not segments:
         return None
     idx = _segment_at(segments, at_ms)
-    seg = segments[idx]
     # 长课采样只覆盖开头/中段/结尾。落在未采样空档的帧不能硬塞到最近的
     # 采样句所属小节，否则截图会跑到错误的知识点下面。
     if sampled:
@@ -71,10 +66,7 @@ def _plan_index(
 
         ranges = _section_time_ranges(plan, segments)
         if len(ranges) == len(plan.sections):
-            matches = [
-                i for i, (start, end) in enumerate(ranges)
-                if start <= at_ms <= end
-            ]
+            matches = [i for i, (start, end) in enumerate(ranges) if start <= at_ms <= end]
             if len(matches) == 1:
                 return matches[0]
         return None
@@ -168,9 +160,7 @@ def inline_frame_images(
     if not chosen:
         return md, 0
 
-    for pi, (at_ms, image) in sorted(
-        chosen.items(), key=lambda kv: section_heading[kv[0]], reverse=True
-    ):
+    for pi, (at_ms, image) in sorted(chosen.items(), key=lambda kv: section_heading[kv[0]], reverse=True):
         at = section_heading[pi] + 1
         lines[at:at] = ["", f"![画面 {ms_to_ts(at_ms)}](frames/{image})", ""]
     out = "\n".join(lines)

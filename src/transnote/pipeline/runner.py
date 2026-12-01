@@ -9,10 +9,10 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 from ..config import Config
 from ..domain.models import Course, Episode
@@ -22,8 +22,8 @@ from ..source.resolve import build_course, page_url, parse_target, resolve_cid_f
 from ..store.artifacts import ArtifactStore, artifact_key
 from ..store.db import Database
 from ..util.ratelimit import Backoff, RateLimiter
-from .stages import FILE_OF_STAGE, HANDLERS, STAGES, Ctx
 from .spec import STAGE_BY_NAME
+from .stages import FILE_OF_STAGE, HANDLERS, STAGES, Ctx
 
 LogFn = Callable[[str], None]
 ProgressFn = Callable[[float, str], None]
@@ -82,9 +82,7 @@ def _make_episodes(course: Course) -> list[Episode]:
     return eps
 
 
-def stage_key(
-    ctx: Ctx, stage: str, prev: str, dep_keys: dict[str, str] | None = None
-) -> str:
+def stage_key(ctx: Ctx, stage: str, prev: str, dep_keys: dict[str, str] | None = None) -> str:
     """算一个阶段的幂等键；下游键包含 `requires` 声明的上游键。"""
     fp = _fp(ctx.cfg, stage)
     # 手动导入的字幕必须参与指纹：否则先用 --subtitle-file 跑过一遍，
@@ -158,9 +156,7 @@ def refresh_glossary_from_acquire(ctx: Ctx, *, base_cfg: Config | None = None) -
     texts = [str(c.get("text") or "") for c in cues if isinstance(c, dict)]
     from ..course_profile import augment_glossary_from_subtitles
 
-    merged = augment_glossary_from_subtitles(
-        base, ctx.course.title, ctx.episode.title, texts
-    )
+    merged = augment_glossary_from_subtitles(base, ctx.course.title, ctx.episode.title, texts)
     if merged == base:
         return
     data = base_cfg.model_dump()
@@ -227,8 +223,12 @@ def _auto_stage_timeout(duration_ms: int) -> float:
 
 
 def run_episode(
-    ctx: Ctx, *, force: bool = False, from_stage: str | None = None,
-    max_attempts: int | None = None, timeout_s: float = 0,
+    ctx: Ctx,
+    *,
+    force: bool = False,
+    from_stage: str | None = None,
+    max_attempts: int | None = None,
+    timeout_s: float = 0,
     should_stop: Callable[[], bool] | None = None,
 ) -> EpisodeResult:
     """timeout_s=0 表示自动：按视频时长给每个阶段留足余量（防 hang 是兜底，不是限制作业）。
@@ -290,7 +290,10 @@ def run_episode(
                 if stage_deadline and time.monotonic() > stage_deadline:
                     ctx.db.set_episode_status(ep.id, "failed")
                     return EpisodeResult(
-                        ep.idx, ep.title, "failed", done,
+                        ep.idx,
+                        ep.title,
+                        "failed",
+                        done,
                         f"[{ErrorCode.TIMEOUT}] {stage} 阶段超过 {timeout_s:.0f}s，已跳过",
                         ErrorCode.TIMEOUT,
                     )
@@ -332,8 +335,12 @@ def run_episode(
         if note_path.is_file():
             frames_data = ctx.store.read_json(ctx.course.id, ep.idx, "frames.json") or {}
             out = export_note(
-                note_path.read_text(encoding="utf-8"), ctx.cfg, ctx.course, ep,
-                frames=frames_data.get("frames") or [], frames_root=ctx.store.root,
+                note_path.read_text(encoding="utf-8"),
+                ctx.cfg,
+                ctx.course,
+                ep,
+                frames=frames_data.get("frames") or [],
+                frames_root=ctx.store.root,
             )
             if out:
                 ctx.log(f"  已导出：{out}")
@@ -394,7 +401,10 @@ def run_course(
         course = build_course(client, url, target)
         if subtitle_file:
             log(f"手动字幕：{subtitle_file}（只用于第 1 个处理的分集）")
-        log(f"课程：{course.title} ｜ {course.up_name} ｜ {len(course.pages)} 个分集 ｜ 结构 {course.structure}")
+        log(
+            f"课程：{course.title} ｜ {course.up_name} ｜ "
+            f"{len(course.pages)} 个分集 ｜ 结构 {course.structure}"
+        )
 
         if course_profile:
             from ..course_profile import apply_course_profile
@@ -402,9 +412,7 @@ def run_course(
             cfg, profile_info = apply_course_profile(cfg, course, course_profile)
             if profile_info is not None:
                 log(f"课程类型：{profile_info.summary}")
-                if not any(
-                    [profile_info.asr_model, profile_info.glossary, profile_info.reasoning_effort]
-                ):
+                if not any([profile_info.asr_model, profile_info.glossary, profile_info.reasoning_effort]):
                     log("  当前档位/显式选项优先，预设只用于识别，不改参数")
 
         db.upsert_course(course)
@@ -427,7 +435,9 @@ def run_course(
                     only = [hit[0]]
                     log(f"链接的 cid={target.cid} 对应第 {hit[0]} 集，只处理这一集（要全量请加 --all）")
                 else:
-                    log(f"⚠ 链接里的 cid={target.cid} 不在本合集分集列表中，将处理全部 {len(course.pages)} 集")
+                    log(
+                        f"⚠ 链接里的 cid={target.cid} 不在本合集分集列表中，将处理全部 {len(course.pages)} 集"
+                    )
             else:
                 # 链接没带集数：先看网页服务端渲染的当前集（无需登录，
                 # 分享链接的 share_session_id 等参数会让 B 站把分享时所在集写进 HTML）
@@ -514,8 +524,13 @@ def run_course(
                 },
             )
             ctx = Ctx(
-                cfg=cfg, db=db, store=store, client=client, course=course,
-                episode=ep, spec=spec,
+                cfg=cfg,
+                db=db,
+                store=store,
+                client=client,
+                course=course,
+                episode=ep,
+                spec=spec,
                 subtitle_file=subtitle_file if (subtitle_file and i == 1) else None,
                 force_extractive=no_llm,
                 log=safe_log,
@@ -527,14 +542,21 @@ def run_course(
             )
             try:
                 res = run_episode(
-                    ctx, force=force, from_stage=from_stage, timeout_s=timeout_s,
+                    ctx,
+                    force=force,
+                    from_stage=from_stage,
+                    timeout_s=timeout_s,
                     should_stop=should_stop,
                 )
             except TransNoteError as e:
                 res = EpisodeResult(ep.idx, ep.title, "failed", [], str(e), e.code)
             except Exception as e:  # 单集异常不能拖垮整条队列
                 res = EpisodeResult(
-                    ep.idx, ep.title, "failed", [], f"[INTERNAL] {type(e).__name__}: {e}",
+                    ep.idx,
+                    ep.title,
+                    "failed",
+                    [],
+                    f"[INTERNAL] {type(e).__name__}: {e}",
                     ErrorCode.INTERNAL,
                 )
 
@@ -556,9 +578,7 @@ def run_course(
                 ErrorCode.COOKIE_MISSING,
             )
             if not auth_failure and not res.error_code and res.error:
-                auth_failure = any(
-                    c in res.error for c in ("AUTH_REQUIRED", "COOKIE_MISSING")
-                )
+                auth_failure = any(c in res.error for c in ("AUTH_REQUIRED", "COOKIE_MISSING"))
             if auth_failure:
                 stop.set()
                 safe_log("  ⚠ 登录态失效，暂停队列；更新 Cookie 后用 retry 继续，避免整批失败")
@@ -694,11 +714,7 @@ def status(cfg: Config) -> list[dict]:
                     "percent": (
                         (done_ms / total_ms * 100)
                         if total_ms
-                        else (
-                            sum(1 for e in eps if e["status"] == "done") / len(eps) * 100
-                            if eps
-                            else 0.0
-                        )
+                        else (sum(1 for e in eps if e["status"] == "done") / len(eps) * 100 if eps else 0.0)
                     ),
                     "failed": failed,
                     "updated_at": c["updated_at"],

@@ -19,9 +19,10 @@ import hashlib
 import json
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from ..domain.models import Segment
 from ..enrich.frames import _transcript_lines
@@ -57,6 +58,16 @@ from .schema import NotePlan, NoteSummary, PlanSection
 from .text import fmt_segments as _fmt
 from .text import plan_lines as _plan_lines
 from .text import strip_h1 as _strip_h1
+
+__all__ = [
+    "REVIEW_PROMPT",
+    "STRICT_REVIEW_TYPES",
+    "author_note",
+    "plan_note",
+    "refine",
+    "review_once",
+    "write_note",
+]
 
 WRITE_TOOLS_NOTE = """
 
@@ -99,9 +110,7 @@ class WriteTools:
         if at_ms is None:
             return "ERROR: 需要 at_ms 或 ts"
         try:
-            return self.grab(
-                int(at_ms), str(reason), include_image=self.inline_frames
-            )
+            return self.grab(int(at_ms), str(reason), include_image=self.inline_frames)
         except TypeError:
             return self.grab(int(at_ms), str(reason))
 
@@ -125,7 +134,7 @@ class WriteTools:
         except TypeError:
             results = self.grab_many(cleaned)
         parts = []
-        for (at_ms, _reason), result in zip(cleaned, results or []):
+        for (at_ms, _reason), result in zip(cleaned, results or [], strict=False):
             parts.append(f"[{at_ms}ms]\n{result}")
         return "\n\n".join(parts) if parts else "（没有取到画面）"
 
@@ -202,9 +211,11 @@ class WriteTools:
             )
         return tools
 
+
 # 单次能塞进模型的字符上限。中文约 1 字 1 token，留一半余量给提示词和输出。
 PLAN_MAX_CHARS = 40_000
 # 规划预算由 summarize/sampling.py 统一维护。
+
 
 def _emoji_rules(enabled: bool) -> tuple[str, str]:
     return (EMOJI_ON, EMOJI_ON_CHECK) if enabled else (EMOJI_OFF, EMOJI_OFF_CHECK)
@@ -227,18 +238,14 @@ TYPE_LABEL = {
 }
 
 TYPE_GUIDE = {
-    "programming": (
-        "代码要能运行，代码块标注语言；常见报错可以写成易错点，"
-        "按理解需要解释设计原因。"
-    ),
+    "programming": ("代码要能运行，代码块标注语言；常见报错可以写成易错点，按理解需要解释设计原因。"),
     "math": (
         "符号第一次出现时说明含义；定理先条件后结论；推导按理解需要展开。"
         "数学记号用 `$...$` 或 `$$...$$`，只要读者能正常渲染即可。"
     ),
     "language": "语言点按需要给例句和使用场景，区分书面语、口语和易混点。",
     "tool": "按步骤写清操作和预期结果；关键步骤可以配截图、命令或替代做法。",
-    "general": "先给结论和框架，再给论据；需要例子、类比或背景时就用，"
-               "老师原例优先。",
+    "general": "先给结论和框架，再给论据；需要例子、类比或背景时就用，老师原例优先。",
 }
 
 TEACHING_DEPTH_RULES = """关于「延伸」内容：
@@ -359,11 +366,7 @@ def _visual_slice(visual: str, start_ms: int, end_ms: int) -> str:
         blocks.append((cur_ms, cur))
     if not blocks:
         return text
-    return "\n".join(
-        "\n".join(lines)
-        for ms, lines in blocks
-        if start_ms - 5_000 <= ms <= end_ms + 5_000
-    )
+    return "\n".join("\n".join(lines) for ms, lines in blocks if start_ms - 5_000 <= ms <= end_ms + 5_000)
 
 
 def _visual_block(visual: str) -> str:
@@ -377,9 +380,7 @@ def _visual_block(visual: str) -> str:
         return ""
     return (
         "\n画面信息（从视频截图提取，用来纠正转写里听错的产品名/公式/代码；"
-        "与转写冲突时以画面为准，但只在相关小节引用，不要整段照抄）：\n"
-        + text[:24000]
-        + "\n"
+        "与转写冲突时以画面为准，但只在相关小节引用，不要整段照抄）：\n" + text[:24000] + "\n"
     )
 
 
@@ -390,9 +391,7 @@ def _glossary_block(glossary: str) -> str:
         return ""
     return (
         "\n术语表（这些是课程里的规范拼写；同一个概念只用这里的写法，"
-        "不要另造译名或缩写）：\n"
-        + text[:800]
-        + "\n"
+        "不要另造译名或缩写）：\n" + text[:800] + "\n"
     )
 
 
@@ -401,11 +400,7 @@ def _course_map_block(course_map: str) -> str:
     text = (course_map or "").strip()
     if not text:
         return ""
-    return (
-        "\n前面已经讲过的内容（用于衔接，不要重复讲）：\n"
-        + text[:3000]
-        + "\n"
-    )
+    return "\n前面已经讲过的内容（用于衔接，不要重复讲）：\n" + text[:3000] + "\n"
 
 
 def _headings(md: str) -> list[str]:
@@ -422,9 +417,7 @@ def _headings(md: str) -> list[str]:
 
 # 只剥真正的编号：`3. 标题` / `3、标题` / `3 标题`。
 # `## 3.14 与圆周率` 里的 3.14 是数学内容，不能当成“3.”编号。
-_H2_PREFIX = re.compile(
-    r"^##\s+\d{1,3}(?:[.、](?=\s|$|[\u4e00-\u9fff])|\s+)"
-)
+_H2_PREFIX = re.compile(r"^##\s+\d{1,3}(?:[.、](?=\s|$|[\u4e00-\u9fff])|\s+)")
 
 
 def _heading_name(line: str) -> str:
@@ -446,9 +439,28 @@ def _title_key(text: str) -> str:
 
 
 _SHORT_TITLE_SUFFIXES = {
-    "运算", "定义", "性质", "应用", "例题", "详解", "入门", "基础", "总结",
-    "实战", "进阶", "介绍", "概念", "方法", "技巧", "原理", "模型", "实现",
-    "使用", "推导", "证明", "练习",
+    "运算",
+    "定义",
+    "性质",
+    "应用",
+    "例题",
+    "详解",
+    "入门",
+    "基础",
+    "总结",
+    "实战",
+    "进阶",
+    "介绍",
+    "概念",
+    "方法",
+    "技巧",
+    "原理",
+    "模型",
+    "实现",
+    "使用",
+    "推导",
+    "证明",
+    "练习",
 }
 
 
@@ -469,18 +481,20 @@ def _title_is_covered(planned: str, produced: list[str]) -> bool:
         # 2–3 字的核心概念（矩阵/指针/递归）允许带常见教学后缀的写法，
         # 但不把“函数极限”这类不同知识点算成“函数”。
         short, long = (key, other) if len(key) <= len(other) else (other, key)
-        if (
-            2 <= len(short) < 4
-            and long.startswith(short)
-            and long[len(short):] in _SHORT_TITLE_SUFFIXES
-        ):
+        if 2 <= len(short) < 4 and long.startswith(short) and long[len(short) :] in _SHORT_TITLE_SUFFIXES:
             return True
     return False
 
 
 def plan_note(
-    client, course: str, episode: str, segs: list[Segment], *,
-    profile_hint: str = "", glossary: str = "", course_map: str = "",
+    client,
+    course: str,
+    episode: str,
+    segs: list[Segment],
+    *,
+    profile_hint: str = "",
+    glossary: str = "",
+    course_map: str = "",
 ) -> NotePlan:
     profile_block = ""
     if profile_hint:
@@ -491,7 +505,9 @@ def plan_note(
     data = client.chat_json(
         SYSTEM,
         PLAN_PROMPT.format(
-            course=course, episode=episode, lines=_fmt(segs),
+            course=course,
+            episode=episode,
+            lines=_fmt(segs),
             profile_block=profile_block,
             glossary_block=_glossary_block(glossary),
             course_map_block=_course_map_block(course_map),
@@ -516,13 +532,17 @@ def _write(client, prompt: str, tools: WriteTools | None, *, max_tokens: int = 1
     多确认一两帧。
     """
     if tools is not None and tools.enabled():
-        if not hasattr(client, "chat_tools"):   # 假客户端/旧实现：直接单发
+        if not hasattr(client, "chat_tools"):  # 假客户端/旧实现：直接单发
             return client.chat_markdown(SYSTEM, prompt, max_tokens=max_tokens)
         try:
             res = run_agent(
-                client, system=SYSTEM, user=prompt + WRITE_TOOLS_NOTE,
-                tools=tools.build(), max_steps=tools.max_steps,
-                max_tool_calls=tools.max_tool_calls, max_tokens=max_tokens,
+                client,
+                system=SYSTEM,
+                user=prompt + WRITE_TOOLS_NOTE,
+                tools=tools.build(),
+                max_steps=tools.max_steps,
+                max_tool_calls=tools.max_tool_calls,
+                max_tokens=max_tokens,
             )
             tools.used.extend(s.tool for s in res.steps)
             text = _unwrap_outer_fence(res.text)
@@ -534,8 +554,15 @@ def _write(client, prompt: str, tools: WriteTools | None, *, max_tokens: int = 1
 
 
 def write_note(
-    client, course: str, episode: str, plan: NotePlan, segs: list[Segment], *,
-    visual: str = "", glossary: str = "", tools: WriteTools | None = None,
+    client,
+    course: str,
+    episode: str,
+    plan: NotePlan,
+    segs: list[Segment],
+    *,
+    visual: str = "",
+    glossary: str = "",
+    tools: WriteTools | None = None,
     emoji_rule: str = EMOJI_ON,
 ) -> str:
     prompt = WRITE_PROMPT.format(
@@ -555,9 +582,19 @@ def write_note(
 
 
 def write_part(
-    client, course: str, episode: str, plan: NotePlan, segs: list[Segment],
-    idx: int, total: int, *, already: list[str] | None = None, visual: str = "",
-    glossary: str = "", tools: WriteTools | None = None, emoji_rule: str = EMOJI_ON,
+    client,
+    course: str,
+    episode: str,
+    plan: NotePlan,
+    segs: list[Segment],
+    idx: int,
+    total: int,
+    *,
+    already: list[str] | None = None,
+    visual: str = "",
+    glossary: str = "",
+    tools: WriteTools | None = None,
+    emoji_rule: str = EMOJI_ON,
 ) -> str:
     written_block = ""
     if already:
@@ -605,8 +642,7 @@ def write_section_group(
         continued: list[str] = []
         for title in already:
             if any(
-                _title_is_covered(title, [cur]) or _title_is_covered(cur, [title])
-                for cur in current_titles
+                _title_is_covered(title, [cur]) or _title_is_covered(cur, [title]) for cur in current_titles
             ):
                 continued.append(title)
             else:
@@ -618,26 +654,22 @@ def write_section_group(
                 + "\n"
             )
         if continued:
-            written_block += (
-                "\n本组是同一知识点的续写块：接着上一块写，不要重新定义已经讲过的内容。\n"
-            )
+            written_block += "\n本组是同一知识点的续写块：接着上一块写，不要重新定义已经讲过的内容。\n"
     existing_block = ""
     if existing.strip():
         existing_block = (
             "\n这一节已有草稿，但内容偏薄。请保留其中正确的内容，并依据本组原文"
             "把老师展开的解释、例子、推导补足；输出完整的 ## 小节，不要只给增量。\n"
-            "现有草稿：\n"
-            + existing.strip()[:6000]
-            + "\n"
+            "现有草稿：\n" + existing.strip()[:6000] + "\n"
         )
     section_lines = "\n".join(
         (
             f"{i}. {sec.title}［{sec.role or '内容'}］"
             f"{('：' + sec.hint) if sec.hint else ''}"
             + (
-                f"（约 {ms_to_ts(min(s.start_ms for s in part))}"
-                f"–{ms_to_ts(max(s.end_ms for s in part))}）"
-                if part else ""
+                f"（约 {ms_to_ts(min(s.start_ms for s in part))}–{ms_to_ts(max(s.end_ms for s in part))}）"
+                if part
+                else ""
             )
         )
         for i, (_pi, sec, part) in enumerate(group, start=1)
@@ -675,27 +707,28 @@ def write_section_group(
 def _group_cache_signature(group: list[tuple[int, PlanSection, list[Segment]]]) -> str:
     items = [
         [
-            idx, sec.title, sec.role or "", sec.hint or "",
-            sec.from_line, sec.to_line,
-            segs[0].id if segs else "", segs[-1].id if segs else "", len(segs),
-            hashlib.sha1(
-                "".join(s.text for s in segs).encode("utf-8")
-            ).hexdigest(),
+            idx,
+            sec.title,
+            sec.role or "",
+            sec.hint or "",
+            sec.from_line,
+            sec.to_line,
+            segs[0].id if segs else "",
+            segs[-1].id if segs else "",
+            len(segs),
+            hashlib.sha1("".join(s.text for s in segs).encode("utf-8")).hexdigest(),
         ]
         for idx, sec, segs in group
     ]
-    return hashlib.sha1(
-        json.dumps(items, ensure_ascii=False).encode("utf-8")
-    ).hexdigest()
+    return hashlib.sha1(json.dumps(items, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 def _plan_cache_signature(plan: NotePlan, salt: str, group_limit: int) -> str:
-    items = [
-        [s.title, s.from_line, s.to_line] for s in plan.sections
-    ]
+    items = [[s.title, s.from_line, s.to_line] for s in plan.sections]
     payload = json.dumps(
         [salt, group_limit, plan.content_type, plan.learner_goal, items],
-        ensure_ascii=False, sort_keys=True,
+        ensure_ascii=False,
+        sort_keys=True,
     )
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()
 
@@ -754,9 +787,7 @@ def _write_by_plan_groups(
     used: set[str] = set()
     failures = 0
     failed: list[tuple[int, PlanSection, list[Segment]]] = []
-    cache_path = (
-        partial_dir / "summary.groups.json" if partial_dir is not None else None
-    )
+    cache_path = partial_dir / "summary.groups.json" if partial_dir is not None else None
     plan_sig = _plan_cache_signature(plan, partial_salt, group_limit)
     cache_path, group_cache = _load_group_cache(cache_path, plan_sig)
 
@@ -775,17 +806,30 @@ def _write_by_plan_groups(
         group_segs.sort(key=lambda s: s.start_ms)
         start_ms = group_segs[0].start_ms if group_segs else 0
         end_ms = max((s.end_ms for s in group_segs), default=0)
-        tools = WriteTools(
-            grab=grab,
-            grab_many=grab_many,
-            segments=usable,
-            inline_frames=inline_frames,
-        ) if write_tools else None
+        tools = (
+            WriteTools(
+                grab=grab,
+                grab_many=grab_many,
+                segments=usable,
+                inline_frames=inline_frames,
+            )
+            if write_tools
+            else None
+        )
         try:
             part = write_section_group(
-                client, course, episode, plan, group, num, total,
-                already=written[-8:], visual=_visual_slice(visual, start_ms, end_ms),
-                glossary=glossary, tools=tools, emoji_rule=emoji_rule,
+                client,
+                course,
+                episode,
+                plan,
+                group,
+                num,
+                total,
+                already=written[-8:],
+                visual=_visual_slice(visual, start_ms, end_ms),
+                glossary=glossary,
+                tools=tools,
+                emoji_rule=emoji_rule,
             )
         except Exception as e:
             if isinstance(e, TransNoteError) and (
@@ -826,9 +870,7 @@ def _write_by_plan_groups(
             if log:
                 log(f"  第 {i}/{len(groups)} 组复用上次完成稿")
             continue
-        source_chars = sum(
-            len(seg.text) for _idx, _sec, segs in group for seg in segs
-        )
+        source_chars = sum(len(seg.text) for _idx, _sec, segs in group for seg in segs)
         started = time.monotonic()
         before_used = set(used)
         before_frames: list[dict] = []
@@ -844,11 +886,10 @@ def _write_by_plan_groups(
             extra_frames = []
             if frame_snapshot:
                 try:
-                    before_images = {
-                        str(f.get("image") or "") for f in before_frames
-                    }
+                    before_images = {str(f.get("image") or "") for f in before_frames}
                     extra_frames = [
-                        dict(f) for f in (frame_snapshot() or [])
+                        dict(f)
+                        for f in (frame_snapshot() or [])
                         if str(f.get("image") or "") not in before_images
                     ]
                 except Exception:
@@ -929,11 +970,10 @@ def _write_by_plan_groups(
                 if ok and parts:
                     extra_frames = []
                     if frame_snapshot:
-                        before_images = {
-                            str(f.get("image") or "") for f in before_frames
-                        }
+                        before_images = {str(f.get("image") or "") for f in before_frames}
                         extra_frames = [
-                            dict(f) for f in (frame_snapshot() or [])
+                            dict(f)
+                            for f in (frame_snapshot() or [])
                             if str(f.get("image") or "") not in before_images
                         ]
                     group_cache["groups"][retry_key] = {
@@ -947,11 +987,13 @@ def _write_by_plan_groups(
     # 补写阶段会把多个失败组合并/拆开，不能再按“成功一组减一次”计数。
     # 直接看失败组里的小节是否已被最终标题覆盖，断点文件才能准确清理。
     if failed:
-        failures = len({
-            (idx, _title_key(sec.title))
-            for idx, sec, _segs in failed
-            if not _title_is_covered(sec.title, written)
-        })
+        failures = len(
+            {
+                (idx, _title_key(sec.title))
+                for idx, sec, _segs in failed
+                if not _title_is_covered(sec.title, written)
+            }
+        )
     else:
         failures = 0
 
@@ -1041,10 +1083,15 @@ def _repair_plan_coverage(
     if not draft.strip() or not plan.sections:
         return draft
     report = analyze(
-        draft, sections=[], segments=usable,
-        plan=plan, plan_segments=plan_segments,
-        plan_sections=len(plan.sections), require_emoji=False,
-        content_type=plan.content_type, visual=visual,
+        draft,
+        sections=[],
+        segments=usable,
+        plan=plan,
+        plan_segments=plan_segments,
+        plan_sections=len(plan.sections),
+        require_emoji=False,
+        content_type=plan.content_type,
+        visual=visual,
     )
     missing = [t for t in report.missing_plan_sections if t][:limit]
     if not missing:
@@ -1066,10 +1113,18 @@ def _repair_plan_coverage(
         end_ms = max(s.end_ms for s in segs)
         try:
             part = write_section_group(
-                client, course, episode, plan, [(idx, sec, segs)], 1, 1,
+                client,
+                course,
+                episode,
+                plan,
+                [(idx, sec, segs)],
+                1,
+                1,
                 already=_headings(draft)[-8:],
                 visual=_visual_slice(visual, start_ms, end_ms),
-                glossary=glossary, tools=None, emoji_rule=emoji_rule,
+                glossary=glossary,
+                tools=None,
+                emoji_rule=emoji_rule,
             )
         except Exception as e:
             if isinstance(e, TransNoteError) and (
@@ -1104,7 +1159,8 @@ def _replace_h2_section(draft: str, extra: str, title: str) -> str:
     key = _title_key(title)
     target_idx = next(
         (
-            i for i, (other_key, _body) in enumerate(blocks)
+            i
+            for i, (other_key, _body) in enumerate(blocks)
             if other_key == key or _title_is_covered(title, [other_key])
         ),
         None,
@@ -1113,20 +1169,13 @@ def _replace_h2_section(draft: str, extra: str, title: str) -> str:
     if target_idx is None:
         return draft
     target_key = blocks[target_idx][0]
-    other_existing = {
-        other_key for i, (other_key, _body) in enumerate(blocks) if i != target_idx
-    }
+    other_existing = {other_key for i, (other_key, _body) in enumerate(blocks) if i != target_idx}
     keep: list[str] = []
     for extra_key, body in extra_blocks:
         # 模型常沿用草稿里的漂移标题（“内存模型详解”），这份主块必须保留；
         # 只过滤和“其他”已有小节重名的顺手多写块。
-        is_target = (
-            extra_key in {key, target_key}
-            or _title_is_covered(title, [extra_key])
-        )
-        if not is_target and any(
-            _title_is_covered(extra_key, [other_key]) for other_key in other_existing
-        ):
+        is_target = extra_key in {key, target_key} or _title_is_covered(title, [extra_key])
+        if not is_target and any(_title_is_covered(extra_key, [other_key]) for other_key in other_existing):
             continue
         keep.append(body)
     if not keep:
@@ -1179,9 +1228,8 @@ def _repair_thin_sections(
             continue
         ratio = len(pure_body) / max(1, source_chars)
         # 开场/导学/课程定位多为口语铺垫，允许更短；核心知识点要求更高。
-        background = (
-            (sec.role or "") == "背景"
-            or any(x in title for x in ("课程定位", "开场", "导学", "学习建议"))
+        background = (sec.role or "") == "背景" or any(
+            x in title for x in ("课程定位", "开场", "导学", "学习建议")
         )
         threshold = min(thin_ratio, 0.18) if background else thin_ratio
         if ratio >= threshold:
@@ -1196,15 +1244,20 @@ def _repair_thin_sections(
         if sum(len(s.text) for s in segs) > 15000:
             prompt_segs = _sample_for_plan(segs, 15000)
         try:
-            already = [
-                h for h in _headings(draft)
-                if not _title_is_covered(sec.title, [h])
-            ]
+            already = [h for h in _headings(draft) if not _title_is_covered(sec.title, [h])]
             part = write_section_group(
-                client, course, episode, plan, [(idx, sec, prompt_segs)], 1, 1,
+                client,
+                course,
+                episode,
+                plan,
+                [(idx, sec, prompt_segs)],
+                1,
+                1,
                 already=already[-8:],
                 visual=_visual_slice(visual, start_ms, end_ms),
-                glossary=glossary, tools=None, emoji_rule=emoji_rule,
+                glossary=glossary,
+                tools=None,
+                emoji_rule=emoji_rule,
                 existing=body,
             )
         except Exception as e:
@@ -1222,18 +1275,13 @@ def _repair_thin_sections(
         pure_body = image_ref.sub("", body)
         if len(pure_part) < len(pure_body) * 1.15:
             if log:
-                log(
-                    f"  深度补写正文没有变长"
-                    f"（{len(pure_body)}→{len(pure_part)} 字），保留原稿"
-                )
+                log(f"  深度补写正文没有变长（{len(pure_body)}→{len(pure_part)} 字），保留原稿")
             continue
         if any(token in body and token not in part for token in ("```", "$$")):
             if log:
                 log("  深度补写丢了原稿的代码块/块级公式，保留原稿")
             continue
-        missing_images = [
-            ref for ref in image_ref.findall(body) if ref not in part
-        ]
+        missing_images = [ref for ref in image_ref.findall(body) if ref not in part]
         if missing_images:
             part = part.rstrip() + "\n\n" + "\n".join(missing_images)
         updated = _replace_h2_section(draft, part, sec.title)
@@ -1325,8 +1373,13 @@ def merge_by_headings(parts: list[str]) -> str:
 
 
 def merge_parts(
-    client, course: str, episode: str, plan: NotePlan, parts: list[str],
-    *, glossary: str = "",
+    client,
+    course: str,
+    episode: str,
+    plan: NotePlan,
+    parts: list[str],
+    *,
+    glossary: str = "",
 ) -> str:
     joined = "\n\n".join(f"<片段{i}>\n{p}\n</片段{i}>" for i, p in enumerate(parts, start=1))
     # 合并稿要和"各段拼接"同量级，输出预算跟着输入长度走；上限封顶避免浪费。
@@ -1375,18 +1428,29 @@ def _write_legacy_long(
         on_progress(0.1, "规划结构")
     parts = []
     written: list[str] = []
-    tools = WriteTools(
-        grab=grab, grab_many=grab_many, segments=usable, inline_frames=inline_frames
-    ) if write_tools else None
+    tools = (
+        WriteTools(grab=grab, grab_many=grab_many, segments=usable, inline_frames=inline_frames)
+        if write_tools
+        else None
+    )
     for i, unit in enumerate(units, start=1):
         if on_progress:
             frac = 0.15 + 0.55 * (i - 1) / len(units)
             on_progress(frac, f"撰写第 {i}/{len(units)} 段")
         try:
             part = write_part(
-                client, course, episode, plan, unit, i, len(units),
-                already=written[-8:], visual=visual, glossary=glossary,
-                tools=tools, emoji_rule=emoji_rule,
+                client,
+                course,
+                episode,
+                plan,
+                unit,
+                i,
+                len(units),
+                already=written[-8:],
+                visual=visual,
+                glossary=glossary,
+                tools=tools,
+                emoji_rule=emoji_rule,
             )
         except Exception as e:
             if isinstance(e, TransNoteError) and (
@@ -1413,22 +1477,21 @@ def _write_legacy_long(
     joined = merge_by_headings(parts)
     try:
         merged = merge_parts(
-            client, course, episode, plan, parts, glossary=glossary,
+            client,
+            course,
+            episode,
+            plan,
+            parts,
+            glossary=glossary,
         )
     except Exception as e:
-        if isinstance(e, TransNoteError) and (
-            e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID
-        ):
+        if isinstance(e, TransNoteError) and (e.code in AUTH_ERRORS or e.code == ErrorCode.CONFIG_INVALID):
             raise
         merge_fallback = True
         if log:
             log(f"  合并调用失败（{type(e).__name__}: {e}），改用各段标题合并")
         merged = ""
-    if (
-        not merged
-        or not _usable_revision(joined, merged)
-        or len(merged) < len(joined) * 0.8
-    ):
+    if not merged or not _usable_revision(joined, merged) or len(merged) < len(joined) * 0.8:
         if merged and log:
             log(f"  合并稿疑似丢内容（{len(merged)}/{len(joined)} 字），改用各段拼接")
         merge_fallback = True
@@ -1490,8 +1553,13 @@ def author_note(
         plan_started = time.monotonic()
         if plan is None:
             plan = plan_note(
-                client, course, episode, usable, profile_hint=course_profile,
-                glossary=glossary, course_map=course_map,
+                client,
+                course,
+                episode,
+                usable,
+                profile_hint=course_profile,
+                glossary=glossary,
+                course_map=course_map,
             )
         plan_cost = "沿用 outline" if reused_plan else f"{time.monotonic() - plan_started:.0f}s"
         _say(
@@ -1502,13 +1570,22 @@ def author_note(
         if on_progress:
             on_progress(0.45, "撰写正文")
         # 短讲稿已经把全文给了模型，只可能缺"画面"这一路信息
-        tools = WriteTools(
-            grab=grab, grab_many=grab_many, inline_frames=inline_frames
-        ) if ((grab or grab_many) and write_tools) else None
+        tools = (
+            WriteTools(grab=grab, grab_many=grab_many, inline_frames=inline_frames)
+            if ((grab or grab_many) and write_tools)
+            else None
+        )
         draft_started = time.monotonic()
         draft = write_note(
-            client, course, episode, plan, usable,
-            visual=visual, glossary=glossary, tools=tools, emoji_rule=emoji_rule,
+            client,
+            course,
+            episode,
+            plan,
+            usable,
+            visual=visual,
+            glossary=glossary,
+            tools=tools,
+            emoji_rule=emoji_rule,
         )
         _say(f"  初稿：{len(draft)} 字（{time.monotonic() - draft_started:.0f}s）")
         if tools is not None:
@@ -1519,8 +1596,13 @@ def author_note(
         plan_segments = _sample_for_plan(usable, plan_budget_chars)
         if plan is None:
             plan = plan_note(
-                client, course, episode, plan_segments, profile_hint=course_profile,
-                glossary=glossary, course_map=course_map,
+                client,
+                course,
+                episode,
+                plan_segments,
+                profile_hint=course_profile,
+                glossary=glossary,
+                course_map=course_map,
             )
         group_limit = min(10000, max(6000, max_chars // 2))
         plan_groups = _group_plan_sections(plan, plan_segments, usable, group_limit)
@@ -1528,14 +1610,26 @@ def author_note(
         if plan_groups and len(plan.sections) >= 2:
             _say(f"  按知识点组撰写：{len(plan_groups)} 组（跳过全量合并）")
             draft, group_failures, group_used = _write_by_plan_groups(
-                client, course, episode, plan, plan_groups, usable,
-                visual=visual, glossary=glossary,
-                grab=grab, grab_many=grab_many,
-                inline_frames=inline_frames, write_tools=write_tools,
-                emoji_rule=emoji_rule, group_limit=group_limit,
-                partial_dir=partial_dir, partial_salt=partial_salt,
-                frame_snapshot=frame_snapshot, frame_restore=frame_restore,
-                on_progress=on_progress, log=log,
+                client,
+                course,
+                episode,
+                plan,
+                plan_groups,
+                usable,
+                visual=visual,
+                glossary=glossary,
+                grab=grab,
+                grab_many=grab_many,
+                inline_frames=inline_frames,
+                write_tools=write_tools,
+                emoji_rule=emoji_rule,
+                group_limit=group_limit,
+                partial_dir=partial_dir,
+                partial_salt=partial_salt,
+                frame_snapshot=frame_snapshot,
+                frame_restore=frame_restore,
+                on_progress=on_progress,
+                log=log,
             )
             part_failures += group_failures
             write_used.update(group_used)
@@ -1547,9 +1641,22 @@ def author_note(
         if not draft.strip():
             # 旧路径：分段写作 + 模型合并。只在分组不可用/失败时使用。
             draft, legacy_failures, legacy_merge_fallback, legacy_used = _write_legacy_long(
-                client, course, episode, plan, usable, sections or [],
-                max_chars, visual, glossary, grab, grab_many,
-                inline_frames, write_tools, emoji_rule, on_progress, _say,
+                client,
+                course,
+                episode,
+                plan,
+                usable,
+                sections or [],
+                max_chars,
+                visual,
+                glossary,
+                grab,
+                grab_many,
+                inline_frames,
+                write_tools,
+                emoji_rule,
+                on_progress,
+                _say,
             )
             part_failures += legacy_failures
             merge_fallback = legacy_merge_fallback
@@ -1559,12 +1666,30 @@ def author_note(
     # 只做确定性判断 + 最多两次定向写作，不做整篇重审。
     if draft.strip():
         draft = _repair_plan_coverage(
-            client, course, episode, plan, plan_segments, usable, draft,
-            visual=visual, glossary=glossary, emoji_rule=emoji_rule, log=_say,
+            client,
+            course,
+            episode,
+            plan,
+            plan_segments,
+            usable,
+            draft,
+            visual=visual,
+            glossary=glossary,
+            emoji_rule=emoji_rule,
+            log=_say,
         )
         draft = _repair_thin_sections(
-            client, course, episode, plan, plan_segments, usable, draft,
-            visual=visual, glossary=glossary, emoji_rule=emoji_rule, log=_say,
+            client,
+            course,
+            episode,
+            plan,
+            plan_segments,
+            usable,
+            draft,
+            visual=visual,
+            glossary=glossary,
+            emoji_rule=emoji_rule,
+            log=_say,
         )
 
     math_check = MATH_CHECK if plan.content_type == "math" else ""
@@ -1618,10 +1743,15 @@ def author_note(
     else:
         # 旧审校路径：仅在明确关闭 factcheck 时使用，保留给兼容测试/实验。
         quality = analyze(
-            draft, sections=sections or [], segments=usable,
-            plan=plan, plan_segments=plan_segments,
-            plan_sections=len(plan.sections), require_emoji=emoji,
-            content_type=plan.content_type, visual=visual,
+            draft,
+            sections=sections or [],
+            segments=usable,
+            plan=plan,
+            plan_segments=plan_segments,
+            plan_sections=len(plan.sections),
+            require_emoji=emoji,
+            content_type=plan.content_type,
+            visual=visual,
         )
         if quality.missing_sections:
             _say(f"  初稿疑似漏写：{'、'.join(quality.missing_sections[:3])}")
@@ -1631,14 +1761,24 @@ def author_note(
             if on_progress:
                 on_progress(0.86, "审校")
             draft, score, rounds = refine(
-                client, draft, usable,
-                max_rounds=max_review_rounds, threshold=quality_threshold,
-                hints=quality.warnings, log=log, issues_out=review_issues,
+                client,
+                draft,
+                usable,
+                max_rounds=max_review_rounds,
+                threshold=quality_threshold,
+                hints=quality.warnings,
+                log=log,
+                issues_out=review_issues,
                 final_issues_out=final_review_issues,
-                sections=sections or [], plan=plan, plan_segments=plan_segments,
-                plan_sections=len(plan.sections), require_emoji=emoji,
-                content_type=plan.content_type, visual=visual,
-                emoji_check=emoji_check, math_check=math_check,
+                sections=sections or [],
+                plan=plan,
+                plan_segments=plan_segments,
+                plan_sections=len(plan.sections),
+                require_emoji=emoji,
+                content_type=plan.content_type,
+                visual=visual,
+                emoji_check=emoji_check,
+                math_check=math_check,
             )
 
     # 事实核查/旧审校之后做确定性格式自愈：未闭合围栏、表格、公式定界符等
@@ -1657,10 +1797,15 @@ def author_note(
 
     # 最终稿再算一次：这才是要落盘、要跨版本比较的那份
     quality = analyze(
-        draft, sections=sections or [], segments=usable,
-        plan=plan, plan_segments=plan_segments,
-        plan_sections=len(plan.sections), require_emoji=emoji,
-        content_type=plan.content_type, visual=visual,
+        draft,
+        sections=sections or [],
+        segments=usable,
+        plan=plan,
+        plan_segments=plan_segments,
+        plan_sections=len(plan.sections),
+        require_emoji=emoji,
+        content_type=plan.content_type,
+        visual=visual,
     )
     _say(f"  质检：{quality.summary_line()}")
 

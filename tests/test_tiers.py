@@ -24,9 +24,7 @@ from transnote.quality import (
 
 def test_builtin_tiers_cover_note_generation_not_only_asr() -> None:
     """档位必须同时影响转写、分章和审校，而不只是字幕。"""
-    draft, fast, balanced, thorough = (
-        TIERS["draft"], TIERS["fast"], TIERS["balanced"], TIERS["thorough"]
-    )
+    draft, fast, balanced, thorough = (TIERS["draft"], TIERS["fast"], TIERS["balanced"], TIERS["thorough"])
     assert draft.review_rounds == 0
     assert fast.review_rounds == 1
     assert balanced.review_rounds == 2
@@ -118,8 +116,7 @@ def test_legacy_review_config_is_migrated(tmp_path: Path) -> None:
     """旧配置里的 llm.max_review_rounds 不应导致启动报错。"""
     p = tmp_path / "config.yaml"
     p.write_text(
-        "llm:\n  max_review_rounds: 1\n  quality_threshold: 75\n"
-        "quality:\n  profile: balanced\n",
+        "llm:\n  max_review_rounds: 1\n  quality_threshold: 75\nquality:\n  profile: balanced\n",
         encoding="utf-8",
     )
     cfg = Config.load(p)

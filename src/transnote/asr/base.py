@@ -6,9 +6,10 @@ M0 用 faster-whisper 跑通链路；中文质量更好的 SenseVoice 是 M1 的
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import Protocol
 
 
 @dataclass(slots=True)

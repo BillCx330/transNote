@@ -68,7 +68,7 @@ class SourceIndex:
     _grams: dict[str, set[str]]
 
     @classmethod
-    def build(cls, spans: list[SourceSpan]) -> "SourceIndex":
+    def build(cls, spans: list[SourceSpan]) -> SourceIndex:
         clean: list[SourceSpan] = []
         grams: dict[str, set[str]] = {}
         for span in spans:
@@ -88,12 +88,11 @@ class SourceIndex:
         cls,
         segments: list[dict] | None = None,
         visual_text: str = "",
-    ) -> "SourceIndex":
+    ) -> SourceIndex:
         """从已经序列化的 segments 或纯画面文字构建索引。"""
         spans: list[SourceSpan] = []
         transcript = [
-            (str(seg.get("text") or "").strip(), int(seg.get("start_ms") or 0))
-            for seg in (segments or [])
+            (str(seg.get("text") or "").strip(), int(seg.get("start_ms") or 0)) for seg in (segments or [])
         ]
         # 单句 span 会让“默认超时 / 是 120 秒”这种跨句事实既检不出也验不过。
         # 用 3 句滑动窗口建索引，允许模型引用跨句原文；检索仍只取 Top-K。

@@ -52,9 +52,7 @@ def test_transcribe_is_serialized(monkeypatch, tmp_path: Path) -> None:
     wav = tmp_path / "a.wav"
     wav.write_bytes(b"")
 
-    threads = [
-        threading.Thread(target=eng.transcribe, args=(wav, 10_000)) for _ in range(3)
-    ]
+    threads = [threading.Thread(target=eng.transcribe, args=(wav, 10_000)) for _ in range(3)]
     for t in threads:
         t.start()
     for t in threads:
@@ -80,9 +78,9 @@ def test_resume_without_decodable_audio_does_not_shift_timestamps(monkeypatch, t
 
     chunks = eng.transcribe(wav, 60_000, start_ms=30_000)
 
-    assert chunks[0].start_ms == 0          # 没有加 30s 偏移
-    assert seen["input"] == str(wav)        # 没有假装传了裁剪后的数组
-    assert seen["total"] == 60_000          # 时长也回到全长
+    assert chunks[0].start_ms == 0  # 没有加 30s 偏移
+    assert seen["input"] == str(wav)  # 没有假装传了裁剪后的数组
+    assert seen["total"] == 60_000  # 时长也回到全长
 
 
 def test_vad_settings_reach_the_model(monkeypatch, tmp_path: Path) -> None:
@@ -199,18 +197,17 @@ def test_resume_still_offsets_when_audio_is_decodable(monkeypatch, tmp_path: Pat
     eng = _engine(monkeypatch, fake_run)
     monkeypatch.setattr(
         "transnote.asr.faster_whisper._read_wav",
-        lambda _p, start=0: np.zeros(
-            max(0, 16000 * 60 - int(start * 16)), dtype=np.float32
-        ),
+        lambda _p, start=0: np.zeros(max(0, 16000 * 60 - int(start * 16)), dtype=np.float32),
     )
     wav = tmp_path / "a.wav"
     wav.write_bytes(b"")
 
     chunks = eng.transcribe(wav, 60_000, start_ms=30_000)
 
-    assert seen["len"] == 16000 * 30        # 只把后半段交给模型
+    assert seen["len"] == 16000 * 30  # 只把后半段交给模型
     assert seen["total"] == 30_000
-    assert chunks[0].start_ms == 30_000     # 输出时间戳补回偏移
+    assert chunks[0].start_ms == 30_000  # 输出时间戳补回偏移
+
 
 def test_read_wav_chunked_matches_pcm(tmp_path: Path) -> None:
     """分块解码不能改样本；同时覆盖 16k/mono/s16le 的快速路径。"""

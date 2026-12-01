@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from transnote.render.sanitize import normalize_math, sanitize
+from transnote.render.sanitize import sanitize
 
 
 def test_math_wrapped_in_inline_code_is_unwrapped():
@@ -53,7 +53,7 @@ def test_empty_and_duplicate_headings_removed():
     md = "## 矩阵\n\n## 矩阵\n\n##\n\n### 明细"
     r = sanitize(md)
     assert "## 1. 矩阵" in r.text
-    assert r.text.count("矩阵") == 1          # 重复标题被删
+    assert r.text.count("矩阵") == 1  # 重复标题被删
     assert "### 明细" in r.text
     assert any("重复" in f for f in r.fixes)
     assert any("空标题" in f for f in r.fixes)
@@ -83,7 +83,7 @@ def test_timestamps_stripped():
 def test_html_anchor_stripped():
     r = sanitize('<a id="sec_02"></a>\n## 02 标题')
     assert "<a id=" not in r.text
-    assert "## 1. 标题" in r.text   # 原编号 02 被统一重排
+    assert "## 1. 标题" in r.text  # 原编号 02 被统一重排
 
 
 def test_punct_normalized_in_chinese():
@@ -96,11 +96,7 @@ def test_punct_normalized_in_chinese():
 def test_table_cells_keep_math_and_code_pipes():
     from transnote.render.sanitize import _split_table_cells
 
-    md = (
-        "| 公式 | 代码 |\n|---|---|\n"
-        "| $|A|$ | `a|b` |\n"
-        "| $P(A|B)$ | x |\n"
-    )
+    md = "| 公式 | 代码 |\n|---|---|\n| $|A|$ | `a|b` |\n| $P(A|B)$ | x |\n"
     r = sanitize(md)
     rows = [ln for ln in r.text.splitlines() if ln.strip().startswith("|")]
     assert all(len(_split_table_cells(line)) == 2 for line in rows)
@@ -147,9 +143,9 @@ def test_empty_input():
 
 def test_math_not_converted_inside_fenced_code():
     """代码里的正则 `\\(\\d+\\)` 不能被当成 LaTeX 转换。"""
-    md = "前文\n```python\nre.sub(r\"\\((\\d+)\\)\", r\"[\\1]\", s)\n```\n"
+    md = '前文\n```python\nre.sub(r"\\((\\d+)\\)", r"[\\1]", s)\n```\n'
     r = sanitize(md)
-    assert "r\"\\((\\d+)\\)\"" in r.text
+    assert 'r"\\((\\d+)\\)"' in r.text
     assert "$(\\d+)$" not in r.text
 
 
@@ -187,10 +183,10 @@ def test_normalize_math_is_exported_safely_from_render():
 
     assert via_markdown is via_sanitize
 
-    src = "```python\nre.sub(r\"\\(\\d+\\)\", \"\", s)\n```\n\n行内 \\(x\\)"
+    src = '```python\nre.sub(r"\\(\\d+\\)", "", s)\n```\n\n行内 \\(x\\)'
     out = via_markdown(src)
-    assert r"\(\d+\)" in out      # 代码块里的正则原样保留
-    assert "$x$" in out           # 代码块外的定界符被统一
+    assert r"\(\d+\)" in out  # 代码块里的正则原样保留
+    assert "$x$" in out  # 代码块外的定界符被统一
 
 
 def test_fence_languages_with_symbols_are_recognized():

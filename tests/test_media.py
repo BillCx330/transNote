@@ -39,15 +39,15 @@ def test_wav_duration(tmp_path: Path):
 def test_ensure_complete_passes_when_matching(tmp_path: Path):
     p = tmp_path / "a.wav"
     _write_wav(p, 10.0)
-    ensure_complete(p, 10_000)          # 不应抛
-    ensure_complete(p, 10_400)          # 4% 差距，在容差内
+    ensure_complete(p, 10_000)  # 不应抛
+    ensure_complete(p, 10_400)  # 4% 差距，在容差内
 
 
 def test_ensure_complete_rejects_truncated(tmp_path: Path):
     p = tmp_path / "a.wav"
-    _write_wav(p, 3.0)                   # 只下了 3 秒
+    _write_wav(p, 3.0)  # 只下了 3 秒
     with pytest.raises(RetryableError) as ei:
-        ensure_complete(p, 1407_000)     # 实际 23 分钟
+        ensure_complete(p, 1407_000)  # 实际 23 分钟
     assert ei.value.code == ErrorCode.NETWORK
     assert ei.value.retryable
     assert "截断" in ei.value.message
@@ -56,7 +56,7 @@ def test_ensure_complete_rejects_truncated(tmp_path: Path):
 def test_ensure_complete_skips_unknown_duration(tmp_path: Path):
     p = tmp_path / "a.wav"
     _write_wav(p, 1.0)
-    ensure_complete(p, None)             # 不知道预期就不校验
+    ensure_complete(p, None)  # 不知道预期就不校验
     ensure_complete(p, 0)
 
 

@@ -28,18 +28,43 @@ _EMOJI = re.compile("[\U0001f300-\U0001faff\u2600-\u27bf\u2b00-\u2bff]")
 # 覆盖率归零：实跑里 1 分钟新闻把 Copilot 听成 CELINE，笔记写 Copilot 就全不命中。
 _ASCII2 = re.compile(r"^[A-Za-z]{2}$")
 _STOP = {
-    "我们", "你们", "他们", "这个", "那个", "什么", "就是", "然后", "所以", "因为",
-    "可以", "一个", "没有", "这样", "那么", "如果", "还是", "已经", "但是", "而且",
-    "不是", "时候", "现在", "知道", "大家", "这里", "那里", "一下", "东西", "问题",
+    "我们",
+    "你们",
+    "他们",
+    "这个",
+    "那个",
+    "什么",
+    "就是",
+    "然后",
+    "所以",
+    "因为",
+    "可以",
+    "一个",
+    "没有",
+    "这样",
+    "那么",
+    "如果",
+    "还是",
+    "已经",
+    "但是",
+    "而且",
+    "不是",
+    "时候",
+    "现在",
+    "知道",
+    "大家",
+    "这里",
+    "那里",
+    "一下",
+    "东西",
+    "问题",
 }
 # 含这些字的二元组基本是"跨词碎片"（式的、的计、我们…），当关键词会把覆盖率算低
 _FUNC_CHARS = set("的了是在和就都也很与及或者我你他她它这那有没个们上下来去到说要做对给被把从以")
 _PARA_SKIP = ("#", "|", "```", ">", "-", "*", "!", "[")
 _ORDERED_PREFIX = re.compile(r"^\d+[.、]\s")
 
-_RAW_TRANSCRIPT_BLOCK = re.compile(
-    r"<details\b[^>]*>\s*<summary>[^<]*原始转写[\s\S]*?</details>", re.I
-)
+_RAW_TRANSCRIPT_BLOCK = re.compile(r"<details\b[^>]*>\s*<summary>[^<]*原始转写[\s\S]*?</details>", re.I)
 
 
 def _strip_fences(md: str) -> str:
@@ -191,9 +216,7 @@ def _syntax_issues(md: str) -> tuple[list[str], list[str], dict[str, int]]:
             found = _python_issues(code)
             if found:
                 info["code_errors"] += len(found)
-                soft.extend(
-                    f"代码块第 {start} 行起：{msg}" for msg in found[:2]
-                )
+                soft.extend(f"代码块第 {start} 行起：{msg}" for msg in found[:2])
         elif lang == "json":
             try:
                 json.loads(code)
@@ -320,7 +343,7 @@ def _title_key(text: str) -> str:
     因为字符串不同而误报漏写。
     """
     s = str(text or "")
-    s = re.sub(r"［[^］]*］\s*$", "", s)      # 末尾 ［步骤］/［延伸］
+    s = re.sub(r"［[^］]*］\s*$", "", s)  # 末尾 ［步骤］/［延伸］
     s = _EMOJI.sub("", s)
     s = _normalize(s)
     s = re.sub(r"^(老师补充|老师延伸|延伸|补充|案例|示例)", "", s)
@@ -379,6 +402,7 @@ def _top_terms(segments: list[Segment], limit: int = 10) -> list[str]:
             continue
         for g in _bigrams(seg.text):
             freq[g] = freq.get(g, 0) + 1
+
     # 至少在 2 段里出现，避免把口癖当关键词；再排掉高频虚词
     def _ok(g: str, *, strict: bool) -> bool:
         if len(g) != 2 or _ASCII2.match(g) or g in _STOP:
@@ -407,9 +431,7 @@ def _top_terms(segments: list[Segment], limit: int = 10) -> list[str]:
     return out
 
 
-def _plan_coverage(
-    md: str, plan: NotePlan | None, plan_segments: list[Segment] | None
-) -> list[str]:
+def _plan_coverage(md: str, plan: NotePlan | None, plan_segments: list[Segment] | None) -> list[str]:
     """知识点级漏写检查：规划里每块对应的转写词，在笔记正文里找不找得到。
 
     时间窗覆盖（`_coverage`）看的是"整节有没有写"，这里看的是"规划里的

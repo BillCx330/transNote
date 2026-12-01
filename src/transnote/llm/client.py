@@ -15,7 +15,7 @@ import re
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import httpx
 
@@ -47,7 +47,7 @@ class Usage:
     completion_tokens: int = 0
     retries: int = 0
 
-    def add(self, other: "Usage") -> None:
+    def add(self, other: Usage) -> None:
         self.calls += other.calls
         self.prompt_tokens += other.prompt_tokens
         self.completion_tokens += other.completion_tokens
@@ -147,7 +147,7 @@ class LlmClient:
             except Exception:
                 pass
 
-    def __enter__(self) -> "LlmClient":
+    def __enter__(self) -> LlmClient:
         return self
 
     def __exit__(self, *_exc) -> None:
@@ -168,24 +168,18 @@ class LlmClient:
             "x-opencode-session": self.session_id,
         }
         last: Exception | None = None
-        prompt_chars = len(
-            json.dumps(payload.get("messages") or [], ensure_ascii=False)
-        )
+        prompt_chars = len(json.dumps(payload.get("messages") or [], ensure_ascii=False))
         max_tokens = payload.get("max_tokens")
         for attempt in range(self.max_retries + 1):
             attempt_started = time.monotonic()
             http = self._client()
             # read timeout 会被服务端慢速分块/心跳重置；这里再加一道总时长看门狗。
-            timer = threading.Timer(
-                max(0.1, float(self.timeout_s)), self._abort_request, args=(http,)
-            )
+            timer = threading.Timer(max(0.1, float(self.timeout_s)), self._abort_request, args=(http,))
             timer.daemon = True
             timer.start()
             try:
                 try:
-                    r = http.post(
-                        f"{self.base_url}/chat/completions", json=payload, headers=headers
-                    )
+                    r = http.post(f"{self.base_url}/chat/completions", json=payload, headers=headers)
                 finally:
                     timer.cancel()
                 if r.status_code == 429 or r.status_code >= 500:
@@ -201,26 +195,30 @@ class LlmClient:
                         self._no_reasoning_effort = True
                         payload = {k: v for k, v in payload.items() if k != "reasoning_effort"}
                         continue
-                    raise FatalError(
-                        ErrorCode.LLM_FAILED, f"HTTP {r.status_code}: {body}"
-                    )
+                    raise FatalError(ErrorCode.LLM_FAILED, f"HTTP {r.status_code}: {body}")
                 return r.json()
             except (httpx.HTTPError, RuntimeError, ValueError) as e:
                 last = e
                 if attempt >= self.max_retries:
                     logger.warning(
                         "LLM 请求最终失败（%s/%s, prompt=%s字, max_tokens=%s, %.1fs）：%s",
-                        attempt + 1, self.max_retries + 1,
-                        prompt_chars, max_tokens,
-                        time.monotonic() - attempt_started, e,
+                        attempt + 1,
+                        self.max_retries + 1,
+                        prompt_chars,
+                        max_tokens,
+                        time.monotonic() - attempt_started,
+                        e,
                     )
                     break
                 self.usage.retries += 1
                 logger.warning(
                     "LLM 请求失败/超时（attempt %s/%s, prompt=%s字, max_tokens=%s, %.1fs），准备重试：%s",
-                    attempt + 1, self.max_retries + 1,
-                    prompt_chars, max_tokens,
-                    time.monotonic() - attempt_started, e,
+                    attempt + 1,
+                    self.max_retries + 1,
+                    prompt_chars,
+                    max_tokens,
+                    time.monotonic() - attempt_started,
+                    e,
                 )
                 # 网络抖动/超时/5xx：给足 2/6/15 秒退避，避免 185P 批量跑
                 # 因一次短时断网直接丢掉整组。
@@ -349,7 +347,10 @@ class LlmClient:
             {"role": "system", "content": system},
             {"role": "user", "content": user},
             {"role": "assistant", "content": content[:2000]},
-            {"role": "user", "content": "上面的输出不是合法 JSON。请重新输出，只给 JSON 对象，不要任何解释和代码块标记。"},
+            {
+                "role": "user",
+                "content": "上面的输出不是合法 JSON。请重新输出，只给 JSON 对象，不要任何解释和代码块标记。",
+            },
         ]
         data = self._post(payload)
         self._charge(data)
@@ -383,9 +384,7 @@ class LlmClient:
 
         # 思考型模型（如 deepseek-flash 直接调用）可能把预算全花在思维链上，
         # 正文为空。这时自动放大预算重试一次，而不是让上层降级成抽取式。
-        need_more = (not content and msg.get("reasoning_content")) or (
-            content and self._truncated(data)
-        )
+        need_more = (not content and msg.get("reasoning_content")) or (content and self._truncated(data))
         if need_more and payload["max_tokens"] < _MAX_TOKENS_CEILING:
             payload["max_tokens"] = min(_MAX_TOKENS_CEILING, payload["max_tokens"] * 3)
             data = self._post(payload)
@@ -419,9 +418,7 @@ class LlmClient:
                 continue
             b64 = base64.b64encode(path.read_bytes()).decode("ascii")
             mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
-            parts.append(
-                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}
-            )
+            parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
         if len(parts) == 1:
             raise FatalError(ErrorCode.LLM_FAILED, "没有可用的图片")
         payload = {

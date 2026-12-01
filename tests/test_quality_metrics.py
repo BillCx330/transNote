@@ -13,7 +13,11 @@ from transnote.summarize.schema import NotePlan, PlanSection
 
 def _seg(sid: str, text: str, start: int = 0, flags: list[str] | None = None) -> Segment:
     return Segment(
-        id=sid, start_ms=start, end_ms=start + 10_000, text=text, source="asr",
+        id=sid,
+        start_ms=start,
+        end_ms=start + 10_000,
+        text=text,
+        source="asr",
         flags=flags or [],
     )
 
@@ -28,10 +32,24 @@ def _sections() -> tuple[list[Section], list[Segment]]:
         _seg("b2", rank * 2, 30_000),
     ]
     secs = [
-        Section(id="s1", idx=1, title="行列式的计算", start_ms=0, end_ms=20_000,
-                seg_ids=["a1", "a2"], source="view_point"),
-        Section(id="s2", idx=2, title="特征值与对角化", start_ms=20_000, end_ms=40_000,
-                seg_ids=["b1", "b2"], source="view_point"),
+        Section(
+            id="s1",
+            idx=1,
+            title="行列式的计算",
+            start_ms=0,
+            end_ms=20_000,
+            seg_ids=["a1", "a2"],
+            source="view_point",
+        ),
+        Section(
+            id="s2",
+            idx=2,
+            title="特征值与对角化",
+            start_ms=20_000,
+            end_ms=40_000,
+            seg_ids=["b1", "b2"],
+            source="view_point",
+        ),
     ]
     return secs, segs
 
@@ -166,8 +184,9 @@ def test_single_section_has_no_coverage_verdict():
         _seg("a1", "这是一段很长的讲稿，讲了矩阵的秩和线性方程组的关系，也讲了怎么求基础解系。" * 3, 0),
         _seg("a2", "接着讲特征值和特征向量，以及相似对角化的条件。" * 3, 10_000),
     ]
-    sec = Section(id="s1", idx=1, title="全文", start_ms=0, end_ms=20_000,
-                  seg_ids=["a1", "a2"], source="view_point")
+    sec = Section(
+        id="s1", idx=1, title="全文", start_ms=0, end_ms=20_000, seg_ids=["a1", "a2"], source="view_point"
+    )
     r = analyze("## 1. 别的完全不相关的内容\n\n随便写点东西。", sections=[sec], segments=segs)
     assert r.coverage == 1.0
     assert r.missing_sections == []
@@ -184,8 +203,8 @@ def test_over_expansion_is_only_a_metric():
 
 def test_moderate_expansion_on_short_transcript_is_not_flagged():
     """1 分钟讲稿写 2000 字属于结构化开销，不该天天报警。"""
-    segs = [_seg("a1", "微软发布了新功能" * 20, 0)]        # 160 字
-    note = "## 1. 概览\n\n" + ("结构化说明与步骤。" * 100)   # 约 900 字
+    segs = [_seg("a1", "微软发布了新功能" * 20, 0)]  # 160 字
+    note = "## 1. 概览\n\n" + ("结构化说明与步骤。" * 100)  # 约 900 字
     r = analyze(note, segments=segs)
     assert r.char_ratio > 3
     assert not any("补写过多" in w for w in r.warnings)
@@ -195,8 +214,7 @@ def test_raw_transcript_details_are_not_counted_as_body():
     """include_raw_subtitle 附加的整段转写不属于正文，不能抬高字数/重复度。"""
     body = "## 1. 📦 元组\n\n元组用小括号定义，一旦创建就不能修改。\n"
     raw = (
-        "<details>\n<summary>原始转写（2 段）</summary>\n\n"
-        "元组用小括号定义。\n元组不能修改。\n\n</details>\n"
+        "<details>\n<summary>原始转写（2 段）</summary>\n\n元组用小括号定义。\n元组不能修改。\n\n</details>\n"
     )
     plain = analyze(body)
     with_raw = analyze(body + "\n" + raw)
@@ -243,10 +261,7 @@ def test_unclosed_code_fence_is_flagged():
 
 
 def test_low_conf_ratio_is_not_a_content_warning():
-    segs = [
-        _seg(f"a{i}", "这是一句转写内容 " * 4, i * 1000, ["low_conf"] if i < 4 else [])
-        for i in range(6)
-    ]
+    segs = [_seg(f"a{i}", "这是一句转写内容 " * 4, i * 1000, ["low_conf"] if i < 4 else []) for i in range(6)]
     r = analyze("## 1. 内容\n\n正文。", segments=segs)
     assert not any("置信度" in w for w in r.warnings)
 
@@ -254,9 +269,7 @@ def test_low_conf_ratio_is_not_a_content_warning():
 def test_currency_and_frame_paths_do_not_create_false_formula_warnings():
     from transnote.summarize.quality import _math_format_issues, _structure_issues
 
-    body = (
-        "## 1. 价格\n\n价格 $19.9，截图 ![画面 00:01](frames/frame_0.jpg)。\n"
-    )
+    body = "## 1. 价格\n\n价格 $19.9，截图 ![画面 00:01](frames/frame_0.jpg)。\n"
     hard, _soft, _info = _structure_issues(body)
     assert not any("$" in h for h in hard)
     assert _math_format_issues(body, "math") == []
@@ -272,8 +285,7 @@ def test_code_fence_heading_does_not_flip_visual_marker():
 
 def test_list_heavy_note_is_not_a_duplicate_warning():
     md = "## 1. 📋 问答\n\n" + "\n".join(
-        f"- 这是第 {i} 条回答，内容足够长，用于说明列表型笔记不适合用段落重复率判断。"
-        for i in range(24)
+        f"- 这是第 {i} 条回答，内容足够长，用于说明列表型笔记不适合用段落重复率判断。" for i in range(24)
     )
     r = analyze(md)
     assert r.paragraphs == 0
@@ -289,10 +301,12 @@ def _plan_fixture() -> tuple[NotePlan, list[Segment]]:
         _seg("p3", eig, 20_000),
         _seg("p4", eig, 30_000),
     ]
-    plan = NotePlan(sections=[
-        PlanSection(title="行列式的计算", role="定义", from_line=1, to_line=2),
-        PlanSection(title="特征值与对角化", role="规则", from_line=3, to_line=4),
-    ])
+    plan = NotePlan(
+        sections=[
+            PlanSection(title="行列式的计算", role="定义", from_line=1, to_line=2),
+            PlanSection(title="特征值与对角化", role="规则", from_line=3, to_line=4),
+        ]
+    )
     return plan, segs
 
 
@@ -340,10 +354,7 @@ def test_plan_section_keeps_from_to_roundtrip():
 
 def test_plan_knowledge_point_coverage_flags_missing_point():
     plan, plan_segs = _plan_fixture()
-    note = (
-        "## 1. 📦 行列式的计算\n\n"
-        "行列式按行展开，用代数余子式逐项计算，余子式是划掉行列后的行列式。\n"
-    )
+    note = "## 1. 📦 行列式的计算\n\n行列式按行展开，用代数余子式逐项计算，余子式是划掉行列后的行列式。\n"
     r = analyze(note, plan=plan, plan_segments=plan_segs)
     assert r.missing_plan_sections == ["特征值与对角化"]
     assert not any("漏写知识点" in w for w in r.warnings)

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from transnote.config import Config
-from transnote.domain.models import Course, Episode, Page
+from transnote.domain.models import Course, Episode
 from transnote.render.markdown import course_folder_name, note_basename
 from transnote.store.artifacts import ArtifactStore
 from transnote.store.db import Database
@@ -107,7 +107,8 @@ def test_delete_course_data_and_notes(tmp_path, monkeypatch):
     client, _ = _client(monkeypatch, cfg)
     with client:
         ok = client.request(
-            "DELETE", "/api/courses/BVtest",
+            "DELETE",
+            "/api/courses/BVtest",
             json={"records": True, "data": True, "notes": True},
         )
         assert ok.status_code == 200, ok.text
@@ -124,7 +125,8 @@ def test_delete_episode_note_only_keeps_record_and_artifacts(tmp_path, monkeypat
     client, _ = _client(monkeypatch, cfg)
     with client:
         r = client.request(
-            "DELETE", "/api/courses/BVtest/episodes/1",
+            "DELETE",
+            "/api/courses/BVtest/episodes/1",
             json={"records": False, "data": False, "notes": True},
         )
         assert r.status_code == 200, r.text

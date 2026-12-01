@@ -74,8 +74,7 @@ class Database:
                 return
             row = conn.execute(
                 "SELECT count(*) AS n FROM sqlite_master "
-                "WHERE type='table' AND name IN (%s)"
-                % ",".join("?" * len(_REQUIRED_TABLES)),
+                f"WHERE type='table' AND name IN ({','.join('?' * len(_REQUIRED_TABLES))})",
                 _REQUIRED_TABLES,
             ).fetchone()
             if int(row["n"]) != len(_REQUIRED_TABLES):
@@ -89,15 +88,25 @@ class Database:
         ts = now_iso()
         self.conn.execute(
             """
-            INSERT INTO courses (id, source_url, bvid, title, up_name, cover_url, structure, created_at, updated_at)
+            INSERT INTO courses (
+                id, source_url, bvid, title, up_name, cover_url,
+                structure, created_at, updated_at
+            )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 title=excluded.title, up_name=excluded.up_name, cover_url=excluded.cover_url,
                 structure=excluded.structure, updated_at=excluded.updated_at
             """,
             (
-                course.id, course.source_url, course.bvid, course.title,
-                course.up_name, course.cover_url, course.structure, ts, ts,
+                course.id,
+                course.source_url,
+                course.bvid,
+                course.title,
+                course.up_name,
+                course.cover_url,
+                course.structure,
+                ts,
+                ts,
             ),
         )
         self.conn.commit()
@@ -111,8 +120,15 @@ class Database:
                 title=excluded.title, duration_ms=excluded.duration_ms, cid=excluded.cid
             """,
             (
-                ep.id, ep.course_id, ep.idx, ep.bvid, ep.cid,
-                ep.title, ep.duration_ms, ep.page_url, now_iso(),
+                ep.id,
+                ep.course_id,
+                ep.idx,
+                ep.bvid,
+                ep.cid,
+                ep.title,
+                ep.duration_ms,
+                ep.page_url,
+                now_iso(),
             ),
         )
         self.conn.commit()
@@ -171,7 +187,9 @@ class Database:
         ts = now_iso()
         for stage in stages:
             self.conn.execute(
-                "INSERT OR IGNORE INTO jobs (episode_id, stage, status, updated_at) VALUES (?, ?, 'pending', ?)",
+                "INSERT OR IGNORE INTO jobs "
+                "(episode_id, stage, status, updated_at) "
+                "VALUES (?, ?, 'pending', ?)",
                 (ep_id, stage, ts),
             )
         self.conn.commit()
@@ -192,7 +210,9 @@ class Database:
         )
         self.conn.commit()
 
-    def finish_job(self, ep_id: str, stage: str, status: str, code: str | None = None, msg: str | None = None) -> None:
+    def finish_job(
+        self, ep_id: str, stage: str, status: str, code: str | None = None, msg: str | None = None
+    ) -> None:
         self.conn.execute(
             """
             UPDATE jobs SET status=?, error_code=?, error_msg=?, lease_until=NULL, updated_at=?
@@ -206,8 +226,7 @@ class Database:
         """长阶段心跳：避免 600s 租约在 3 小时课上提前过期。"""
         lease = (datetime.now(UTC) + timedelta(seconds=lease_s)).strftime("%Y-%m-%dT%H:%M:%S")
         self.conn.execute(
-            "UPDATE jobs SET lease_until=?, updated_at=? "
-            "WHERE episode_id=? AND stage=? AND status='running'",
+            "UPDATE jobs SET lease_until=?, updated_at=? WHERE episode_id=? AND stage=? AND status='running'",
             (lease, now_iso(), ep_id, stage),
         )
         self.conn.commit()
@@ -221,9 +240,7 @@ class Database:
             """,
             (now_iso(), now_iso()),
         )
-        self.conn.execute(
-            "UPDATE episodes SET status='pending' WHERE status='running'"
-        )
+        self.conn.execute("UPDATE episodes SET status='pending' WHERE status='running'")
         self.conn.commit()
         return cur.rowcount
 
@@ -250,7 +267,8 @@ class Database:
     def clear_episode_artifacts(self, ep_id: str) -> None:
         self.conn.execute("DELETE FROM artifacts WHERE episode_id = ?", (ep_id,))
         self.conn.execute(
-            "UPDATE jobs SET status='pending', attempts=0, error_code=NULL, error_msg=NULL WHERE episode_id = ?",
+            "UPDATE jobs SET status='pending', attempts=0, "
+            "error_code=NULL, error_msg=NULL WHERE episode_id = ?",
             (ep_id,),
         )
         self.conn.commit()
@@ -297,9 +315,16 @@ class Database:
             VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)
             """,
             (
-                course_id, source_url, title, kind, quality, course_profile,
+                course_id,
+                source_url,
+                title,
+                kind,
+                quality,
+                course_profile,
                 json.dumps(config or {}, ensure_ascii=False, default=str),
-                int(total or 0), log_path, now_iso(),
+                int(total or 0),
+                log_path,
+                now_iso(),
             ),
         )
         self.conn.commit()
@@ -307,9 +332,20 @@ class Database:
 
     def update_run(self, run_id: int, **fields) -> None:
         allowed = {
-            "course_id", "source_url", "title", "kind", "status", "quality",
-            "course_profile", "config_json", "total", "done", "failed",
-            "error", "log_path", "finished_at",
+            "course_id",
+            "source_url",
+            "title",
+            "kind",
+            "status",
+            "quality",
+            "course_profile",
+            "config_json",
+            "total",
+            "done",
+            "failed",
+            "error",
+            "log_path",
+            "finished_at",
         }
         unknown = set(fields) - allowed
         if unknown:
@@ -394,12 +430,13 @@ class Database:
         artifacts: list[dict] = []
         if ids:
             marks = ",".join("?" * len(ids))
-            jobs = [dict(r) for r in self.conn.execute(
-                f"SELECT * FROM jobs WHERE episode_id IN ({marks})", ids
-            )]
-            artifacts = [dict(r) for r in self.conn.execute(
-                f"SELECT * FROM artifacts WHERE episode_id IN ({marks})", ids
-            )]
+            jobs = [
+                dict(r) for r in self.conn.execute(f"SELECT * FROM jobs WHERE episode_id IN ({marks})", ids)
+            ]
+            artifacts = [
+                dict(r)
+                for r in self.conn.execute(f"SELECT * FROM artifacts WHERE episode_id IN ({marks})", ids)
+            ]
         return {
             "course": dict(course),
             "episodes": [dict(e) for e in episodes],
@@ -411,12 +448,10 @@ class Database:
         ep = self.get_episode(course_id, idx)
         if ep is None:
             return {}
-        jobs = [dict(r) for r in self.conn.execute(
-            "SELECT * FROM jobs WHERE episode_id = ?", (ep["id"],)
-        )]
-        artifacts = [dict(r) for r in self.conn.execute(
-            "SELECT * FROM artifacts WHERE episode_id = ?", (ep["id"],)
-        )]
+        jobs = [dict(r) for r in self.conn.execute("SELECT * FROM jobs WHERE episode_id = ?", (ep["id"],))]
+        artifacts = [
+            dict(r) for r in self.conn.execute("SELECT * FROM artifacts WHERE episode_id = ?", (ep["id"],))
+        ]
         return {"episode": dict(ep), "jobs": jobs, "artifacts": artifacts}
 
     def restore_course_records(self, records: dict, *, commit: bool = True) -> None:
@@ -431,9 +466,15 @@ class Database:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                course["id"], course["source_url"], course.get("bvid"),
-                course["title"], course.get("up_name"), course.get("cover_url"),
-                course["structure"], course["created_at"], course["updated_at"],
+                course["id"],
+                course["source_url"],
+                course.get("bvid"),
+                course["title"],
+                course.get("up_name"),
+                course.get("cover_url"),
+                course["structure"],
+                course["created_at"],
+                course["updated_at"],
             ),
         )
         for ep in records.get("episodes") or []:
@@ -445,10 +486,18 @@ class Database:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    ep["id"], ep["course_id"], ep["idx"], ep["bvid"], ep["cid"],
-                    ep["title"], ep.get("duration_ms"), ep["page_url"],
-                    ep.get("status") or "pending", ep.get("subtitle_source"),
-                    ep.get("coverage"), ep["created_at"],
+                    ep["id"],
+                    ep["course_id"],
+                    ep["idx"],
+                    ep["bvid"],
+                    ep["cid"],
+                    ep["title"],
+                    ep.get("duration_ms"),
+                    ep["page_url"],
+                    ep.get("status") or "pending",
+                    ep.get("subtitle_source"),
+                    ep.get("coverage"),
+                    ep["created_at"],
                 ),
             )
         self._restore_jobs_artifacts(records)
@@ -468,10 +517,18 @@ class Database:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                ep["id"], ep["course_id"], ep["idx"], ep["bvid"], ep["cid"],
-                ep["title"], ep.get("duration_ms"), ep["page_url"],
-                ep.get("status") or "pending", ep.get("subtitle_source"),
-                ep.get("coverage"), ep["created_at"],
+                ep["id"],
+                ep["course_id"],
+                ep["idx"],
+                ep["bvid"],
+                ep["cid"],
+                ep["title"],
+                ep.get("duration_ms"),
+                ep["page_url"],
+                ep.get("status") or "pending",
+                ep.get("subtitle_source"),
+                ep.get("coverage"),
+                ep["created_at"],
             ),
         )
         self._restore_jobs_artifacts(records)
@@ -488,9 +545,14 @@ class Database:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    job["episode_id"], job["stage"], job.get("status") or "pending",
-                    int(job.get("attempts") or 0), job.get("lease_until"),
-                    job.get("worker_id"), job.get("error_code"), job.get("error_msg"),
+                    job["episode_id"],
+                    job["stage"],
+                    job.get("status") or "pending",
+                    int(job.get("attempts") or 0),
+                    job.get("lease_until"),
+                    job.get("worker_id"),
+                    job.get("error_code"),
+                    job.get("error_msg"),
                     job.get("updated_at") or now_iso(),
                 ),
             )
@@ -502,8 +564,13 @@ class Database:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    art["key"], art["episode_id"], art["stage"], art["path"],
-                    art.get("bytes"), art.get("sha256"), art["config_fp"],
+                    art["key"],
+                    art["episode_id"],
+                    art["stage"],
+                    art["path"],
+                    art.get("bytes"),
+                    art.get("sha256"),
+                    art["config_fp"],
                     art.get("created_at") or now_iso(),
                 ),
             )
@@ -531,10 +598,16 @@ class Database:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                kind, course_id, episode_idx, title, trash_dir,
+                kind,
+                course_id,
+                episode_idx,
+                title,
+                trash_dir,
                 json.dumps(records or {}, ensure_ascii=False, default=str),
                 json.dumps(files or [], ensure_ascii=False, default=str),
-                backup_path, created, expires,
+                backup_path,
+                created,
+                expires,
             ),
         )
         self.conn.commit()
@@ -543,9 +616,7 @@ class Database:
     def list_trash(self, limit: int = 100, include_restored: bool = False) -> list[sqlite3.Row]:
         limit = max(1, min(500, int(limit or 100)))
         where = "" if include_restored else "WHERE restored_at IS NULL"
-        return list(self.conn.execute(
-            f"SELECT * FROM trash {where} ORDER BY id DESC LIMIT ?", (limit,)
-        ))
+        return list(self.conn.execute(f"SELECT * FROM trash {where} ORDER BY id DESC LIMIT ?", (limit,)))
 
     def list_expired_trash(self, before: str, limit: int = 500) -> list[sqlite3.Row]:
         """按创建时间取过期条目（含已恢复），供清理接口分页循环。
@@ -554,18 +625,18 @@ class Database:
         SQL 按条件筛选，删完一页再取下一页。
         """
         limit = max(1, min(500, int(limit or 500)))
-        return list(self.conn.execute(
-            "SELECT * FROM trash WHERE created_at < ? ORDER BY id LIMIT ?",
-            (before, limit),
-        ))
+        return list(
+            self.conn.execute(
+                "SELECT * FROM trash WHERE created_at < ? ORDER BY id LIMIT ?",
+                (before, limit),
+            )
+        )
 
     def get_trash(self, trash_id: int) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM trash WHERE id = ?", (int(trash_id),)).fetchone()
 
     def mark_trash_restored(self, trash_id: int) -> None:
-        self.conn.execute(
-            "UPDATE trash SET restored_at = ? WHERE id = ?", (now_iso(), int(trash_id))
-        )
+        self.conn.execute("UPDATE trash SET restored_at = ? WHERE id = ?", (now_iso(), int(trash_id)))
         self.conn.commit()
 
     def delete_trash(self, trash_id: int) -> None:
@@ -574,10 +645,12 @@ class Database:
 
     def purge_expired_trash(self, before: str | None = None) -> list[sqlite3.Row]:
         cutoff = before or now_iso()
-        rows = list(self.conn.execute(
-            "SELECT * FROM trash WHERE restored_at IS NULL AND expires_at IS NOT NULL AND expires_at < ?",
-            (cutoff,),
-        ))
+        rows = list(
+            self.conn.execute(
+                "SELECT * FROM trash WHERE restored_at IS NULL AND expires_at IS NOT NULL AND expires_at < ?",
+                (cutoff,),
+            )
+        )
         for row in rows:
             self.conn.execute("DELETE FROM trash WHERE id = ?", (row["id"],))
         self.conn.commit()

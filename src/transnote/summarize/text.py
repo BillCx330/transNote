@@ -13,10 +13,7 @@ def fmt_segments(segs: list[Segment], *, with_ts: bool = False) -> str:
     `with_ts=True` 时再附上 `mm:ss`，写作模型才能可靠地调用取帧工具。
     """
     if with_ts:
-        return "\n".join(
-            f"[{i} {ms_to_ts(s.start_ms)}] {s.text}"
-            for i, s in enumerate(segs, start=1)
-        )
+        return "\n".join(f"[{i} {ms_to_ts(s.start_ms)}] {s.text}" for i, s in enumerate(segs, start=1))
     return "\n".join(f"[{i}] {s.text}" for i, s in enumerate(segs, start=1))
 
 

@@ -22,7 +22,11 @@ from pathlib import Path
 from typing import Any
 
 from ..errors import (
-    RETRYABLE, ErrorCode, FatalError, RetryableError, TransNoteError,
+    RETRYABLE,
+    ErrorCode,
+    FatalError,
+    RetryableError,
+    TransNoteError,
 )
 from ..util.ratelimit import RateLimiter
 
@@ -201,8 +205,7 @@ class BiliClient:
         if first is not None:
             subs = (first.get("subtitle") or {}).get("subtitles") or []
             has_preferred = bool(
-                prefer_lang
-                and any(s.get("lan") in prefer_lang and s.get("subtitle_url") for s in subs)
+                prefer_lang and any(s.get("lan") in prefer_lang and s.get("subtitle_url") for s in subs)
             )
             # v2 的 AI 字幕偶尔会串到别的视频（实测 P46：102 句无关内容），
             # wbi 才是本集。只要偏好语言里有 AI 字幕，就必须再查一次 wbi；
@@ -217,9 +220,7 @@ class BiliClient:
                 return first
 
         try:
-            second = self.get_json(
-                "https://api.bilibili.com/x/player/wbi/v2", params
-            ).get("data") or {}
+            second = self.get_json("https://api.bilibili.com/x/player/wbi/v2", params).get("data") or {}
         except TransNoteError as e:
             if first is not None:
                 return first
@@ -231,9 +232,9 @@ class BiliClient:
         merged = dict(first)
         subtitles: list[dict] = []
         seen: set[tuple[str, str]] = set()
-        for sub in (
-            (first.get("subtitle") or {}).get("subtitles") or []
-        ) + ((second.get("subtitle") or {}).get("subtitles") or []):
+        for sub in ((first.get("subtitle") or {}).get("subtitles") or []) + (
+            (second.get("subtitle") or {}).get("subtitles") or []
+        ):
             key = (
                 str(sub.get("lan") or ""),
                 str(sub.get("id_str") or sub.get("subtitle_url") or ""),
