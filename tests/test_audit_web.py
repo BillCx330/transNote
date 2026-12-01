@@ -109,7 +109,9 @@ def _clean_runtime_state():
 # ------------------------------------------------------------------ Host / 文档
 
 
-def test_host_whitelist_blocks_rebinding_and_openapi_is_disabled():
+def test_host_whitelist_blocks_rebinding_and_openapi_is_disabled(tmp_path, monkeypatch):
+    cfg = Config(app={"data_dir": tmp_path / "data"}, base_dir=tmp_path)
+    monkeypatch.setattr(web_app, "_cfg", lambda: cfg)
     assert web_app.app.openapi_url is None
     assert web_app.app.docs_url is None
     assert web_app.app.redoc_url is None
