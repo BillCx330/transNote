@@ -188,7 +188,7 @@ def test_vision_reasoning_effort_is_independent() -> None:
     assert cfg.stage_fingerprint()["frames"]["vision_reasoning_effort"] is None
 
 
-def test_funasr_provider_is_rejected_early(tmp_path: Path) -> None:
+def test_unknown_asr_provider_is_rejected(tmp_path: Path) -> None:
     p = _write(tmp_path, "asr: {provider: funasr}\n")
-    with pytest.raises(Exception, match="FunASR"):
+    with pytest.raises(Exception, match="faster-whisper"):
         Config.load(p)

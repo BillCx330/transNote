@@ -69,8 +69,4 @@ def build_engine(
             vad_enabled=vad_enabled,
             vad_max_segment_ms=vad_max_segment_ms,
         )
-    if provider == "funasr":
-        from .funasr_engine import FunAsrEngine
-
-        return FunAsrEngine(model=model, device=device, language=language)
     raise ValueError(f"未知的转写引擎：{provider}")

@@ -82,7 +82,7 @@ The main runtime dependencies are installed from PyPI and are not bundled in
 this repository. Their licenses are declared by their respective packages;
 the principal ones are:
 
-- typer, rich, pydantic, pydantic-settings, Jinja2, fastapi, uvicorn,
+- typer, rich, pydantic, Jinja2, fastapi, uvicorn,
   python-docx, faster-whisper: MIT/BSD-compatible permissive licenses.
 - httpx: BSD-3-Clause.
 - tenacity: Apache-2.0.
@@ -93,8 +93,7 @@ the principal ones are:
 
 Optional CUDA wheels (`nvidia-cublas-cu12`, `nvidia-cudnn-cu12`) are
 proprietary NVIDIA distributions; installing them is the user's choice and
-they are not redistributed here. FunASR, if installed, remains under its own
-upstream license.
+they are not redistributed here.
 
 ## External tools and models
 
