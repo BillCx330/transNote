@@ -31,7 +31,7 @@ transNote is a local, single-user tool:
   endpoints. Only configure endpoints you trust.
 - Generated notes, screenshots, and downloaded media may contain third-party
   copyrighted material. This is a content-licensing issue, not a server
-  vulnerability; see the “使用边界与版权” section in the README.
+  vulnerability; see the “隐私、版权与合规” section in the README.
 
 ## Supported versions
 

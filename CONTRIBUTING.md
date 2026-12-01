@@ -4,7 +4,7 @@ Thanks for taking a look at transNote. Please keep changes focused and small.
 
 ## Before you start
 
-- Read the “使用边界与版权” section in `README.md`. Do not add downloaded
+- Read the “隐私、版权与合规” section in `README.md`. Do not add downloaded
   videos, subtitles, screenshots, generated course notes, cookies, API keys,
   or other users’ data to the repository.
 - The project is licensed under MIT; by contributing you agree that your

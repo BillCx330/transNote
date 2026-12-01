@@ -19,7 +19,7 @@ DEFAULT_CONFIG_PATHS = (Path("config.yaml"), Path("config.yml"))
 
 # 曾经写在配置里、但从来没有（或不该有）消费点的字段。
 # 加载时静默丢弃，而不是让 extra="forbid" 把整份配置判死——用户升级后
-# 应该"少一个不起作用的开关"，不该"启动失败"。见 docs/10-review-fix-plan.md P1-1。
+# 应该"少一个不起作用的开关"，不该"启动失败"。
 _LEGACY_KEYS: dict[str, tuple[str, ...]] = {
     "app": ("log_level", "debug_dump"),
     "segment": ("window_ms",),

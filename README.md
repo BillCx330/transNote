@@ -8,6 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
+[![CI](https://github.com/BillCx330/transNote/actions/workflows/ci.yml/badge.svg)](https://github.com/BillCx330/transNote/actions/workflows/ci.yml)
 [![Local-first](https://img.shields.io/badge/local--first-127.0.0.1-success.svg)](#隐私版权与合规)
 
 </div>
@@ -55,6 +56,9 @@
 ### 1. 安装
 
 ```bash
+git clone https://github.com/BillCx330/transNote.git
+cd transNote
+
 python -m venv .venv
 
 # Windows
@@ -253,7 +257,7 @@ data/courses/<bvid>/episodes/p001/
 - 哔哩哔哩用户协议对自动化访问/批量获取有明确限制；批量或自动化处理前请确认你已获得平台许可。本项目不构成平台授权，也不保证使用方式符合平台条款。
 - 仓库不附带视频、字幕、截图或生成的课程笔记；`data/`、`notes/`、`secrets/`、`config.yaml` 已被 `.gitignore` 排除。
 
-更完整的许可证、平台条款和同类项目对比见 [docs/legal-assessment.md](docs/legal-assessment.md)。这不是法律意见；如用于商业场景，请咨询专业律师。
+更完整的许可证、平台条款和同类项目对比见 [LEGAL.md](LEGAL.md)。这不是法律意见；如用于商业场景，请咨询专业律师。
 
 ## 开发
 
@@ -275,14 +279,9 @@ node --check src/transnote/web/static/js/pages/reader.js
 
 ## 文档
 
-| 文档 | 内容 |
-|---|---|
-| [docs/00-current-status.md](docs/00-current-status.md) | 当前状态与规划 |
-| [docs/08-runbook.md](docs/08-runbook.md) | 处理流程、参数与场景手册 |
-| [docs/09-handover.md](docs/09-handover.md) | 交接与未完成事项 |
-| [docs/11-progress-and-quality.md](docs/11-progress-and-quality.md) | 改动说明与实测数据 |
-| [docs/12-web-ui.md](docs/12-web-ui.md) | Web UI 路由与设计 |
-| [docs/legal-assessment.md](docs/legal-assessment.md) | 许可证、平台条款与同类项目初步评估 |
+- [LEGAL.md](LEGAL.md) — 许可证、平台条款与同类项目初步评估
+- [CONTRIBUTING.md](CONTRIBUTING.md) — 贡献指南
+- [SECURITY.md](SECURITY.md) — 安全问题报告
 
 ## 许可证
 

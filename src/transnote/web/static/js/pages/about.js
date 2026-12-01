@@ -33,10 +33,11 @@ export default async function about() {
         <div class="hint">截图可以内联到正文；事实核查只阻塞错误归属、虚构视频细节和可证伪事实，不限制作者补充与延伸。</div>
       </div></div></div>
       <div class="card"><div class="card-head"><h3>文档</h3></div><div class="card-body stack">
-        <div class="hint">项目文档在仓库的 <code>docs/</code>：当前状态、运行手册、交接清单、质量与进度。</div>
-        <div class="summary-row"><span>当前状态</span><b>docs/00-current-status.md</b></div>
-        <div class="summary-row"><span>运行手册</span><b>docs/08-runbook.md</b></div>
-        <div class="summary-row"><span>交接清单</span><b>docs/09-handover.md</b></div>
+        <div class="hint">公开文档在仓库根目录：README、LEGAL.md、CONTRIBUTING.md、SECURITY.md。</div>
+        <div class="summary-row"><span>使用说明</span><b>README.md</b></div>
+        <div class="summary-row"><span>许可证与合规</span><b>LEGAL.md</b></div>
+        <div class="summary-row"><span>贡献指南</span><b>CONTRIBUTING.md</b></div>
+        <div class="summary-row"><span>安全问题</span><b>SECURITY.md</b></div>
       </div></div>
       <div class="card"><div class="card-head"><h3>提示</h3></div><div class="card-body"><div class="mini">这个服务只监听本机，没有多用户鉴权。不要把它暴露到公网；删除操作会先进入回收站（默认保留 30 天），清理前请确认范围。B 站请求有最小间隔，批量跑很多集时建议适当调大。</div></div></div>
     </div>`;

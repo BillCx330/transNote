@@ -10,6 +10,8 @@ data/
 notes/
 secrets/
 config.yaml
+# Local/archived internal docs; public legal notes live in LEGAL.md
+docs/
 config.yml
 .env
 

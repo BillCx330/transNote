@@ -10,7 +10,18 @@ requires-python = ">=3.11"
 readme = "README.md"
 authors = [{ name = "transNote contributors" }]
 license = { text = "MIT" }
-keywords = ["bilibili", "course-notes", "transcription", "whisper", "llm", "markdown"]
+keywords = [
+  "bilibili",
+  "course-notes",
+  "lecture-notes",
+  "transcription",
+  "whisper",
+  "llm",
+  "markdown",
+  "obsidian",
+  "docx",
+  "local-first",
+]
 classifiers = [
   "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
@@ -32,6 +43,11 @@ dependencies = [
   "httpx>=0.27",
   "opencc-python-reimplemented>=0.1.7",
 ]
+
+[project.urls]
+Homepage = "https://github.com/BillCx330/transNote"
+Repository = "https://github.com/BillCx330/transNote"
+Issues = "https://github.com/BillCx330/transNote/issues"
 
 [project.optional-dependencies]
 asr-whisper = ["faster-whisper>=1.0"]
