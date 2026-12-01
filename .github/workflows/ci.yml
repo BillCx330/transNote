@@ -37,7 +37,17 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,web,docx]"
 
+      - name: Lint
+        run: |
+          python -m ruff check src tests
+          python -m ruff format --check src tests
+
+      - name: Test with coverage
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
+        run: python -m pytest --cov=transnote --cov-report=term --cov-fail-under=75
+
       - name: Test
+        if: matrix.os != 'ubuntu-latest' || matrix.python-version != '3.13'
         run: python -m pytest
 
   frontend:
