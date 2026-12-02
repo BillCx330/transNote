@@ -342,7 +342,7 @@ export default async function settings({ query }) {
   }
 
   function diagnosticsHtml() {
-    return `<div class="card settings-card"><div class="card-head"><h3>运行诊断</h3><div class="right"><button class="btn small" id="doctor-run">运行本机自检</button></div></div><div class="card-body"><div class="stack">
+    return `<div class="card settings-card"><div class="card-head"><h3>运行诊断</h3><div class="right"><a class="btn small subtle" href="/welcome?force=1" data-link>首次向导</a><button class="btn small" id="doctor-run">运行本机自检</button></div></div><div class="card-body"><div class="stack">
       <div class="summary-row"><span>API</span><b><span class="badge success">正常</span></b></div>
       <div class="summary-row"><span>健康检查</span><b><a href="/api/health" target="_blank">/api/health</a></b></div>
       <div class="summary-row"><span>模型列表</span><b><a href="/api/models" target="_blank">/api/models</a></b></div>

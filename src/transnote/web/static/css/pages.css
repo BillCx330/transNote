@@ -806,6 +806,33 @@ kbd {
   .cookie-qr-code { width: 150px; height: 150px; }
 }
 
+/* First-run onboarding */
+.welcome-page { max-width: 960px; margin: 0 auto; }
+.welcome-progress { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0 0 18px; }
+.welcome-step { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 2px solid var(--stroke); color: var(--text-3); font-size: 12px; font-weight: 600; }
+.welcome-step b { display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--stroke-strong); border-radius: 50%; font-size: 11px; }
+.welcome-step.active { color: var(--text); border-color: var(--brand); }
+.welcome-step.active b { border-color: var(--brand); color: var(--brand-ink); background: var(--brand-soft); }
+.welcome-step.done { color: var(--success); border-color: var(--success); }
+.welcome-step.done b { border-color: var(--success); background: var(--success); color: var(--on-ink); }
+.welcome-card { overflow: hidden; }
+.welcome-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.welcome-panel { min-width: 0; padding: 16px; border: 1px solid var(--stroke); border-radius: var(--r-12); background: var(--surface-2); align-content: start; }
+.welcome-checks { display: grid; gap: 2px; }
+.welcome-check { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--stroke); }
+.welcome-check:last-child { border-bottom: 0; }
+.welcome-check > div { display: grid; gap: 2px; min-width: 0; }
+.welcome-check b { font-size: 13px; }
+.welcome-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 6px; }
+.welcome-status-row { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+@media (max-width: 760px) {
+  .welcome-grid { grid-template-columns: 1fr; }
+  .welcome-actions { align-items: flex-start; flex-direction: column; }
+  .welcome-actions .row { width: 100%; justify-content: flex-end; }
+  .welcome-progress { gap: 6px; }
+  .welcome-step span { font-size: 11px; }
+}
+
 /* About / shared */
 @media (max-width: 900px) {
   .page-head h1 { font-size: 34px; }

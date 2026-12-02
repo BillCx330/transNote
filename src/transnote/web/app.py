@@ -57,6 +57,7 @@ from .maintenance import (
 from .runtime import RunState, TaskBusy, TaskRuntime
 
 _STATIC = Path(__file__).parent / "static"
+_ONBOARDING_FILE = "onboarding.json"
 
 
 @asynccontextmanager
@@ -730,6 +731,7 @@ def meta() -> dict:
         "cookie": cookie_status(cfg),
         "host": cfg.app.host,
         "port": cfg.app.port,
+        "onboarding_done": _onboarding_state(cfg)["done"],
         # 高级选项的默认值：前端用它初始化 + 「恢复默认」
         "defaults": {
             "quality": cfg.quality.profile,
@@ -764,6 +766,34 @@ def meta() -> dict:
 
 def _web_settings_path(cfg: Config) -> Path:
     return Path(cfg.data_dir) / WEB_SETTINGS_FILE
+
+
+def _onboarding_path(cfg: Config) -> Path:
+    return Path(cfg.data_dir) / _ONBOARDING_FILE
+
+
+def _onboarding_state(cfg: Config) -> dict:
+    """读取首次启动向导状态；坏文件按未完成处理，不影响主流程。"""
+    path = _onboarding_path(cfg)
+    if not path.is_file():
+        return {"done": False, "completed_at": None}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"done": False, "completed_at": None}
+    if not isinstance(data, dict):
+        return {"done": False, "completed_at": None}
+    return {
+        "done": bool(data.get("done")),
+        "completed_at": data.get("completed_at") or None,
+    }
+
+
+def _write_onboarding(cfg: Config, state: dict) -> None:
+    _atomic_write_text(
+        _onboarding_path(cfg),
+        json.dumps(state, ensure_ascii=False, indent=2) + "\n",
+    )
 
 
 def _read_web_settings(path: Path) -> dict:
@@ -918,6 +948,55 @@ def get_settings() -> dict:
             "export_dir": str(cfg.render.export_dir) if cfg.render.export_dir else None,
         },
     }
+
+
+@app.get("/api/onboarding")
+def get_onboarding() -> dict:
+    cfg = _cfg()
+    state = _onboarding_state(cfg)
+    checks = _doctor_checks(cfg)
+    presets = [
+        {
+            "key": name,
+            "label": preset.label or name,
+            "model": preset.model,
+            "configured": llm_status(cfg, name)["configured"],
+        }
+        for name, preset in cfg.llm.presets.items()
+    ]
+    if not presets:
+        presets = [
+            {
+                "key": "",
+                "label": "当前配置",
+                "model": cfg.llm.model,
+                "configured": bool(cfg.llm.api_key),
+            }
+        ]
+    return {
+        "ok": True,
+        **state,
+        "doctor": {"ok": not any(c["status"] == "fail" for c in checks), "checks": checks},
+        "cookie": cookie_status(cfg),
+        "llm": llm_status(cfg, cfg.llm.active_preset),
+        "presets": presets,
+    }
+
+
+@app.post("/api/onboarding/complete")
+def complete_onboarding() -> dict:
+    cfg = _cfg()
+    state = _onboarding_state(cfg)
+    completed_at = state.get("completed_at") or datetime.now(UTC).isoformat()
+    state = {"done": True, "completed_at": completed_at}
+    _write_onboarding(cfg, state)
+    return {"ok": True, **state}
+
+
+@app.delete("/api/onboarding")
+def reset_onboarding() -> dict:
+    _onboarding_path(_cfg()).unlink(missing_ok=True)
+    return {"ok": True, "done": False, "completed_at": None}
 
 
 class CookieReq(BaseModel):

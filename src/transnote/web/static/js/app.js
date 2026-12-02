@@ -10,6 +10,7 @@ import courseDetail from './pages/course.js?v=20261122-rc78';
 import reader from './pages/reader.js?v=20261122-rc78';
 import settings from './pages/settings.js?v=20261122-rc78';
 import about from './pages/about.js?v=20261122-rc78';
+import welcome from './pages/welcome.js?v=20261122-rc78';
 
 route('/', overview);
 route('/new', newTask);
@@ -19,6 +20,7 @@ route('/courses/:id', courseDetail);
 route('/courses/:id/episodes/:idx', reader);
 route('/settings', settings);
 route('/about', about);
+route('/welcome', welcome);
 
 const nav = {
   overview: '/',
@@ -308,7 +310,7 @@ function setupSearch() {
   document.addEventListener('tn:route', close);
 }
 
-function boot() {
+async function boot() {
   setupTheme();
   setupHeaderMenu();
   setupSearch();
@@ -321,6 +323,12 @@ function boot() {
     metaVersion += 1;
     refreshSidebar();
   });
+  try {
+    const info = await currentMeta();
+    if (!info.onboarding_done && ['/', '/new'].includes(location.pathname)) {
+      history.replaceState({}, '', '/welcome');
+    }
+  } catch { /* 配置读取失败时仍然允许打开页面 */ }
   startRouter();
   refreshSidebar();
   setInterval(() => { if (!document.hidden) refreshSidebar(); }, 3000);
