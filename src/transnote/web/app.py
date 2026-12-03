@@ -58,9 +58,9 @@ from .runtime import RunState, TaskBusy, TaskRuntime
 
 _STATIC = Path(__file__).parent / "static"
 _ONBOARDING_FILE = "onboarding.json"
-# Web 端并发上限：ASR/GPU 是主要瓶颈。3 个 worker 能覆盖字幕/网络等待，
-# 又不会在 8GB 显存上用 medium 模型时开太多实例；CLI 仍可用 --jobs 自行调高。
-MAX_JOBS = 3
+# Web 端并发上限：实测 ASR 重负载下 2 个 worker 比 3 个更快（GPU 会互相争抢），
+# 字幕/网络为主的场景也够用；需要更高并发仍可用 CLI --jobs。
+MAX_JOBS = 2
 
 
 @asynccontextmanager

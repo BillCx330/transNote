@@ -47,6 +47,11 @@ def fresh(monkeypatch):
         web_app._cancel.clear()
 
 
+def test_web_concurrency_limit_is_conservative():
+    # 实测 ASR 重负载下 2 个 worker 比 3 个快；CLI 仍可用 --jobs 调高。
+    assert web_app.MAX_JOBS == 2
+
+
 def test_profile_event_updates_asr_model_for_priors(fresh):
     web_app._event("course", {"title": "编程课", "total": 2, "course_id": "BVx"})
     web_app._event("profile", {"key": "programming", "asr_model": "medium"})
