@@ -30,6 +30,27 @@ html { scroll-behavior: smooth; }
 .page-enter .settings-card:nth-child(4) { animation-delay: 144ms; }
 .run-grid .card { animation: card-in var(--dur-3) var(--ease) both; }
 
+/* Onboarding: step swaps, checklist rows, and the progress rail follow the
+   same quiet entrance language as the rest of the app. */
+.welcome-content { animation: panel-in var(--dur-3) var(--ease) both; }
+.welcome-progress { animation: welcome-rail-in var(--dur-2) var(--ease) both; transform-origin: top center; }
+.welcome-panel { animation: card-in var(--dur-3) var(--ease) both; }
+.welcome-panel:nth-child(2) { animation-delay: 64ms; }
+.welcome-check { animation: item-in var(--dur-3) var(--ease) both; }
+.welcome-check:nth-child(2) { animation-delay: 24ms; }
+.welcome-check:nth-child(3) { animation-delay: 48ms; }
+.welcome-check:nth-child(4) { animation-delay: 72ms; }
+.welcome-check:nth-child(5) { animation-delay: 96ms; }
+.welcome-check:nth-child(6) { animation-delay: 120ms; }
+.welcome-check:nth-child(7) { animation-delay: 144ms; }
+.welcome-check:nth-child(8) { animation-delay: 168ms; }
+.welcome-check:nth-child(9) { animation-delay: 192ms; }
+.welcome-done { animation: panel-in var(--dur-3) var(--ease) both; }
+.welcome-step.active b,
+.welcome-step.done b { animation: welcome-step-pop var(--dur-2) var(--ease) both; }
+.cookie-qr-box:not([hidden]) { animation: panel-in var(--dur-3) var(--ease) both; }
+.welcome-content .error-banner { animation: item-in var(--dur-3) var(--ease) both; }
+
 /* Metric strip and list rows follow the page with a small cascade. */
 .metric { animation: item-in var(--dur-3) var(--ease) both; }
 .metric:nth-child(2) { animation-delay: 48ms; }
@@ -135,6 +156,14 @@ html.theme-transition *::after {
 @keyframes panel-in {
   from { opacity: 0; transform: translateY(5px); }
   to { opacity: 1; transform: none; }
+}
+@keyframes welcome-rail-in {
+  from { opacity: 0; transform: scaleY(.55); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes welcome-step-pop {
+  from { transform: scale(.82); }
+  to { transform: scale(1); }
 }
 @keyframes log-in {
   from { opacity: 0; transform: translateY(3px); }

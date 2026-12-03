@@ -808,9 +808,12 @@ kbd {
 
 /* First-run onboarding */
 .welcome-page { max-width: 960px; margin: 0 auto; }
+/* The step rail is the divider here; avoid stacking it on page-head's rule/accent. */
+.welcome-page .page-head { border-bottom: 0; padding-bottom: 18px; }
+.welcome-page .page-head::after { display: none; }
 .welcome-progress { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0 0 18px; }
-.welcome-step { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 2px solid var(--stroke); color: var(--text-3); font-size: 12px; font-weight: 600; }
-.welcome-step b { display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--stroke-strong); border-radius: 50%; font-size: 11px; }
+.welcome-step { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 2px solid var(--stroke); color: var(--text-3); font-size: 12px; font-weight: 600; transition: color var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease); }
+.welcome-step b { display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--stroke-strong); border-radius: 50%; font-size: 11px; transition: background-color var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease), color var(--dur-2) var(--ease), transform var(--dur-2) var(--ease); }
 .welcome-step.active { color: var(--text); border-color: var(--brand); }
 .welcome-step.active b { border-color: var(--brand); color: var(--brand-ink); background: var(--brand-soft); }
 .welcome-step.done { color: var(--success); border-color: var(--success); }

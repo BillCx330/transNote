@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261122-rc78';
-import { navigate } from '../router.js?v=20261122-rc78';
-import { enhanceSelects, esc, toast } from '../ui.js?v=20261122-rc78';
+import { api } from '../api.js?v=20261203-onboarding';
+import { navigate } from '../router.js?v=20261203-onboarding';
+import { enhanceSelects, esc, toast } from '../ui.js?v=20261203-onboarding';
 
 const STEP_LABELS = ['环境检查', '登录与模型', '试跑一集'];
 const STATUS = {
@@ -125,7 +125,7 @@ function trialHtml(data) {
 }
 
 function doneHtml() {
-  return `<div class="card welcome-card"><div class="card-body stack">
+  return `<div class="card welcome-card welcome-done"><div class="card-body stack">
     <div><span class="badge success">已完成</span></div>
     <h2 style="margin:0">配置已完成</h2>
     <p class="hint">可以开始处理课程了。需要改 Cookie、模型或处理参数时，随时打开设置；诊断页可以重新运行首次向导。</p>
@@ -177,7 +177,7 @@ export default async function welcome({ query }) {
       <div class="page-head"><div><h1>${force ? '重新检查配置' : '开始使用 transNote'}</h1><div class="sub">三步完成首次配置；每一步都可以先跳过。</div></div>
         <div class="actions"><button class="btn small subtle" id="onb-skip">跳过向导</button></div></div>
       ${progressHtml(step)}
-      ${step === 0 ? environmentHtml(data) : step === 1 ? credentialsHtml(data, preset) : trialHtml(data)}
+      <div class="welcome-content">${step === 0 ? environmentHtml(data) : step === 1 ? credentialsHtml(data, preset) : trialHtml(data)}</div>
     </div>`;
     enhanceSelects(page);
     wire();
