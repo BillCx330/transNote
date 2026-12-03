@@ -47,9 +47,9 @@ def fresh(monkeypatch):
         web_app._cancel.clear()
 
 
-def test_web_concurrency_limit_is_conservative():
-    # 实测 ASR 重负载下 2 个 worker 比 3 个快；CLI 仍可用 --jobs 调高。
-    assert web_app.MAX_JOBS == 2
+def test_web_concurrency_limit_allows_frame_heavy_workloads():
+    # ASR 重负载建议 2；有字幕+取帧时 3 个 worker 更快。
+    assert web_app.MAX_JOBS == 3
 
 
 def test_profile_event_updates_asr_model_for_priors(fresh):

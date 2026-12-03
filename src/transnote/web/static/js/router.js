@@ -1,4 +1,4 @@
-import { esc, safeHref } from './ui.js?v=20261203-concurrency3';
+import { esc, safeHref } from './ui.js?v=20261203-concurrency4';
 
 const routes = [];
 let current = null;

@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261203-concurrency3';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261203-concurrency3';
-import { navigate } from '../router.js?v=20261203-concurrency3';
+import { api } from '../api.js?v=20261203-concurrency4';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261203-concurrency4';
+import { navigate } from '../router.js?v=20261203-concurrency4';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -431,8 +431,8 @@ function advancedOptions() {
           <span class="hint">未缓存的模型首次使用会自动下载；体积见选项前缀</span>
         </label>
         <label class="field"><span>并发 / 每阶段超时（秒）</span>
-          <div class="row"><input class="input" id="nt-jobs" type="number" min="1" max="${Number(meta?.max_jobs || 2)}" value="${esc(state.jobs)}" aria-label="并发分集数"><input class="input" id="nt-timeout" type="number" min="0" step="1" value="${esc(state.timeout)}" aria-label="每阶段超时秒数"></div>
-          <span class="hint">网页最多 ${Number(meta?.max_jobs || 2)} 集并发；实测 ASR 重负载建议 2，更高并发请用 CLI --jobs。超时按单个阶段计算，填 0 表示自动</span>
+          <div class="row"><input class="input" id="nt-jobs" type="number" min="1" max="${Number(meta?.max_jobs || 3)}" value="${esc(state.jobs)}" aria-label="并发分集数"><input class="input" id="nt-timeout" type="number" min="0" step="1" value="${esc(state.timeout)}" aria-label="每阶段超时秒数"></div>
+          <span class="hint">网页最多 ${Number(meta?.max_jobs || 3)} 集并发；有字幕+取帧建议 3，ASR 重负载建议 2。超时按单个阶段计算，填 0 表示自动</span>
         </label>
         <label class="field"><span>思考强度</span>
           <select class="select" id="nt-reasoning">
@@ -762,7 +762,7 @@ export default async function newTask() {
     page.querySelector('#nt-subtitle-lang')?.addEventListener('change', (e) => { state.subtitleLang = e.target.value; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-asr-model')?.addEventListener('change', (e) => { state.asrModel = e.target.value; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-jobs')?.addEventListener('change', (e) => {
-      state.jobs = clampedInt(e.target.value, 1, Number(meta?.max_jobs || 2)) ?? 1;
+      state.jobs = clampedInt(e.target.value, 1, Number(meta?.max_jobs || 3)) ?? 1;
       e.target.value = String(state.jobs);
       updateSummary();
       updateAdvBadge();
