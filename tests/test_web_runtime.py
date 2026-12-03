@@ -22,6 +22,8 @@ def test_reset_for_run_clears_all_stale_session_fields(tmp_path):
     st.course_id = "BVold"
     st.course_title = "旧课"
     st.episode = {"idx": 9}
+    st.active = {9: object()}
+    st.jobs = 3
     st.tracker = object()
     st.stages = {"acquire": "done"}
     st.stage_times = {"acquire": 1.0}
@@ -48,6 +50,8 @@ def test_reset_for_run_clears_all_stale_session_fields(tmp_path):
     assert st.course_id == ""
     assert st.course_title == ""
     assert st.episode is None
+    assert st.active == {}
+    assert st.jobs == 1
     assert st.tracker is None
     assert st.stages == {s: "pending" for s in STAGES}
     assert st.stage_times == {}

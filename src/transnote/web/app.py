@@ -4,7 +4,7 @@
 不需要 npm 构建。绑定 127.0.0.1，无鉴权——这是给自己用的本机工具；
 因此用 Host/Origin 白名单挡住 DNS rebinding 和跨站写请求。
 
-任务在后台线程跑，同一时刻只允许一个（ASR 是 GPU 密集任务，并发没有好处）。
+任务在后台线程跑；同一时刻只允许一个课程任务，课程内可按 worker 数并发处理分集。
 前端靠轮询 /api/running 与 /api/status 看进度，比 SSE 简单且足够。
 """
 
@@ -58,6 +58,9 @@ from .runtime import RunState, TaskBusy, TaskRuntime
 
 _STATIC = Path(__file__).parent / "static"
 _ONBOARDING_FILE = "onboarding.json"
+# Web 端并发上限：ASR/GPU 是主要瓶颈。3 个 worker 能覆盖字幕/网络等待，
+# 又不会在 8GB 显存上用 medium 模型时开太多实例；CLI 仍可用 --jobs 自行调高。
+MAX_JOBS = 3
 
 
 @asynccontextmanager
@@ -522,6 +525,7 @@ _runtime = TaskRuntime(
 _log = _runtime.log
 _event = _runtime.event
 _progress = _runtime.progress
+_episode_progress = _runtime.episode_progress
 _start = _runtime.start
 
 
@@ -731,6 +735,7 @@ def meta() -> dict:
         "cookie": cookie_status(cfg),
         "host": cfg.app.host,
         "port": cfg.app.port,
+        "max_jobs": MAX_JOBS,
         "onboarding_done": _onboarding_state(cfg)["done"],
         # 高级选项的默认值：前端用它初始化 + 「恢复默认」
         "defaults": {
@@ -1955,7 +1960,7 @@ def grab(req: GrabReq) -> dict:
     limit = max(1, req.limit) if req.limit else None
 
     cfg_final = cfg
-    jobs = max(1, min(4, req.jobs or 1))
+    jobs = max(1, min(MAX_JOBS, req.jobs or 1))
     timeout_s = max(0.0, req.timeout_s or 0.0)
 
     def job() -> None:
@@ -1987,6 +1992,7 @@ def grab(req: GrabReq) -> dict:
             on_event=_event,
             log=_log,
             progress=_progress,
+            on_episode_progress=_episode_progress,
         )
         stopped = sum(1 for r in report.results if r.status == "cancelled")
         if stopped:
@@ -2082,6 +2088,7 @@ def retry(req: RetryReq) -> dict:
         raise HTTPException(400, f"重试配置无效：{e}") from e
     cfg = _cfg_with_overrides(cfg, gr)
     course_profile = gr.course_profile
+    jobs = max(1, min(MAX_JOBS, gr.jobs or 1))
 
     def job():
         _log(f"重试 {len(idxs)} 个分集：{idxs}")
@@ -2090,10 +2097,12 @@ def retry(req: RetryReq) -> dict:
             url,
             only=idxs,
             course_profile=course_profile,
+            jobs=jobs,
             should_stop=_cancel.is_set,
             on_event=_event,
             log=_log,
             progress=_progress,
+            on_episode_progress=_episode_progress,
         )
         return report
 

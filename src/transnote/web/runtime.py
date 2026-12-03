@@ -48,6 +48,20 @@ _STAGE_DONE = re.compile(r"^\s*\[([a-z]+)\] 完成")
 
 
 @dataclass
+class EpisodeState:
+    """一个正在并发处理的分集的进度槽。"""
+
+    idx: int
+    index: int
+    total: int
+    title: str
+    duration_ms: int
+    stages: dict[str, str] = field(default_factory=lambda: {s: "pending" for s in STAGES})
+    stage_times: dict[str, float] = field(default_factory=dict)
+    tracker: EpisodeProgress | None = None
+
+
+@dataclass
 class RunState:
     """单进程 Web 服务的实时任务状态。
 
@@ -62,7 +76,9 @@ class RunState:
     job: str = ""
     course_title: str = ""
     course_id: str = ""
-    episode: dict[str, Any] | None = None  # {idx,title,index,total,duration_ms}
+    episode: dict[str, Any] | None = None  # 最近启动的集，兼容旧客户端
+    active: dict[int, EpisodeState] = field(default_factory=dict)  # 并发中的集
+    jobs: int = 1  # 本次任务的 worker 上限
     stages: dict[str, str] = field(default_factory=dict)  # stage -> pending|running|done
     stage_times: dict[str, float] = field(default_factory=dict)
     tracker: EpisodeProgress | None = None
@@ -99,6 +115,8 @@ class RunState:
         self.course_title = ""
         self.course_id = ""
         self.episode = None
+        self.active = {}
+        self.jobs = 1
         self.stages = {s: "pending" for s in STAGES}
         self.stage_times = {}
         self.tracker = None
@@ -120,6 +138,7 @@ class RunState:
         if self.tracker is not None:
             self.tracker.finish_episode()
             self.progress = self.tracker.snapshot()
+        self.active.clear()
         self.running = False
         self.cancel.clear()
         self.run_id = None
@@ -213,6 +232,7 @@ class TaskRuntime:
                 s.course_title = str(payload.get("title") or "")
                 s.course_id = str(payload.get("course_id") or "")
                 s.run_total = int(payload.get("total") or 0)
+                s.jobs = max(1, int(payload.get("jobs") or 1))
                 s.run_index = 0
                 s.run_done = 0
                 s.run_succeeded = 0
@@ -240,30 +260,63 @@ class TaskRuntime:
             elif kind == "profile":
                 s.profile_asr_model = str(payload.get("asr_model") or "") or None
             elif kind == "episode_start":
+                idx = int(payload.get("idx") or 0)
                 duration_ms = int(payload.get("duration_ms") or 0)
+                ep = EpisodeState(
+                    idx=idx,
+                    index=int(payload.get("index") or 0),
+                    total=int(payload.get("total") or 0),
+                    title=str(payload.get("title") or ""),
+                    duration_ms=duration_ms,
+                    tracker=EpisodeProgress(self._priors_for(duration_ms), clock=time.monotonic),
+                )
+                if ep.tracker is not None:
+                    ep.tracker.start()
+                s.active[idx] = ep
                 s.episode = {
-                    "index": int(payload.get("index") or 0),
-                    "total": int(payload.get("total") or 0),
-                    "idx": int(payload.get("idx") or 0),
-                    "title": str(payload.get("title") or ""),
+                    "index": ep.index,
+                    "total": ep.total,
+                    "idx": idx,
+                    "title": ep.title,
                     "duration_ms": duration_ms,
                 }
-                s.run_index = int(payload.get("index") or 0)
-                s.stages = {stage: "pending" for stage in STAGES}
-                s.stage_times = {}
+                s.run_index = ep.index
+                # 兼容旧字段：指向最近启动的集；多 worker 的界面读 active。
+                s.stages = ep.stages
+                s.stage_times = ep.stage_times
+                s.tracker = ep.tracker
                 s.last_error = None
-                s.tracker = EpisodeProgress(self._priors_for(duration_ms), clock=time.monotonic)
-                s.tracker.start()
                 s.progress = {}
-            elif kind == "stage_start":
+            elif kind in {"stage_start", "stage_done"}:
                 stage = str(payload.get("stage") or "")
-                if stage in STAGE_LABELS:
+                if stage not in STAGE_LABELS:
+                    return
+                idx = int(payload.get("idx") or 0)
+                ep = s.active.get(idx)
+                if ep is None:
+                    current_idx = int((s.episode or {}).get("idx") or 0)
+                    ep = s.active.get(current_idx)
+                if ep is not None:
+                    if kind == "stage_start":
+                        ep.stages[stage] = "running"
+                        if ep.tracker is not None:
+                            ep.tracker.enter(stage)
+                    else:
+                        ep.stages[stage] = "done"
+                        ep.stage_times[stage] = round(float(payload.get("elapsed_s") or 0), 1)
+                        if ep.tracker is not None:
+                            ep.tracker.finish(stage, payload.get("elapsed_s"))
+                            if stage == "acquire":
+                                ep.tracker.on_acquire(payload.get("mode"))
+                    if s.episode and int(s.episode.get("idx") or 0) == ep.idx:
+                        s.stages = ep.stages
+                        s.stage_times = ep.stage_times
+                        s.tracker = ep.tracker
+                elif kind == "stage_start":
                     s.stages[stage] = "running"
                     if s.tracker is not None:
                         s.tracker.enter(stage)
-            elif kind == "stage_done":
-                stage = str(payload.get("stage") or "")
-                if stage in STAGE_LABELS:
+                else:
                     s.stages[stage] = "done"
                     s.stage_times[stage] = round(float(payload.get("elapsed_s") or 0), 1)
                     if s.tracker is not None:
@@ -273,12 +326,16 @@ class TaskRuntime:
             elif kind == "episode_end":
                 status = str(payload.get("status") or "")
                 elapsed = float(payload.get("elapsed_s") or 0)
-                if s.tracker is not None:
-                    s.tracker.finish_episode()
-                    s.progress = s.tracker.snapshot()
-                # 本集已结算：清掉 tracker，避免下一集开始前把这一集的百分比
-                # 和 run_done 重复计入课程进度。
-                s.tracker = None
+                idx = int(payload.get("idx") or 0)
+                ep = s.active.pop(idx, None)
+                if ep is None:
+                    current_idx = int((s.episode or {}).get("idx") or 0)
+                    ep = s.active.pop(current_idx, None)
+                if ep is not None and ep.tracker is not None:
+                    ep.tracker.finish_episode()
+                    s.progress = ep.tracker.snapshot()
+                if s.tracker is not None and ep is not None and s.tracker is ep.tracker:
+                    s.tracker = None
                 if status in {"done", "failed"}:
                     s.run_done += 1
                     if status == "done":
@@ -291,18 +348,29 @@ class TaskRuntime:
                 if payload.get("error"):
                     code = str(payload.get("error_code") or "INTERNAL")
                     s.last_error = {
-                        "idx": int(payload.get("idx") or 0),
+                        "idx": idx,
                         "code": code,
                         "message": str(payload.get("error") or ""),
                         "hint": HINTS.get(code, ""),
                     }
 
     def progress(self, frac: float, msg: str) -> None:
-        """阶段内进度（0–1）。课程级百分比由 `EpisodeProgress` 统一算。"""
+        """兼容单 worker 的阶段内进度；并发任务走 `episode_progress`。"""
         s = self.state
         with s.lock:
-            if s.tracker is not None:
+            if s.tracker is not None and s.jobs <= 1:
                 s.tracker.tick(frac)
+            if msg:
+                s.logs.append(f"{datetime.now().strftime('%H:%M:%S')}  · {msg}")
+                s.log_seq += 1
+
+    def episode_progress(self, idx: int, frac: float, msg: str) -> None:
+        """按分集路由阶段内进度，避免多个 worker 的百分比互相覆盖。"""
+        s = self.state
+        with s.lock:
+            ep = s.active.get(idx)
+            if ep is not None and ep.tracker is not None:
+                ep.tracker.tick(frac)
             if msg:
                 s.logs.append(f"{datetime.now().strftime('%H:%M:%S')}  · {msg}")
                 s.log_seq += 1
@@ -452,33 +520,71 @@ class TaskRuntime:
         """
         s = self.state
         with s.lock:
+            jobs = max(1, int(s.jobs or 1))
+            active: list[dict[str, Any]] = []
+            for ep in sorted(s.active.values(), key=lambda item: item.index or item.idx):
+                snap = ep.tracker.snapshot() if ep.tracker is not None else {}
+                active.append(
+                    {
+                        "idx": ep.idx,
+                        "index": ep.index,
+                        "total": ep.total,
+                        "title": ep.title,
+                        "duration_ms": ep.duration_ms,
+                        "stages": dict(ep.stages),
+                        "stage_times": dict(ep.stage_times),
+                        "progress": {
+                            "stage": snap.get("stage"),
+                            "stage_index": snap.get("stage_index") or 0,
+                            "stage_total": snap.get("stage_total") or len(STAGES),
+                            "stage_percent": snap.get("stage_percent"),
+                            "stage_elapsed_s": snap.get("stage_elapsed_s") or 0,
+                            "stage_expected_s": snap.get("stage_expected_s") or 0,
+                            "episode_percent": round(float(snap.get("episode_percent") or 0), 1),
+                            "elapsed_s": snap.get("elapsed_s") or 0,
+                            "remaining_s": snap.get("remaining_s") or 0,
+                        },
+                    }
+                )
+
             tracker = s.tracker
-            live = bool(s.running) and tracker is not None
-            snap = tracker.snapshot() if live else dict(s.progress or {})
+            live = bool(s.running) and bool(active)
+            snap = tracker.snapshot() if live and tracker is not None else dict(s.progress or {})
             total = int(s.run_total or 0)
-            index = int(s.run_index or 0)
             done = int(s.run_done or 0)
             succeeded = int(s.run_succeeded or 0)
             failed = int(s.run_failed or 0)
             ep_pct = float(snap.get("episode_percent") or 0.0)
+            active_fraction = sum(
+                float(item["progress"].get("episode_percent") or 0.0) / 100.0 for item in active
+            )
 
             if total:
-                done_units = done + (ep_pct / 100 if live else 0.0)
-                course_pct = min(100.0, done_units / total * 100)
+                course_pct = min(100.0, (done + active_fraction) / total * 100)
             else:
                 course_pct = 0.0
 
-            # 当前集之后还剩几集：跑着时按 index 算，集间空档按已结算数算
-            remaining_eps = max(0, (total - index) if live else (total - done)) if total else 0
+            # 已结算 + 正在跑的集都不算“还在排队”，这里给的是队列剩余量。
+            remaining_eps = (
+                (max(0, total - done - len(active)) if s.running else max(0, total - done)) if total else 0
+            )
             times = [t for t in (s.ep_times or []) if t > 0]
             eta_s: float | None = None
             if s.running and total:
-                remaining = float(snap.get("remaining_s") or 0.0)
-                # 首集还没跑完时用"当前集预计总时长"当平均值，跑完第一集后改用实测
-                avg = (
-                    (sum(times) / len(times)) if times else (float(snap.get("elapsed_s") or 0.0) + remaining)
-                )
-                eta_s = remaining + remaining_eps * max(0.0, avg)
+                active_remaining = sum(float(item["progress"].get("remaining_s") or 0.0) for item in active)
+                queued = max(0, total - done - len(active))
+                if times:
+                    avg = sum(times) / len(times)
+                elif active:
+                    avg = sum(
+                        float(item["progress"].get("elapsed_s") or 0.0)
+                        + float(item["progress"].get("remaining_s") or 0.0)
+                        for item in active
+                    ) / len(active)
+                else:
+                    avg = float(snap.get("elapsed_s") or 0.0) + float(snap.get("remaining_s") or 0.0)
+                # 活跃集各自还有剩余时间；排队中的集按 worker 数均摊。
+                eta_s = active_remaining + queued * max(0.0, avg) / jobs
 
             progress = {
                 "stage": snap.get("stage"),
@@ -496,6 +602,8 @@ class TaskRuntime:
                 "episodes_failed": failed,
                 "episodes_total": total,
                 "remaining_episodes": remaining_eps,
+                "active_count": len(active),
+                "workers": jobs,
                 "eta_s": round(eta_s, 1) if eta_s is not None else None,
             }
             recent_logs = list(s.logs)[-80:]
@@ -505,6 +613,8 @@ class TaskRuntime:
                 "job": s.job,
                 "course_title": s.course_title,
                 "episode": s.episode,
+                "active": active,
+                "workers": jobs,
                 "stages": dict(s.stages),
                 "stage_times": dict(s.stage_times),
                 "stage_labels": STAGE_LABELS,

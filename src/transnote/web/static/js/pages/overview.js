@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=20261203-onboarding';
-import { esc, fmtWhen, fmtDuration, emptyState, thumb, toast } from '../ui.js?v=20261203-onboarding';
+import { api } from '../api.js?v=20261203-concurrency2';
+import { esc, fmtWhen, fmtDuration, emptyState, thumb, toast } from '../ui.js?v=20261203-concurrency2';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -8,6 +8,38 @@ const STAGE_LABELS = {
 
 function stat(label, value, meta = '') {
   return `<div class="metric"><div class="metric-label">${esc(label)}</div><div class="metric-value">${esc(value)}</div><div class="metric-meta">${esc(meta)}</div></div>`;
+}
+
+function parallelActive(running) {
+  const active = running.active || [];
+  const p = running.progress || {};
+  const done = Number(p.episodes_done || 0);
+  const total = Number(p.episodes_total || 0);
+  const failed = Number(p.episodes_failed || 0);
+  const workers = Math.max(1, Number(running.workers || 1));
+  const coursePct = Math.min(100, Math.max(0, Number(p.course_percent || 0)));
+  return `<div class="now-copy">
+    <div class="now-kicker"><span class="live-dot"></span>正在处理 · 并发 ${workers}${active.length < workers ? ` · ${active.length} 个在跑` : ''}</div>
+    <h2>${esc(running.course_title || '课程处理中')}</h2>
+    <p>${done}/${total} 集已结算${failed ? ` · ${failed} 集失败` : ''} · 已用 ${fmtDuration(p.elapsed_s)}</p>
+    <div class="progress large"><i style="width:${coursePct}%"></i></div>
+    <div class="now-progress-meta"><span>整课 ${coursePct.toFixed(1)}%</span><span>${p.remaining_episodes ?? 0} 集排队中${p.eta_s ? ` · 预计 ${fmtDuration(p.eta_s)}` : ''}</span></div>
+    <div class="parallel-list">${active.map((item) => {
+      const ap = item.progress || {};
+      const pct = Math.min(100, Math.max(0, Number(ap.episode_percent || 0)));
+      const stage = STAGE_LABELS[ap.stage] || ap.stage || '准备中';
+      return `<div class="parallel-item">
+        <div class="parallel-head"><span class="parallel-title">P${esc(item.idx)} ${esc(item.title || '')}</span><b>${pct.toFixed(0)}%</b></div>
+        <div class="progress"><i style="width:${pct}%"></i></div>
+        <div class="parallel-meta"><span>${esc(stage)}${ap.stage_index ? ` · 第 ${esc(ap.stage_index)}/${esc(ap.stage_total || 8)} 步` : ''}</span><span>已用 ${fmtDuration(ap.elapsed_s)}</span></div>
+      </div>`;
+    }).join('')}</div>
+  </div>
+  <div class="now-aside">
+    <div class="now-value">${coursePct.toFixed(0)}<small>%</small></div>
+    <div class="now-value-label">整课进度</div>
+    <a class="btn small" href="/runs" data-link>查看任务</a>
+  </div>`;
 }
 
 function activeRun(running) {
@@ -19,6 +51,7 @@ function activeRun(running) {
       <div class="now-actions"><a class="btn primary" href="/new" data-link>新建任务</a><a class="btn subtle" href="/courses" data-link>浏览课程库</a></div>
     </div>`;
   }
+  if (Number(running.workers || 1) > 1) return parallelActive(running);
   const p = running.progress || {};
   const ep = running.episode || {};
   const stages = running.stages || {};

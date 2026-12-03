@@ -1,6 +1,6 @@
-import { api, qs } from '../api.js?v=20261203-onboarding';
-import { esc, safeHref, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, thumb, openDeleteScope } from '../ui.js?v=20261203-onboarding';
-import { navigate } from '../router.js?v=20261203-onboarding';
+import { api, qs } from '../api.js?v=20261203-concurrency2';
+import { esc, safeHref, fmtWhen, fmtMs, statusBadge, toast, confirmDialog, emptyState, thumb, openDeleteScope } from '../ui.js?v=20261203-concurrency2';
+import { navigate } from '../router.js?v=20261203-concurrency2';
 
 async function openEpisodeDelete(course, ep, onDone) {
   const scope = await openDeleteScope({

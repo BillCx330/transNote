@@ -27,9 +27,9 @@ from .stages import FILE_OF_STAGE, HANDLERS, STAGES, Ctx
 
 LogFn = Callable[[str], None]
 ProgressFn = Callable[[float, str], None]
-"""进度回调：(**当前阶段内**的 0–1 比例, 说明文字)。
-
-课程级/单集级进度不在这里算——那需要各阶段的耗时权重，见 `pipeline/progress.py`。
+EpisodeProgressFn = Callable[[int, float, str], None]
+"""进度回调：`ProgressFn` 是旧的两参接口；`EpisodeProgressFn` 额外带分集号，
+用于 Web 并发时把不同 worker 的阶段进度路由到各自的进度槽。
 """
 
 
@@ -376,6 +376,7 @@ def run_course(
     on_event: Callable[[str, dict], None] | None = None,
     log: LogFn = lambda _m: None,
     progress: ProgressFn = lambda _f, _m: None,
+    on_episode_progress: EpisodeProgressFn | None = None,
 ) -> RunReport:
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     db = Database(cfg.data_dir / "transnote.db")
@@ -494,7 +495,10 @@ def run_course(
             except Exception:  # 界面回调出错不能影响流水线
                 pass
 
-        emit("course", {"title": course.title, "total": total, "course_id": course.id})
+        emit(
+            "course",
+            {"title": course.title, "total": total, "course_id": course.id, "jobs": jobs},
+        )
         if profile_info is not None:
             # 进度先验要知道实际 ASR 模型（编程课可能从 small 升到 medium）
             emit(
@@ -523,6 +527,16 @@ def run_course(
                     "duration_ms": ep.duration_ms,
                 },
             )
+
+            def episode_progress(frac: float, msg: str) -> None:
+                if on_episode_progress is not None:
+                    try:
+                        on_episode_progress(ep.idx, frac, msg)
+                    except Exception:
+                        pass
+                else:
+                    progress(frac, msg)
+
             ctx = Ctx(
                 cfg=cfg,
                 db=db,
@@ -535,9 +549,8 @@ def run_course(
                 force_extractive=no_llm,
                 log=safe_log,
                 # progress 现在是**阶段内**比例（0–1），课程级进度由消费方
-                # 用 EpisodeProgress 折算。以前在这里按 (i-1+f)/total 折算，
-                # 并发时同一时刻多个阶段互相覆盖，数字会乱跳。
-                progress=progress,
+                # 用 EpisodeProgress 折算。并发时按分集号路由，避免互相覆盖。
+                progress=episode_progress,
                 event=emit,
             )
             try:

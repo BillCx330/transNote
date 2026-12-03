@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261203-onboarding';
-import { navigate } from '../router.js?v=20261203-onboarding';
-import { enhanceSelects, esc, toast } from '../ui.js?v=20261203-onboarding';
+import { api } from '../api.js?v=20261203-concurrency2';
+import { navigate } from '../router.js?v=20261203-concurrency2';
+import { enhanceSelects, esc, toast } from '../ui.js?v=20261203-concurrency2';
 
 const STEP_LABELS = ['环境检查', '登录与模型', '试跑一集'];
 const STATUS = {

@@ -96,6 +96,17 @@
   font-variant-numeric: tabular-nums;
 }
 
+.parallel-list { margin-top: 16px; border-top: 1px solid var(--stroke); }
+.parallel-item { padding: 12px 0 10px; border-bottom: 1px solid var(--stroke); }
+.parallel-head { display: flex; justify-content: space-between; gap: 14px; font-size: 12px; }
+.parallel-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.parallel-head b { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.parallel-item .progress { margin-top: 6px; }
+.parallel-meta { display: flex; justify-content: space-between; gap: 14px; margin-top: 5px; font-size: 11px; color: var(--text-3); }
+@media (max-width: 560px) {
+  .parallel-meta { flex-direction: column; gap: 2px; }
+}
+
 .metric-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

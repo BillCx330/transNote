@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=20261203-onboarding';
-import { esc, toast, enhanceSelects } from '../ui.js?v=20261203-onboarding';
-import { navigate } from '../router.js?v=20261203-onboarding';
+import { api } from '../api.js?v=20261203-concurrency2';
+import { esc, toast, enhanceSelects } from '../ui.js?v=20261203-concurrency2';
+import { navigate } from '../router.js?v=20261203-concurrency2';
 
 const STAGE_LABELS = {
   acquire: '采集', transcribe: '转写', normalize: '清洗', segment: '分章',
@@ -319,6 +319,7 @@ function advancedBadge() {
   const d = meta?.defaults || {};
   let n = 0;
   if (state.reviewRounds !== '') n++;
+  if (Number(state.jobs) !== 1) n++;
   if (state.asrDevice !== (d.asr_device || 'auto')) n++;
   if (state.subtitleLang !== (d.subtitle_lang || 'zh')) n++;
   if (Number(state.timeout) !== Number(d.timeout_s ?? 0)) n++;
@@ -371,7 +372,7 @@ function summary() {
       </div>
     </div>
     <div class="summary-row"><span>模型</span><b>${esc(modelLabel())}</b></div>
-    <div class="summary-row"><span>并发</span><b>1（网页单 worker；CLI 可用 --jobs）</b></div>
+    <div class="summary-row"><span>并发</span><b>${state.jobs > 1 ? `${state.jobs} 集同时处理` : '1（顺序处理）'}</b></div>
     ${reasoning ? `<div class="summary-row"><span>推理</span><b>${esc(reasoning)}</b></div>` : ''}
     <div class="summary-row"><span>课程类型</span><b>${esc(profile.label)}</b></div>
     <div class="summary-row"><span>术语表</span><b>${esc(glossary)}</b></div>
@@ -430,8 +431,8 @@ function advancedOptions() {
           <span class="hint">未缓存的模型首次使用会自动下载；体积见选项前缀</span>
         </label>
         <label class="field"><span>并发 / 每阶段超时（秒）</span>
-          <div class="row"><input class="input" id="nt-jobs" type="number" min="1" max="1" value="1" readonly aria-readonly="true" aria-label="并发数（固定为单 worker）"><input class="input" id="nt-timeout" type="number" min="0" step="1" value="${esc(state.timeout)}" aria-label="每阶段超时秒数"></div>
-          <span class="hint">网页进度暂只支持单 worker；CLI 可用 --jobs。超时按单个阶段计算，填 0 表示自动</span>
+          <div class="row"><input class="input" id="nt-jobs" type="number" min="1" max="${Number(meta?.max_jobs || 3)}" value="${esc(state.jobs)}" aria-label="并发分集数"><input class="input" id="nt-timeout" type="number" min="0" step="1" value="${esc(state.timeout)}" aria-label="每阶段超时秒数"></div>
+          <span class="hint">网页最多 ${Number(meta?.max_jobs || 3)} 集并发；GPU 8GB 建议 2，字幕/网络为主可开到上限。超时按单个阶段计算，填 0 表示自动</span>
         </label>
         <label class="field"><span>思考强度</span>
           <select class="select" id="nt-reasoning">
@@ -760,7 +761,12 @@ export default async function newTask() {
     page.querySelector('#nt-device')?.addEventListener('change', (e) => { state.asrDevice = e.target.value; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-subtitle-lang')?.addEventListener('change', (e) => { state.subtitleLang = e.target.value; updateSummary(); updateAdvBadge(); });
     page.querySelector('#nt-asr-model')?.addEventListener('change', (e) => { state.asrModel = e.target.value; updateSummary(); updateAdvBadge(); });
-    page.querySelector('#nt-jobs')?.addEventListener('change', (e) => { state.jobs = 1; e.target.value = '1'; updateSummary(); updateAdvBadge(); });
+    page.querySelector('#nt-jobs')?.addEventListener('change', (e) => {
+      state.jobs = clampedInt(e.target.value, 1, Number(meta?.max_jobs || 3)) ?? 1;
+      e.target.value = String(state.jobs);
+      updateSummary();
+      updateAdvBadge();
+    });
     page.querySelector('#nt-timeout')?.addEventListener('change', (e) => { state.timeout = Math.max(0, +e.target.value || 0); e.target.value = state.timeout; updateSummary(); updateAdvBadge(); });
     const bindNumber = (id, key, min, max) => {
       const el = page.querySelector(id);
@@ -860,7 +866,7 @@ export default async function newTask() {
       asr_device: state.asrDevice,
       asr_model: state.asrModel || null,
       subtitle_lang: state.subtitleLang,
-      jobs: 1,
+      jobs: state.jobs,
       timeout_s: Number(state.timeout) || 0,
       reasoning_effort: state.reasoningEffort || null,
       from_stage: state.fromStage || null,

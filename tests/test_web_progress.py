@@ -24,6 +24,8 @@ def fresh(monkeypatch):
         st.job = "test"
         st.course_title = ""
         st.episode = None
+        st.active = {}
+        st.jobs = 1
         st.stages = {s: "pending" for s in web_app.STAGES}
         st.stage_times = {}
         st.tracker = None
@@ -40,6 +42,7 @@ def fresh(monkeypatch):
     yield web_app
     with web_app._lock:
         web_app._state.running = False
+        web_app._state.active = {}
         web_app._state.tracker = None
         web_app._cancel.clear()
 
@@ -98,6 +101,36 @@ def test_course_percent_counts_finished_episodes(fresh):
     assert p["course_percent"] == 50.0
     assert p["remaining_episodes"] == 1
     assert p["eta_s"] is not None  # 有一集实测后就能给 ETA
+
+
+def test_multiple_active_episodes_are_exposed(fresh):
+    web_app._event("course", {"title": "并发课", "total": 3, "course_id": "BVx", "jobs": 2})
+    web_app._event(
+        "episode_start",
+        {"index": 1, "total": 3, "idx": 1, "title": "a", "duration_ms": 600_000},
+    )
+    web_app._event(
+        "episode_start",
+        {"index": 2, "total": 3, "idx": 2, "title": "b", "duration_ms": 600_000},
+    )
+    web_app._event("stage_start", {"idx": 1, "stage": "transcribe"})
+    web_app._episode_progress(1, 0.5, "半程")
+    web_app._event("stage_done", {"idx": 1, "stage": "transcribe", "elapsed_s": 3})
+
+    data = web_app.running()
+    assert data["workers"] == 2
+    assert data["progress"]["active_count"] == 2
+    assert [item["idx"] for item in data["active"]] == [1, 2]
+    assert data["active"][0]["progress"]["episode_percent"] > 0
+    assert data["progress"]["course_percent"] > 0
+
+    web_app._event("episode_end", {"idx": 1, "status": "done", "elapsed_s": 12})
+    data = web_app.running()
+    assert len(data["active"]) == 1
+    assert data["active"][0]["idx"] == 2
+    assert data["progress"]["episodes_done"] == 1
+    assert data["progress"]["remaining_episodes"] == 1
+    assert data["progress"]["course_percent"] >= 33.3
 
 
 def test_failed_episode_does_not_rewind_course_progress(fresh):

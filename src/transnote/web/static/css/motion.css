@@ -57,7 +57,7 @@ html { scroll-behavior: smooth; }
 .metric:nth-child(3) { animation-delay: 96ms; }
 .metric:nth-child(4) { animation-delay: 144ms; }
 
-.course-mini, .fail-item { animation: item-in var(--dur-3) var(--ease) both; }
+.course-mini, .fail-item, .parallel-item { animation: item-in var(--dur-3) var(--ease) both; }
 .course-mini:nth-child(2), .fail-item:nth-child(2) { animation-delay: 24ms; }
 .course-mini:nth-child(3), .fail-item:nth-child(3) { animation-delay: 48ms; }
 .course-mini:nth-child(4), .fail-item:nth-child(4) { animation-delay: 72ms; }
