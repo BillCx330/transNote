@@ -110,10 +110,26 @@ def stage_acquire(ctx: Ctx) -> None:
         cues = load_subtitle_file(ctx.subtitle_file)
         doc = evaluate(cues, ep.duration_ms, source="manual", lan="manual", is_machine=False)
     else:
+        track_without_url = False
         try:
             player = ctx.client.player(ep.bvid, ep.cid, ctx.cfg.source.prefer_lang)
             chapters = player.get("view_points") or []
             subs = (player.get("subtitle") or {}).get("subtitles") or []
+            # B 站 AI 字幕偶发只返回 lan/id_str、不返回 subtitle_url；同一页
+            # 稍后重试通常会补上签名 URL。没有 URL 的轨道不能下载，不能把它
+            # 当成“视频没有字幕”。
+            if subs and not any(s.get("subtitle_url") for s in subs):
+                ctx.log("  字幕轨道暂未返回下载 URL，重试一次…")
+                time.sleep(0.8)
+                try:
+                    retry = ctx.client.player(ep.bvid, ep.cid, ctx.cfg.source.prefer_lang)
+                    retry_subs = (retry.get("subtitle") or {}).get("subtitles") or []
+                    if retry_subs:
+                        chapters = retry.get("view_points") or chapters
+                        subs = retry_subs
+                except TransNoteError as retry_error:
+                    ctx.log(f"  字幕重试失败：{retry_error.message}")
+            track_without_url = bool(subs and not any(s.get("subtitle_url") for s in subs))
         except TransNoteError as e:
             # 字幕接口是增强项：失败时仍然继续走音频转写，不把整集判死。
             ctx.log(f"  字幕信息获取失败，将走音频转写：{e.message}")
@@ -175,6 +191,8 @@ def stage_acquire(ctx: Ctx) -> None:
                 ctx.log("  → 将走音频转写；请在设置 → 凭据里扫码或重新粘贴 Cookie 后再试")
             elif login is None:
                 ctx.log("  未取到字幕：Cookie 验证暂时失败（网络/接口异常），将走音频转写")
+            elif track_without_url:
+                ctx.log("  未取到字幕：B 站返回了字幕轨但没有下载 URL（接口临时问题，已重试），将走音频转写")
             else:
                 ctx.log("  未取到字幕：接口返回为空（该视频没有当前语言的字幕），将走音频转写")
 
