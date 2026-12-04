@@ -14,6 +14,7 @@ from transnote.source.subtitle import (
     parse_srt,
     pick_subtitle,
     pick_subtitle_candidates,
+    subtitle_ownership,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -88,6 +89,55 @@ def test_pick_subtitle_candidates_keeps_all_ai_variants():
     ]
     out = pick_subtitle_candidates(subs, ["zh-CN", "ai-zh"])
     assert [s.get("id_str") for s in out] == ["manual", "wrong", "right", "en"]
+
+
+def test_subtitle_ownership_uses_fixed_digest_length():
+    """摘要可能以数字开头，不能把整段数字都当成 aid+cid。"""
+    hash32 = "1234567890abcdef1234567890abcdef"
+    assert len(hash32) == 32
+    aid, cid = 212234657, 546786637
+
+    good = f"//aisubtitle.hdslb.com/bfs/ai_subtitle/prod/{aid}{cid}{hash32}.json?auth_key=x"
+    assert subtitle_ownership(good, aid, cid) == "verified"
+
+    foreign = f"//aisubtitle.hdslb.com/bfs/ai_subtitle/prod/1133787144572592648716407319{hash32}.json"
+    assert subtitle_ownership(foreign, aid, cid) == "foreign"
+
+    # 纯摘要（自动翻译）和人工 CC 无法从 URL 证明归属，按 query 保留。
+    assert (
+        subtitle_ownership(f"//aisubtitle.hdslb.com/bfs/ai_subtitle/prod/{hash32}.json", aid, cid) == "query"
+    )
+    assert subtitle_ownership("//i0.hdslb.com/bfs/subtitle/abc123.json", aid, cid) == "query"
+
+    # 前缀碰撞：别的 aid+cid 恰好以本集 aid+cid 开头。
+    assert (
+        subtitle_ownership(
+            f"//aisubtitle.hdslb.com/bfs/ai_subtitle/prod/{aid}{cid}1234567890123456{hash32}.json", aid, cid
+        )
+        == "foreign"
+    )
+
+
+def test_pick_subtitle_candidates_drops_foreign_ai_track():
+    """B 站接口串集时，必须先按 URL 归属丢弃别的视频的字幕。"""
+    hash32 = "fb248602b3cf903f32031cccfb9e0b33"
+    aid, cid = 212234657, 546786637
+    base = "//aisubtitle.hdslb.com/bfs/ai_subtitle/prod/"
+    foreign_prefix = "1133787144572592648716407319"
+    subs = [
+        {
+            "lan": "ai-zh",
+            "id_str": "foreign",
+            "subtitle_url": f"{base}{foreign_prefix}{hash32}.json",
+        },
+        {
+            "lan": "ai-zh",
+            "id_str": "right",
+            "subtitle_url": f"{base}{aid}{cid}{hash32}.json",
+        },
+    ]
+    out = pick_subtitle_candidates(subs, ["ai-zh"], aid=aid, cid=cid)
+    assert [s.get("id_str") for s in out] == ["right"]
 
 
 def test_evaluate_flags_placeholder_and_incomplete():

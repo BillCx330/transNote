@@ -16,6 +16,10 @@ from ..errors import ErrorCode, FatalError
 _SRT_TIME = re.compile(
     r"(\d{1,3}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,3}):(\d{2}):(\d{2})[,.](\d{1,3})"
 )
+# B 站 AI 字幕对象名是 <aid><cid><摘要>，摘要长度已知，可从末尾精确切开。
+_AI_PROD_MARKER = "/bfs/ai_subtitle/prod/"
+_DIGEST_LENGTHS = (16, 32, 40, 64, 128)
+_HEX_RE = re.compile(r"^[0-9a-f]+$", re.I)
 # WebVTT 允许省略小时位：`00:12.500 --> 00:15.000`。
 _SRT_TIME_SHORT = re.compile(r"(\d{1,3}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,3}):(\d{2})[,.](\d{1,3})")
 
@@ -84,12 +88,74 @@ def load_subtitle_file(path: Path) -> list[Cue]:
     return parse_srt(raw)
 
 
-def pick_subtitle_candidates(subs: list[dict], prefer_lang: list[str]) -> list[dict]:
+def _strip_url_query(url: str) -> str:
+    raw = str(url or "")
+    end = len(raw)
+    for sep in ("?", "#"):
+        pos = raw.find(sep)
+        if pos >= 0:
+            end = min(end, pos)
+    return raw[:end]
+
+
+def _is_digest(text: str) -> bool:
+    return len(text) in _DIGEST_LENGTHS and bool(_HEX_RE.match(text))
+
+
+def subtitle_ownership(url: str, aid: int | None, cid: int | None) -> str:
+    """判断 AI 字幕 URL 是否属于 aid+cid：verified / foreign / query。
+
+    B 站未签名的 `player/v2` 在风控降级时会把**其他视频**的 ai-zh 当成
+    本集的字幕返回。实测 P34 连续请求会随机混入健身、影视、苹果评测等
+    字幕，其中一条 604 句电影解说覆盖率仍是 100%，只靠覆盖率/句数无法
+    识别。AI 字幕对象名是 `<aid><cid><摘要>`，摘要是定长十六进制，
+    因此可以从末尾切出 aid+cid 做确定性校验。
+
+    自动翻译（`prod/<摘要>`）和人工 CC（`bfs/subtitle/<sha1>`）没有
+    aid+cid 前缀，返回 query，仍交给覆盖率/密度闸门判断。
+    """
+    if not aid or not cid:
+        return "query"
+    path = _strip_url_query(url)
+    # 去掉 scheme + authority，兼容 `//aisubtitle.hdslb.com/...`
+    endpoint = re.match(r"^(?:[a-z][a-z0-9+.-]*:)?//[^/]*", path, re.I)
+    if endpoint:
+        path = path[endpoint.end() :]
+    pos = path.find(_AI_PROD_MARKER)
+    if pos < 0:
+        return "query"
+    body = path[pos + len(_AI_PROD_MARKER) :].split("/", 1)[0]
+    # 个别旧对象名带 .json；摘要本身不含点，去掉扩展名再校验。
+    if "." in body:
+        body = body.rsplit(".", 1)[0]
+    expected = f"{aid}{cid}"
+    if body.startswith(expected):
+        return "verified" if _is_digest(body[len(expected) :]) else "foreign"
+    # <其他 aid+cid><摘要>：数字前缀至少 16 位，避免把纯摘要文件误判。
+    for length in _DIGEST_LENGTHS:
+        if len(body) <= length:
+            continue
+        ids = body[:-length]
+        if len(ids) >= 16 and ids.isdigit() and _is_digest(body[-length:]):
+            return "foreign"
+    return "query"
+
+
+def pick_subtitle_candidates(
+    subs: list[dict],
+    prefer_lang: list[str],
+    *,
+    aid: int | None = None,
+    cid: int | None = None,
+) -> list[dict]:
     """按语言优先级返回**所有**可用候选，人工字幕排在 AI 前面。
 
     同一个语言可能同时出现多条 AI 字幕，而且 B 站 `player/v2` 偶尔会返回
     另一条视频的 ai-zh（实测 P46：v2 102 句无关内容，wbi 434 句才是本集）。
     所以不能只留一条；调用方需要下载后按覆盖率/句数挑真正对应本集的。
+
+    已知 aid/cid 时，先按字幕 URL 的归属前缀丢弃 foreign 轨——串集字幕
+    可能句数和覆盖率都正常，下载后再判断就晚了。
     """
     if not subs:
         return []
@@ -102,6 +168,8 @@ def pick_subtitle_candidates(subs: list[dict], prefer_lang: list[str]) -> list[d
         url = str(s.get("subtitle_url") or "")
         if not lan or not url:
             return  # 空 URL = 还在生成，不是可用字幕
+        if subtitle_ownership(url, aid, cid) == "foreign":
+            return
         key = (lan, str(s.get("id_str") or s.get("id") or ""), url)
         if key in seen:
             return

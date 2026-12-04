@@ -437,6 +437,58 @@ def test_acquire_retries_ai_subtitle_without_url(env, monkeypatch):
     assert manifest["subtitle"]["lan"] == "ai-zh"
 
 
+def test_acquire_drops_foreign_subtitle_track(env):
+    """B 站 v2 串集时，即使别的视频字幕覆盖率 100% 也不能用。"""
+    import transnote.pipeline.stages as stages
+
+    ctx, _cfg, _db, store = env
+    ctx.subtitle_file = None
+    hash32 = "fb248602b3cf903f32031cccfb9e0b33"
+    aid = 212234657
+    expected = f"{aid}{ctx.episode.cid}"
+
+    class FakeClient:
+        has_cookie = True
+
+        def player(self, _bvid, _cid, _prefer):
+            return {
+                "aid": aid,
+                "subtitle": {
+                    "subtitles": [
+                        {
+                            "lan": "ai-zh",
+                            "id_str": "foreign",
+                            "subtitle_url": (
+                                "https://aisubtitle.hdslb.com/bfs/ai_subtitle/prod/"
+                                f"1133787144572592648716407319{hash32}.json"
+                            ),
+                        },
+                        {
+                            "lan": "ai-zh",
+                            "id_str": "right",
+                            "subtitle_url": (
+                                f"https://aisubtitle.hdslb.com/bfs/ai_subtitle/prod/{expected}{hash32}.json"
+                            ),
+                        },
+                    ]
+                },
+            }
+
+        def subtitle_body(self, url):
+            text = "别的视频" if "1133787144" in url else "本集 asyncio 内容"
+            return {"body": [{"from": 0, "to": 1139, "content": text}]}
+
+        def login_state(self):
+            return True
+
+    ctx.client = FakeClient()  # type: ignore[assignment]
+    stages.stage_acquire(ctx)
+
+    manifest = store.read_json(ctx.course.id, ctx.episode.idx, "acquire.json")
+    assert manifest["mode"] == "subtitle"
+    assert manifest["subtitle"]["cues"][0]["text"] == "本集 asyncio 内容"
+
+
 def test_manual_subtitle_imports_without_network(env):
     """逃生通道：--subtitle-file 不该碰 B 站接口（client 为 None 也必须能跑）。"""
     from transnote.pipeline.stages import stage_acquire

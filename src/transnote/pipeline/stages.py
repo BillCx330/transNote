@@ -46,6 +46,7 @@ from ..source.subtitle import (
     load_subtitle_file,
     parse_bili_json,
     pick_subtitle_candidates,
+    subtitle_ownership,
 )
 from ..source.ytdlp_adapter import get_streams
 from ..store.artifacts import ArtifactStore
@@ -111,15 +112,22 @@ def stage_acquire(ctx: Ctx) -> None:
         doc = evaluate(cues, ep.duration_ms, source="manual", lan="manual", is_machine=False)
     else:
         track_without_url = False
+        foreign_tracks = 0
+        aid: int | None = None
         try:
             player = ctx.client.player(ep.bvid, ep.cid, ctx.cfg.source.prefer_lang)
+            aid = player.get("aid")
             chapters = player.get("view_points") or []
             subs = (player.get("subtitle") or {}).get("subtitles") or []
             # B 站 AI 字幕偶发只返回 lan/id_str、不返回 subtitle_url；同一页
             # 稍后重试通常会补上签名 URL。没有 URL 的轨道不能下载，不能把它
-            # 当成“视频没有字幕”。
-            if subs and not any(s.get("subtitle_url") for s in subs):
-                ctx.log("  字幕轨道暂未返回下载 URL，重试一次…")
+            # 当成“视频没有字幕”。只有别的视频串进来的轨道同理：也重试一次。
+            if subs and not any(
+                s.get("subtitle_url")
+                and subtitle_ownership(str(s.get("subtitle_url")), aid, ep.cid) != "foreign"
+                for s in subs
+            ):
+                ctx.log("  字幕轨道暂不可用（无下载 URL 或归属不符），重试一次…")
                 time.sleep(0.8)
                 try:
                     retry = ctx.client.player(ep.bvid, ep.cid, ctx.cfg.source.prefer_lang)
@@ -127,15 +135,29 @@ def stage_acquire(ctx: Ctx) -> None:
                     if retry_subs:
                         chapters = retry.get("view_points") or chapters
                         subs = retry_subs
+                        aid = retry.get("aid") or aid
                 except TransNoteError as retry_error:
                     ctx.log(f"  字幕重试失败：{retry_error.message}")
             track_without_url = bool(subs and not any(s.get("subtitle_url") for s in subs))
+            foreign_tracks = sum(
+                1
+                for s in subs
+                if s.get("subtitle_url")
+                and subtitle_ownership(str(s.get("subtitle_url")), aid, ep.cid) == "foreign"
+            )
         except TransNoteError as e:
             # 字幕接口是增强项：失败时仍然继续走音频转写，不把整集判死。
             ctx.log(f"  字幕信息获取失败，将走音频转写：{e.message}")
             chapters = []
             subs = []
-        candidates = pick_subtitle_candidates(subs, ctx.cfg.source.prefer_lang)
+        candidates = pick_subtitle_candidates(
+            subs,
+            ctx.cfg.source.prefer_lang,
+            aid=aid,
+            cid=ep.cid,
+        )
+        if foreign_tracks:
+            ctx.log(f"  已丢弃 {foreign_tracks} 条不属于本集的 AI 字幕轨（B 站接口串集）")
         preferred = [c for c in candidates if c.get("lan") in ctx.cfg.source.prefer_lang]
         candidates = preferred or candidates[:3]
         if candidates:
@@ -177,7 +199,10 @@ def stage_acquire(ctx: Ctx) -> None:
                         f"（{best_cues} 句，覆盖 {doc.coverage * 100:.0f}%）"
                     )
         else:
-            ctx.log("  接口没有返回可下载的字幕 URL，将回退转写")
+            if foreign_tracks:
+                ctx.log("  接口只返回了其他视频的字幕轨（已丢弃），将回退转写")
+            else:
+                ctx.log("  接口没有返回可下载的字幕 URL，将回退转写")
 
     if doc is None and not ctx.subtitle_file and not ctx.warned_no_subtitle:
         ctx.warned_no_subtitle = True
@@ -193,6 +218,8 @@ def stage_acquire(ctx: Ctx) -> None:
                 ctx.log("  未取到字幕：Cookie 验证暂时失败（网络/接口异常），将走音频转写")
             elif track_without_url:
                 ctx.log("  未取到字幕：B 站返回了字幕轨但没有下载 URL（接口临时问题，已重试），将走音频转写")
+            elif foreign_tracks:
+                ctx.log("  未取到字幕：B 站返回的字幕轨属于其他视频（接口串集，已丢弃），将走音频转写")
             else:
                 ctx.log("  未取到字幕：接口返回为空（该视频没有当前语言的字幕），将走音频转写")
 
@@ -1160,6 +1187,11 @@ def stage_frames(ctx: Ctx) -> None:
     # 尾帧会被写成 29.5s 而 wanted 里还是 30s，随后被静默删掉。
     wanted |= {grabber._clamp_at(int(r.at_ms)) for r in requests}
     frames = [c for c in captured if c["at_ms"] in wanted]
+    if len(frames) < len(captured):
+        ctx.log(
+            f"  截图 {len(captured)} 张，画面重复或未被最终选用 {len(captured) - len(frames)} 张，"
+            f"保留 {len(frames)} 帧"
+        )
     keep = {c["image"].rsplit("/", 1)[-1] for c in frames}
     for img in grabber._dir.glob("frame_*.jpg"):
         if img.name not in keep:
