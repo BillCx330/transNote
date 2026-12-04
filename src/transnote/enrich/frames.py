@@ -441,7 +441,7 @@ def agent_frame_plan(
                 reason=reason or caption[:120],
             )
         )
-    say(f"  模型取了 {len(out)} 帧（上限 {max_frames}）")
+    say(f"  模型最终保留 {len(out)} 帧（上限 {max_frames}；画面内容重复的截图已合并）")
     return out
 
 
