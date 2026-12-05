@@ -2608,7 +2608,7 @@ def _doctor_checks(cfg: Config) -> list[dict]:
         add("yt-dlp", "fail", "未安装：pip install yt-dlp")
     cookie = cfg.source.cookie.file
     if cfg.source.cookie.mode == "none":
-        add("Cookie", "warn", "已配置为不使用 Cookie，多数视频拿不到字幕")
+        add("Cookie", "warn", "已配置为不使用 Cookie；AI 字幕仍会尝试匿名通道，人工 CC 可能受限")
     elif not cookie.is_file():
         add("Cookie", "warn", f"未配置：{cookie}")
     else:

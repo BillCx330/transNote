@@ -168,19 +168,30 @@ def pick_subtitle_candidates(
         url = str(s.get("subtitle_url") or "")
         if not lan or not url:
             return  # 空 URL = 还在生成，不是可用字幕
-        if subtitle_ownership(url, aid, cid) == "foreign":
+        ownership = subtitle_ownership(url, aid, cid)
+        if ownership == "foreign":
             return
         key = (lan, str(s.get("id_str") or s.get("id") or ""), url)
         if key in seen:
             return
         seen.add(key)
-        ordered.append(s)
+        item = dict(s)
+        item["_ownership"] = ownership
+        ordered.append(item)
 
-    # 先按配置语言顺序；同语言先人工、再 AI
+    # 先按配置语言顺序；同语言先人工，再已验证归属的 AI，最后 query 型 AI
     for lan in prefer_lang:
         for s in subs:
             s_lan = str(s.get("lan") or "")
             if s_lan == lan and not s_lan.startswith("ai"):
+                add(s)
+        for s in subs:
+            s_lan = str(s.get("lan") or "")
+            if (
+                s_lan == lan
+                and s_lan.startswith("ai")
+                and subtitle_ownership(str(s.get("subtitle_url") or ""), aid, cid) == "verified"
+            ):
                 add(s)
         for s in subs:
             s_lan = str(s.get("lan") or "")

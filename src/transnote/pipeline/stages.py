@@ -105,123 +105,152 @@ def stage_acquire(ctx: Ctx) -> None:
 
     chapters: list[dict] = []
     doc: SubtitleDoc | None = None
+    subtitle_failure = ""
 
     if ctx.subtitle_file:
         ctx.log(f"使用手动导入字幕：{ctx.subtitle_file.name}")
         cues = load_subtitle_file(ctx.subtitle_file)
         doc = evaluate(cues, ep.duration_ms, source="manual", lan="manual", is_machine=False)
     else:
-        track_without_url = False
         foreign_tracks = 0
         aid: int | None = None
+        subs: list[dict] = []
         try:
             player = ctx.client.player(ep.bvid, ep.cid, ctx.cfg.source.prefer_lang)
             aid = player.get("aid")
             chapters = player.get("view_points") or []
             subs = (player.get("subtitle") or {}).get("subtitles") or []
-            # B 站 AI 字幕偶发只返回 lan/id_str、不返回 subtitle_url；同一页
-            # 稍后重试通常会补上签名 URL。没有 URL 的轨道不能下载，不能把它
-            # 当成“视频没有字幕”。只有别的视频串进来的轨道同理：也重试一次。
-            if subs and not any(
-                s.get("subtitle_url")
-                and subtitle_ownership(str(s.get("subtitle_url")), aid, ep.cid) != "foreign"
-                for s in subs
-            ):
-                ctx.log("  字幕轨道暂不可用（无下载 URL 或归属不符），重试一次…")
-                time.sleep(0.8)
-                try:
-                    retry = ctx.client.player(ep.bvid, ep.cid, ctx.cfg.source.prefer_lang)
-                    retry_subs = (retry.get("subtitle") or {}).get("subtitles") or []
-                    if retry_subs:
-                        chapters = retry.get("view_points") or chapters
-                        subs = retry_subs
-                        aid = retry.get("aid") or aid
-                except TransNoteError as retry_error:
-                    ctx.log(f"  字幕重试失败：{retry_error.message}")
-            track_without_url = bool(subs and not any(s.get("subtitle_url") for s in subs))
-            foreign_tracks = sum(
-                1
-                for s in subs
-                if s.get("subtitle_url")
-                and subtitle_ownership(str(s.get("subtitle_url")), aid, ep.cid) == "foreign"
-            )
         except TransNoteError as e:
             # 字幕接口是增强项：失败时仍然继续走音频转写，不把整集判死。
+            subtitle_failure = f"字幕信息获取失败（{e.message}）"
             ctx.log(f"  字幕信息获取失败，将走音频转写：{e.message}")
-            chapters = []
-            subs = []
+
+        foreign_tracks = sum(
+            1
+            for s in subs
+            if s.get("subtitle_url")
+            and subtitle_ownership(str(s.get("subtitle_url")), aid, ep.cid) == "foreign"
+        )
+        track_without_url = bool(subs and not any(s.get("subtitle_url") for s in subs))
+        if foreign_tracks:
+            ctx.log(f"  已丢弃 {foreign_tracks} 条不属于本集的 AI 字幕轨（B 站接口串集）")
+
         candidates = pick_subtitle_candidates(
             subs,
             ctx.cfg.source.prefer_lang,
             aid=aid,
             cid=ep.cid,
         )
-        if foreign_tracks:
-            ctx.log(f"  已丢弃 {foreign_tracks} 条不属于本集的 AI 字幕轨（B 站接口串集）")
         preferred = [c for c in candidates if c.get("lan") in ctx.cfg.source.prefer_lang]
         candidates = preferred or candidates[:3]
+
         if candidates:
             best_doc = None
             best_rank: tuple[bool, float, bool, int] | None = None
             best_lan = ""
             best_cues = 0
-            for cand in candidates[:4]:
-                lan = str(cand.get("lan") or "")
-                try:
-                    body = ctx.client.subtitle_body(cand["subtitle_url"])
-                    cues = parse_bili_json(body)
-                    cur = evaluate(
-                        cues,
-                        ep.duration_ms,
-                        source=lan,
-                        lan=lan,
-                        is_machine=lan.startswith("ai"),
+            best_cand: dict = {}
+            seen_urls: set[str] = set()
+            download_error = ""
+
+            # 两轮：第一轮失败后重新发现一次，刷新可能过期的 auth_key / 换接口节点。
+            for attempt in range(2):
+                for cand in candidates[:4]:
+                    url = str(cand.get("subtitle_url") or "")
+                    if not url or url in seen_urls:
+                        continue
+                    seen_urls.add(url)
+                    lan = str(cand.get("lan") or "")
+                    try:
+                        body = ctx.client.subtitle_body(url)
+                        cues = parse_bili_json(body)
+                        cur = evaluate(
+                            cues,
+                            ep.duration_ms,
+                            source=lan,
+                            lan=lan,
+                            is_machine=lan.startswith("ai"),
+                        )
+                    except TransNoteError as e:
+                        download_error = e.message
+                        ctx.log(f"  字幕候选下载失败（{lan or '?'}）：{e.message}")
+                        continue
+                    rank = (
+                        bool(is_usable(cur)),
+                        float(cur.coverage),
+                        not lan.startswith("ai"),
+                        len(cues),
                     )
-                except TransNoteError as e:
-                    ctx.log(f"  字幕候选下载失败（{lan or '?'}）：{e.message}")
-                    continue
-                rank = (
-                    bool(is_usable(cur)),
-                    float(cur.coverage),
-                    not lan.startswith("ai"),
-                    len(cues),
-                )
-                if best_rank is None or rank > best_rank:
-                    best_rank, best_doc, best_lan, best_cues = rank, cur, lan, len(cues)
-                # 已经拿到高覆盖字幕，不必再把同语言的其他候选都下完。
-                if is_usable(cur) and cur.coverage >= 0.92:
+                    if best_rank is None or rank > best_rank:
+                        best_rank, best_doc, best_lan = rank, cur, lan
+                        best_cues, best_cand = len(cues), cand
+                    # 已经拿到高覆盖字幕，不必再把同语言的其他候选都下完。
+                    if is_usable(cur) and cur.coverage >= 0.92:
+                        break
+                if best_doc is not None and is_usable(best_doc) and best_doc.coverage >= 0.92:
                     break
+                if attempt == 0:
+                    ctx.log("  字幕候选都不可用，重新获取字幕信息…")
+                    try:
+                        refreshed = ctx.client.player(ep.bvid, ep.cid, ctx.cfg.source.prefer_lang)
+                        aid = refreshed.get("aid") or aid
+                        chapters = refreshed.get("view_points") or chapters
+                        new_subs = (refreshed.get("subtitle") or {}).get("subtitles") or []
+                        new_candidates = pick_subtitle_candidates(
+                            new_subs,
+                            ctx.cfg.source.prefer_lang,
+                            aid=aid,
+                            cid=ep.cid,
+                        )
+                        if new_candidates:
+                            candidates = new_candidates
+                    except TransNoteError as e:
+                        ctx.log(f"  重新获取字幕失败：{e.message}")
+
             if best_doc is not None:
                 doc = best_doc
+                ownership = str(best_cand.get("_ownership") or "")
+                suffix = f"，{ownership}" if ownership else ""
                 if len(candidates) > 1:
                     ctx.log(
                         f"  字幕候选 {len(candidates)} 条，选用 {best_lan or '?'}"
-                        f"（{best_cues} 句，覆盖 {doc.coverage * 100:.0f}%）"
+                        f"（{best_cues} 句，覆盖 {doc.coverage * 100:.0f}%{suffix}）"
                     )
+                else:
+                    ctx.log(
+                        f"  字幕：{best_lan or '?'}（{best_cues} 句，覆盖 {doc.coverage * 100:.0f}%{suffix}）"
+                    )
+            elif candidates:
+                subtitle_failure = (
+                    f"字幕候选均下载失败（{download_error}）" if download_error else "字幕候选不可用"
+                )
         else:
-            if foreign_tracks:
-                ctx.log("  接口只返回了其他视频的字幕轨（已丢弃），将回退转写")
-            else:
-                ctx.log("  接口没有返回可下载的字幕 URL，将回退转写")
+            if track_without_url:
+                subtitle_failure = "B 站返回了字幕轨但没有下载 URL（接口临时问题）"
+            elif foreign_tracks:
+                subtitle_failure = "B 站只返回了其他视频的字幕轨（接口串集，已丢弃）"
+            elif not subtitle_failure:
+                subtitle_failure = "接口返回为空（该视频没有当前语言的字幕）"
+
+    if doc is not None and not ctx.subtitle_file and not is_usable(doc):
+        ctx.log(f"  字幕质量不合格（{', '.join(doc.issues) or '未知'}），改用音频转写")
 
     if doc is None and not ctx.subtitle_file and not ctx.warned_no_subtitle:
         ctx.warned_no_subtitle = True
         if not ctx.client.has_cookie:
-            ctx.log("  未取到字幕：未配置 Cookie，B 站的 AI 字幕接口需要登录态")
-            ctx.log("  → 将走音频转写；配 secrets/cookies.txt 后可直接取 AI 字幕（快很多、准确得多）")
+            ctx.log("  未取到字幕：未配置 Cookie（部分视频的字幕接口需要登录态）")
+            ctx.log("  → 将走音频转写；配 secrets/cookies.txt 后对这类视频更稳")
         else:
             login = ctx.client.login_state()
             if login is False:
-                ctx.log("  未取到字幕：Cookie 未登录或已失效，B 站的 AI 字幕接口需要有效登录态")
-                ctx.log("  → 将走音频转写；请在设置 → 凭据里扫码或重新粘贴 Cookie 后再试")
+                ctx.log("  未取到字幕：Cookie 未登录或已失效（部分视频的字幕接口需要有效登录态）")
+                ctx.log("  → 将走音频转写；可在设置 → 凭据里扫码或重新粘贴 Cookie 后重试")
             elif login is None:
-                ctx.log("  未取到字幕：Cookie 验证暂时失败（网络/接口异常），将走音频转写")
-            elif track_without_url:
-                ctx.log("  未取到字幕：B 站返回了字幕轨但没有下载 URL（接口临时问题，已重试），将走音频转写")
-            elif foreign_tracks:
-                ctx.log("  未取到字幕：B 站返回的字幕轨属于其他视频（接口串集，已丢弃），将走音频转写")
-            else:
-                ctx.log("  未取到字幕：接口返回为空（该视频没有当前语言的字幕），将走音频转写")
+                ctx.log("  未取到字幕：Cookie 验证暂时失败（网络/接口异常）")
+        if subtitle_failure:
+            ctx.log(f"  具体原因：{subtitle_failure}；将走音频转写")
+        else:
+            ctx.log("  将走音频转写")
 
     usable = bool(doc and is_usable(doc))
     if usable and doc is not None and doc.coverage >= 0.90:

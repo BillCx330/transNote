@@ -96,7 +96,7 @@ transnote doctor
 
 | 项 | 是否必需 | 在哪里配置 | 说明 |
 |---|---|---|---|
-| B 站 Cookie | 强烈建议 | 网页右上角「设置」→ 扫码登录 | 扫码后自动保存并验证；没有 Cookie 时多数视频拿不到字幕，会走较慢的本地 ASR |
+| B 站 Cookie | 强烈建议 | 网页右上角「设置」→ 扫码登录 | 扫码后自动保存并验证；AI 字幕通常可匿名获取，登录后人工 CC 和部分受限视频更稳 |
 | LLM API Key | 建议 | 网页「设置」→ 大模型 | 不配也能跑，但会降级为抽取式摘要，质量明显弱一档 |
 | 模型 / 供应商 | 可选 | 网页「设置」或 `config.yaml` | 支持 OpenAI 兼容端点；网页可自动拉取模型列表 |
 | GPU | 可选 | `pip install -e ".[cuda]"` | 需要 CUDA 12 的 cuBLAS 与 cuDNN 9；不可用时自动回退 CPU |
@@ -208,7 +208,7 @@ data/courses/<bvid>/episodes/p001/
 <details>
 <summary>需要 B 站 Cookie 吗？</summary>
 
-不配也能跑，但没有 Cookie 时多数视频拿不到字幕，会走本地 ASR（慢很多）。在网页「设置」扫码登录即可；Cookie 只保存在本机。
+不配也能跑：AI 字幕会依次尝试签名 wbi、未签名 wbi、`dm/view` 匿名通道，多数视频仍能取到；人工 CC 和部分受限视频登录后更稳。所有来源都拿不到时才走本地 ASR（慢很多）。Cookie 只保存在本机。
 </details>
 
 <details>

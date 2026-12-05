@@ -388,9 +388,10 @@ def test_auth_breaker_falls_back_to_message_without_error_code(monkeypatch, tmp_
     assert len(report.results) == 1
 
 
-def test_acquire_retries_ai_subtitle_without_url(env, monkeypatch):
-    """B 站 AI 字幕偶发只返回 id_str、不返回签名 URL；应重试而不是直接转写。"""
+def test_acquire_refreshes_subtitle_url_after_download_failure(env, monkeypatch):
+    """字幕 URL 过期/签名失效时，重新发现一次并下载新 URL。"""
     import transnote.pipeline.stages as stages
+    from transnote.errors import ErrorCode, RetryableError
 
     ctx, _cfg, _db, store = env
     ctx.subtitle_file = None
@@ -401,28 +402,23 @@ def test_acquire_retries_ai_subtitle_without_url(env, monkeypatch):
 
         def player(self, _bvid, _cid, _prefer):
             calls["n"] += 1
-            if calls["n"] == 1:
-                return {
-                    "subtitle": {
-                        "subtitles": [
-                            {"lan": "ai-zh", "id_str": "track-1"},
-                        ]
-                    }
-                }
+            name = "old" if calls["n"] == 1 else "new"
             return {
                 "subtitle": {
                     "subtitles": [
                         {
                             "lan": "ai-zh",
                             "id_str": "track-1",
-                            "subtitle_url": "https://example.test/subtitle.json",
+                            "subtitle_url": f"https://example.test/{name}.json",
                         }
                     ]
                 }
             }
 
-        def subtitle_body(self, _url):
-            return {"body": [{"from": 0, "to": 1139, "content": "重试后拿到的字幕"}]}
+        def subtitle_body(self, url):
+            if "old" in url:
+                raise RetryableError(ErrorCode.NETWORK, "auth_key expired")
+            return {"body": [{"from": 0, "to": 1139, "content": "刷新后拿到的字幕"}]}
 
         def login_state(self):
             return True
@@ -434,7 +430,7 @@ def test_acquire_retries_ai_subtitle_without_url(env, monkeypatch):
     manifest = store.read_json(ctx.course.id, ctx.episode.idx, "acquire.json")
     assert calls["n"] == 2
     assert manifest["mode"] == "subtitle"
-    assert manifest["subtitle"]["lan"] == "ai-zh"
+    assert manifest["subtitle"]["cues"][0]["text"] == "刷新后拿到的字幕"
 
 
 def test_acquire_drops_foreign_subtitle_track(env):

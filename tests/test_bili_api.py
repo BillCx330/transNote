@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from transnote.errors import ErrorCode, FatalError, RetryableError
 from transnote.source.bili_api import BiliClient, parse_netscape_cookies
+
+
+def _cache_wbi(client: BiliClient) -> None:
+    """测试里跳过 nav 请求，直接固定一个 mixin key。"""
+    client._wbi_mixin = "ea1db124af3c7062474693fa704f4ff8"
+    client._wbi_mixin_at = time.monotonic()
 
 
 def test_netscape_parser_keeps_httponly_sessdata_and_filters_domains(tmp_path) -> None:
@@ -54,6 +62,7 @@ def test_rate_limit_api_code_is_retryable(monkeypatch) -> None:
 
 def test_player_merges_zh_and_en_subtitles(monkeypatch) -> None:
     client = BiliClient()
+    _cache_wbi(client)
     calls: list[str] = []
 
     def fake(url: str, params=None):
@@ -61,13 +70,15 @@ def test_player_merges_zh_and_en_subtitles(monkeypatch) -> None:
         if url.endswith("/x/player/v2"):
             return {
                 "data": {
-                    "subtitle": {"subtitles": [{"lan": "ai-en", "id_str": "en"}]},
+                    "aid": 1,
+                    "subtitle": {"subtitles": [{"lan": "ai-en", "id_str": "en", "subtitle_url": "//en"}]},
                     "view_points": [{"content": "1. 开箱"}],
                 }
             }
         return {
             "data": {
-                "subtitle": {"subtitles": [{"lan": "ai-zh", "id_str": "zh"}]},
+                "aid": 1,
+                "subtitle": {"subtitles": [{"lan": "ai-zh", "id_str": "zh", "subtitle_url": "//zh"}]},
                 "view_points": [],
             }
         }
@@ -77,7 +88,10 @@ def test_player_merges_zh_and_en_subtitles(monkeypatch) -> None:
 
     assert {s["lan"] for s in data["subtitle"]["subtitles"]} == {"ai-en", "ai-zh"}
     assert data["view_points"] == [{"content": "1. 开箱"}]
-    assert len(calls) == 2
+    assert calls == [
+        "https://api.bilibili.com/x/player/v2",
+        "https://api.bilibili.com/x/player/wbi/v2",
+    ]
 
 
 def test_player_skips_wbi_when_v2_has_manual_subtitle(monkeypatch) -> None:
@@ -103,6 +117,7 @@ def test_player_skips_wbi_when_v2_has_manual_subtitle(monkeypatch) -> None:
 def test_player_queries_wbi_for_ai_subtitle_even_with_chapters(monkeypatch) -> None:
     """v2 的 ai-zh 可能串到别的视频；有章节也不能跳过 wbi 的交叉核对。"""
     client = BiliClient()
+    _cache_wbi(client)
     calls: list[str] = []
 
     def fake(url: str, params=None):
@@ -110,12 +125,14 @@ def test_player_queries_wbi_for_ai_subtitle_even_with_chapters(monkeypatch) -> N
         if url.endswith("/x/player/v2"):
             return {
                 "data": {
+                    "aid": 1,
                     "subtitle": {"subtitles": [{"lan": "ai-zh", "id_str": "v2", "subtitle_url": "//v2"}]},
                     "view_points": [{"content": "1. 开箱"}],
                 }
             }
         return {
             "data": {
+                "aid": 1,
                 "subtitle": {"subtitles": [{"lan": "ai-zh", "id_str": "wbi", "subtitle_url": "//wbi"}]},
                 "view_points": [],
             }
@@ -124,11 +141,98 @@ def test_player_queries_wbi_for_ai_subtitle_even_with_chapters(monkeypatch) -> N
     monkeypatch.setattr(client, "get_json", fake)
     data = client.player("BVx", 1, ["zh-CN", "ai-zh"])
 
-    assert [s["id_str"] for s in data["subtitle"]["subtitles"]] == ["v2", "wbi"]
+    assert [s["id_str"] for s in data["subtitle"]["subtitles"]] == ["wbi", "v2"]
     assert len(calls) == 2
 
 
-def test_login_state_detects_expired_cookie(monkeypatch) -> None:
+def test_player_keeps_url_when_same_track_arrives_without_one(monkeypatch) -> None:
+    """v2 先返回同 id 的无 URL 轨道时，不能被它挡住 wbi 的可下载版本。"""
+    client = BiliClient()
+    _cache_wbi(client)
+
+    def fake(url: str, params=None):
+        if url.endswith("/x/player/v2"):
+            return {
+                "data": {
+                    "aid": 1,
+                    "subtitle": {"subtitles": [{"lan": "ai-zh", "id_str": "same"}]},
+                    "view_points": [],
+                }
+            }
+        return {
+            "data": {
+                "aid": 1,
+                "subtitle": {
+                    "subtitles": [{"lan": "ai-zh", "id_str": "same", "subtitle_url": "//downloadable"}]
+                },
+                "view_points": [],
+            }
+        }
+
+    monkeypatch.setattr(client, "get_json", fake)
+    data = client.player("BVx", 1, ["ai-zh"])
+
+    tracks = data["subtitle"]["subtitles"]
+    assert len(tracks) == 1
+    assert tracks[0]["subtitle_url"] == "//downloadable"
+
+
+def test_player_falls_back_to_dm_view(monkeypatch) -> None:
+    """播放器接口都只给无 URL 的轨道时，dm/view 仍能提供本集字幕。"""
+    client = BiliClient()
+    _cache_wbi(client)
+    calls: list[str] = []
+
+    def fake(url: str, params=None):
+        calls.append(url)
+        if url.endswith("/x/player/v2"):
+            return {
+                "data": {
+                    "aid": 123,
+                    "subtitle": {"subtitles": [{"lan": "ai-zh", "id_str": "same"}]},
+                    "view_points": [{"content": "1. 开箱"}],
+                }
+            }
+        if url.endswith("/x/player/wbi/v2"):
+            return {
+                "data": {
+                    "aid": 123,
+                    "subtitle": {"subtitles": [{"lan": "ai-zh", "id_str": "same"}]},
+                    "view_points": [],
+                }
+            }
+        return {
+            "data": {
+                "subtitle": {
+                    "subtitles": [
+                        {
+                            "lan": "ai-zh",
+                            "id_str": "same",
+                            "subtitle_url": "//aisubtitle.hdslb.com/bfs/ai_subtitle/prod/123456"
+                            "1234567890abcdef1234567890abcdef.json",
+                        }
+                    ]
+                }
+            }
+        }
+
+    monkeypatch.setattr(client, "get_json", fake)
+    data = client.player("BVx", 456, ["ai-zh"])
+
+    assert calls[-1] == "https://api.bilibili.com/x/v2/dm/view"
+    assert data["subtitle"]["subtitles"][0]["subtitle_url"].startswith("//aisubtitle")
+
+
+def test_wbi_signature_matches_reference_vector(monkeypatch) -> None:
+    client = BiliClient()
+    client._wbi_mixin = "ea1db124af3c7062474693fa704f4ff8"
+    client._wbi_mixin_at = time.monotonic()
+    monkeypatch.setattr("transnote.source.bili_api.time.time", lambda: 1_700_000_000)
+
+    signed = client._sign_wbi({"aid": 212234657, "cid": 546786637})
+
+    assert signed["wts"] == 1_700_000_000
+    assert signed["w_rid"] == "77a095d10859b4e7fec50dd89a0eb950"
     client = BiliClient()
     client._cookie_header = "SESSDATA=expired"
 

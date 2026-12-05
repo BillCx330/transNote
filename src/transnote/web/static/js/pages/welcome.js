@@ -72,7 +72,7 @@ function credentialsHtml(data, preset) {
         ? `已登录${cookie.verify.uname ? `：${esc(cookie.verify.uname)}` : ''}，可以读取 AI 字幕和观看历史。`
         : cookie.configured
           ? 'Cookie 已保存，建议点“验证登录”确认是否仍然有效。'
-          : '不登录多数视频拿不到字幕，只能走较慢的本地 ASR。'}</div>
+          : '不登录也可尝试匿名 AI 字幕；人工 CC 和部分视频需要登录，取不到才走本地 ASR。'}</div>
       <div class="row">
         <button class="btn primary" id="onb-qr-start">${cookie.configured ? '重新扫码' : '扫码登录'}</button>
         <button class="btn" id="onb-cookie-verify" ${cookie.configured ? '' : 'disabled'}>验证登录</button>

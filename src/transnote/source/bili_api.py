@@ -3,8 +3,8 @@
 为什么自己写而不全靠 yt-dlp：
 - yt-dlp 返回的 info 里 **没有 cid**（实测 2026.10.26），而 cid 是字幕、章节、产物命名的
   唯一稳定标识。从播放地址里解析 cid 太脆。
-- `x/web-interface/view` 与 `x/player/wbi/v2` 都是公开只读接口，**无需签名**（已实测），
-  一个请求就能拿到 pages/cid/章节/字幕列表，比解析 yt-dlp 的内部结构稳得多。
+- `x/web-interface/view` 与 `x/player/wbi/v2` 都是公开只读接口；wbi 需要
+  WBI 签名（nav 取 key → mixin → w_rid），签名和未签名请求都保留兜底。
 
 yt-dlp 只负责一件事：拿媒体流地址（那部分需要签名，交给上游维护）。
 """
@@ -12,6 +12,7 @@ yt-dlp 只负责一件事：拿媒体流地址（那部分需要签名，交给�
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import time
 import urllib.error
@@ -29,6 +30,7 @@ from ..errors import (
     TransNoteError,
 )
 from ..util.ratelimit import RateLimiter
+from .subtitle import subtitle_ownership
 
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -49,6 +51,76 @@ _CODE_MAP: dict[int, ErrorCode] = {
 
 
 _BILI_COOKIE_DOMAINS = ("bilibili.com", "bilibili.tv", "b23.tv")
+
+# WBI 签名固定重排表；nav 返回的 img_key + sub_key 按此表取前 32 位作为 mixin key。
+_WBI_MIXIN_TAB = (
+    46,
+    47,
+    18,
+    2,
+    53,
+    8,
+    23,
+    32,
+    15,
+    50,
+    10,
+    31,
+    58,
+    3,
+    45,
+    35,
+    27,
+    43,
+    5,
+    49,
+    33,
+    9,
+    42,
+    19,
+    29,
+    28,
+    14,
+    39,
+    12,
+    38,
+    41,
+    13,
+    37,
+    48,
+    7,
+    16,
+    24,
+    55,
+    40,
+    61,
+    26,
+    17,
+    0,
+    1,
+    60,
+    51,
+    30,
+    4,
+    22,
+    25,
+    54,
+    21,
+    56,
+    59,
+    6,
+    63,
+    57,
+    62,
+    11,
+    36,
+    20,
+    34,
+    44,
+    52,
+)
+_WBI_STRIP = str.maketrans("", "", "!'()*")
+_WBI_TTL_S = 600.0
 
 
 def _is_bili_domain(domain: str) -> bool:
@@ -107,6 +179,8 @@ class BiliClient:
         self._cookie_header = ""
         self._login_state: bool | None = None
         self._login_checked_at = 0.0
+        self._wbi_mixin = ""
+        self._wbi_mixin_at = 0.0
         if self.cookie_file and self.cookie_file.is_file():
             mtime = self.cookie_file.stat().st_mtime
             cookies = _cached_cookies(str(self.cookie_file), mtime)
@@ -183,6 +257,103 @@ class BiliClient:
         """稿件详情：aid / pages(含 cid) / ugc_season / 标题作者封面。"""
         return self.get_json("https://api.bilibili.com/x/web-interface/view", {"bvid": bvid})["data"]
 
+    def _wbi_mixin_key(self) -> str:
+        """nav 的 img/sub key → WBI mixin key；失败时返回空串走未签名兜底。"""
+        now = time.monotonic()
+        if self._wbi_mixin and now - self._wbi_mixin_at < _WBI_TTL_S:
+            return self._wbi_mixin
+        try:
+            data = self.get_json("https://api.bilibili.com/x/web-interface/nav").get("data") or {}
+        except TransNoteError:
+            return ""
+        wbi_img = data.get("wbi_img") or {}
+        img = str(wbi_img.get("img_url") or "").rsplit("/", 1)[-1].split(".")[0]
+        sub = str(wbi_img.get("sub_url") or "").rsplit("/", 1)[-1].split(".")[0]
+        raw = img + sub
+        if len(raw) < 64:
+            return ""
+        mixin = "".join(raw[i] for i in _WBI_MIXIN_TAB)[:32]
+        self._wbi_mixin = mixin
+        self._wbi_mixin_at = now
+        return mixin
+
+    def _sign_wbi(self, params: dict[str, Any]) -> dict[str, Any]:
+        signed = dict(params)
+        signed["wts"] = int(time.time())
+        mixin = self._wbi_mixin_key()
+        if not mixin:
+            return signed
+        query = urllib.parse.urlencode(
+            [(key, str(signed[key]).translate(_WBI_STRIP)) for key in sorted(signed)]
+        )
+        signed["w_rid"] = hashlib.md5(f"{query}{mixin}".encode()).hexdigest()
+        return signed
+
+    def _get_wbi_json(self, url: str, params: dict[str, Any]) -> dict[str, Any]:
+        signed = self._sign_wbi(params)
+        try:
+            return self.get_json(url, signed)
+        except TransNoteError as e:
+            # 签名过期通常表现为 -403 / -352；清缓存后用未签名参数再试一次。
+            if e.code not in (ErrorCode.FORBIDDEN, ErrorCode.RATE_LIMITED):
+                raise
+            self._wbi_mixin = ""
+            return self.get_json(url, params)
+
+    @staticmethod
+    def _subtitle_tracks(data: dict[str, Any] | None) -> list[dict]:
+        return list(((data or {}).get("subtitle") or {}).get("subtitles") or [])
+
+    @staticmethod
+    def _merge_subtitle_tracks(groups: list[list[dict]]) -> list[dict]:
+        """合并多来源字幕轨：URL 优先、同 id 的无 URL 旧版本让位。"""
+        ordered: list[dict] = []
+        seen: set[tuple[str, str, str]] = set()
+        seen_urls: set[str] = set()
+        for group in groups:
+            for sub in group:
+                item = dict(sub)
+                lan = str(item.get("lan") or "")
+                track_id = str(item.get("id_str") or item.get("id") or "")
+                url = str(item.get("subtitle_url") or "")
+                key = (lan, track_id, url)
+                if key in seen or (url and url in seen_urls):
+                    continue
+                seen.add(key)
+                if url:
+                    seen_urls.add(url)
+                ordered.append(item)
+        with_url = {
+            (str(s.get("lan") or ""), str(s.get("id_str") or s.get("id") or ""))
+            for s in ordered
+            if s.get("subtitle_url") and (s.get("id_str") or s.get("id"))
+        }
+        return [
+            s
+            for s in ordered
+            if s.get("subtitle_url")
+            or (str(s.get("lan") or ""), str(s.get("id_str") or s.get("id") or "")) not in with_url
+        ]
+
+    def _has_usable_subtitle(
+        self,
+        subs: list[dict],
+        aid: int | None,
+        cid: int,
+        prefer_lang: list[str],
+    ) -> bool:
+        preferred = set(prefer_lang)
+        for sub in subs:
+            url = str(sub.get("subtitle_url") or "")
+            if not url:
+                continue
+            lan = str(sub.get("lan") or "")
+            if preferred and lan not in preferred:
+                continue
+            if subtitle_ownership(url, aid, cid) != "foreign":
+                return True
+        return False
+
     def player(
         self,
         bvid: str,
@@ -191,61 +362,103 @@ class BiliClient:
     ) -> dict[str, Any]:
         """播放器信息：字幕列表 + 官方章节。
 
-        两个播放器接口返回的 AI 字幕语言可能不一样（实测同一个视频，
-        `player/v2` 给 ai-zh，而 `player/wbi/v2` 只给 ai-en）。先请求 v2；
-        已有偏好语言字幕就直接用，否则再合并 wbi 的结果，避免多打一次接口。
+        字幕发现按可靠性分层，任一来源拿到本集可下载轨道就停止：
+
+        1. `player/v2`：人工字幕 + 章节稳定，命中偏好人工字幕时直接返回。
+        2. `player/wbi/v2`（WBI 签名）：AI 字幕的主来源；未签名版本作兜底。
+        3. `dm/view`：不需要登录，也不受播放器字幕登录门控影响；wbi 空/串集时用。
+        4. 仍拿不到就短退避重试，最多 3 轮。
+
+        v2 的 AI 字幕在风控降级时会串到别的视频，因此只作为补充候选；
+        是否属于本集由 `subtitle_ownership` 在选轨时按 URL 前缀校验。
         """
         params = {"bvid": bvid, "cid": cid}
-        first: dict[str, Any] | None = None
+        prefer = [str(x) for x in (prefer_lang or [])]
+
+        legacy: dict[str, Any] | None = None
         last_error: TransNoteError | None = None
         try:
-            first = self.get_json("https://api.bilibili.com/x/player/v2", params).get("data") or {}
+            legacy = self.get_json("https://api.bilibili.com/x/player/v2", params).get("data") or {}
         except TransNoteError as e:
             last_error = e
-        if first is not None:
-            subs = (first.get("subtitle") or {}).get("subtitles") or []
-            has_preferred = bool(
-                prefer_lang and any(s.get("lan") in prefer_lang and s.get("subtitle_url") for s in subs)
-            )
-            # v2 的 AI 字幕偶尔会串到别的视频（实测 P46：102 句无关内容），
-            # wbi 才是本集。只要偏好语言里有 AI 字幕，就必须再查一次 wbi；
-            # 人工字幕稳定得多，有章节时可以直接用。
-            preferred_ai = any(
-                s.get("lan") in prefer_lang
-                and str(s.get("lan") or "").startswith("ai")
-                and s.get("subtitle_url")
-                for s in subs
-            )
-            if has_preferred and first.get("view_points") and not preferred_ai:
-                return first
+        legacy_subs = self._subtitle_tracks(legacy)
 
-        try:
-            second = self.get_json("https://api.bilibili.com/x/player/wbi/v2", params).get("data") or {}
-        except TransNoteError as e:
-            if first is not None:
-                return first
-            raise e from last_error
+        # 人工字幕稳定得多；有章节时直接返回，省一次 wbi 请求。
+        if legacy is not None:
+            manual = [
+                s
+                for s in legacy_subs
+                if s.get("subtitle_url")
+                and str(s.get("lan") or "") in prefer
+                and not str(s.get("lan") or "").startswith("ai")
+            ]
+            if manual and legacy.get("view_points"):
+                return legacy
 
-        if first is None:
-            return second
+        aid = (legacy or {}).get("aid")
+        wbi: dict[str, Any] | None = None
+        dm: dict[str, Any] | None = None
+        wbi_subs: list[dict] = []
+        dm_subs: list[dict] = []
+        merged_subs: list[dict] = []
 
-        merged = dict(first)
-        subtitles: list[dict] = []
-        seen: set[tuple[str, str]] = set()
-        for sub in ((first.get("subtitle") or {}).get("subtitles") or []) + (
-            (second.get("subtitle") or {}).get("subtitles") or []
-        ):
-            key = (
-                str(sub.get("lan") or ""),
-                str(sub.get("id_str") or sub.get("subtitle_url") or ""),
-            )
-            if key in seen:
-                continue
-            seen.add(key)
-            subtitles.append(sub)
-        merged["subtitle"] = {**(merged.get("subtitle") or {}), "subtitles": subtitles}
-        if not merged.get("view_points") and second.get("view_points"):
-            merged["view_points"] = second["view_points"]
+        for attempt in range(3):
+            try:
+                wbi = self._get_wbi_json("https://api.bilibili.com/x/player/wbi/v2", params).get("data") or {}
+                aid = wbi.get("aid") or aid
+                wbi_subs = self._subtitle_tracks(wbi)
+            except TransNoteError as e:
+                last_error = e
+
+            merged_subs = self._merge_subtitle_tracks([wbi_subs, dm_subs, legacy_subs])
+            if self._has_usable_subtitle(merged_subs, aid, cid, prefer):
+                break
+
+            # wbi 为空/没有 URL 时，dm/view 是独立的匿名通道，通常仍能拿到本集字幕。
+            try:
+                if not aid:
+                    aid = self.view(bvid).get("aid")
+                if aid:
+                    dm_data = (
+                        self.get_json(
+                            "https://api.bilibili.com/x/v2/dm/view",
+                            {"aid": aid, "oid": cid, "type": 1},
+                        ).get("data")
+                        or {}
+                    )
+                    dm = dm_data
+                    dm_subs = self._subtitle_tracks(dm_data)
+            except TransNoteError as e:
+                last_error = e
+
+            merged_subs = self._merge_subtitle_tracks([wbi_subs, dm_subs, legacy_subs])
+            if self._has_usable_subtitle(merged_subs, aid, cid, prefer):
+                break
+            # 没有偏好语言时，只要有本集可下载的其他语言字幕就不再重试；
+            # 调用方会在候选为空时才回退 ASR。
+            if self._has_usable_subtitle(merged_subs, aid, cid, []):
+                break
+            # 两个独立来源都明确返回“没有字幕”，大概率该视频真没有，不再空转重试。
+            if wbi is not None and dm is not None and not merged_subs:
+                break
+            if attempt < 2:
+                time.sleep(0.5 * (attempt + 1))
+
+        if wbi is None and dm is None and legacy is None:
+            if last_error is not None:
+                raise last_error
+            return {}
+
+        base = wbi or dm or legacy or {}
+        merged = dict(base)
+        merged["aid"] = aid or base.get("aid")
+        merged["subtitle"] = {**(base.get("subtitle") or {}), "subtitles": merged_subs}
+        merged["view_points"] = (
+            (wbi or {}).get("view_points")
+            or (legacy or {}).get("view_points")
+            or (dm or {}).get("view_points")
+            or []
+        )
         return merged
 
     def subtitle_body(self, subtitle_url: str) -> dict[str, Any]:

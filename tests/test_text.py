@@ -140,6 +140,23 @@ def test_pick_subtitle_candidates_drops_foreign_ai_track():
     assert [s.get("id_str") for s in out] == ["right"]
 
 
+def test_pick_subtitle_candidates_prefers_verified_ai_track():
+    """同语言先试 URL 能证明归属的 AI 轨，再试 query 型。"""
+    hash32 = "fb248602b3cf903f32031cccfb9e0b33"
+    aid, cid = 212234657, 546786637
+    base = "//aisubtitle.hdslb.com/bfs/ai_subtitle/prod/"
+    subs = [
+        {"lan": "ai-zh", "id_str": "query", "subtitle_url": f"{base}{hash32}.json"},
+        {
+            "lan": "ai-zh",
+            "id_str": "verified",
+            "subtitle_url": f"{base}{aid}{cid}{hash32}.json",
+        },
+    ]
+    out = pick_subtitle_candidates(subs, ["ai-zh"], aid=aid, cid=cid)
+    assert [s.get("id_str") for s in out] == ["verified", "query"]
+
+
 def test_evaluate_flags_placeholder_and_incomplete():
     doc = evaluate([Cue(0, 1000, "嗯")] * 30, 3_600_000, source="ai-zh", lan="ai-zh", is_machine=True)
     assert not is_usable(doc)
